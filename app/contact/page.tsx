@@ -21,7 +21,7 @@ import { ContactFastTrack } from "@/components/contact/ContactFastTrack"
 import { AdConsentCheckbox } from "@/components/consent/AdConsentCheckbox"
 import { EMPTY_AD_CONSENT, isAdConsentGiven } from "@/lib/consent/ad-consent"
 import { CONTACT_TOPICS, EVENT_CONTACT_TOPICS, isContactTopic } from "@/lib/contact/topics"
-import type { PublicEvent } from "@/lib/types/public-events"
+import { EVENT_CATEGORIES, type PublicEvent } from "@/lib/types/public-events"
 
 const PHONE_ALLOWED_INPUT_PATTERN = /^[\d\s-]*$/
 const PHONE_REQUIRED_MESSAGE = "연락처를 입력해주세요."
@@ -80,6 +80,8 @@ export default function ContactPage() {
     const [errorField, setErrorField] = useState<string | null>(null)
     const [events, setEvents] = useState<PublicEvent[]>([])
     const [eventsLoaded, setEventsLoaded] = useState(false)
+    const [eventsError, setEventsError] = useState("")
+    const [eventsRetry, setEventsRetry] = useState(0)
     const formRef = useRef<HTMLFormElement>(null)
     const formStartTrackedRef = useRef(false)
     const toast = useToast()
@@ -137,22 +139,34 @@ export default function ContactPage() {
     useEffect(() => {
         if (!showEventPicker || eventsLoaded) return
         let cancelled = false
+        setEventsError("")
         fetch("/api/events", { cache: "no-store" })
-            .then((res) => (res.ok ? res.json() : []))
+            .then((res) => {
+                if (!res.ok) throw new Error("Event catalog unavailable")
+                return res.json()
+            })
             .then((data) => {
                 if (cancelled) return
-                setEvents(Array.isArray(data) ? data : [])
+                // Validate fields this picker reads; do not drop bad rows and call a partial list empty.
+                if (!Array.isArray(data) || !data.every((event) =>
+                    event !== null && typeof event === "object" &&
+                    typeof event.id === "string" && typeof event.title === "string" &&
+                    (event.slug === null || typeof event.slug === "string") &&
+                    EVENT_CATEGORIES.includes(event.category) &&
+                    ["진행 중", "예정", "마감"].includes(event.status)
+                )) throw new Error("Invalid event catalog")
+                setEvents(data)
                 setEventsLoaded(true)
             })
             .catch(() => {
                 if (cancelled) return
-                setEvents([])
-                setEventsLoaded(true)
+                setEventsError("행사 목록을 불러오지 못했습니다. 다시 확인해주세요.")
+                setEventsLoaded(false)
             })
         return () => {
             cancelled = true
         }
-    }, [showEventPicker, eventsLoaded])
+    }, [showEventPicker, eventsLoaded, eventsRetry])
 
     const availableEvents = useMemo(() => {
         const filtered = events.filter((e) => e.status !== "마감" && e.slug)
@@ -214,16 +228,30 @@ export default function ContactPage() {
             const topicValue = (formData.get("topic") as string) || topic
             const isEventTopic = EVENT_CONTACT_TOPICS.has(topicValue)
             const selectedEvent = isEventTopic
-                ? events.find((e) => e.slug === eventSlug)
+                ? availableEvents.find((e) => e.slug === eventSlug)
                 : undefined
 
             // 목록이 아직 안 왔으면 availableEvents 가 비어 아래 가드를 통과한다.
             // 그 사이 제출하면 어떤 행사인지 없이 접수된다.
+            if (isEventTopic && eventsError) {
+                setError(eventsError)
+                setErrorField("topic")
+                focusField("topic")
+                return
+            }
+
             if (isEventTopic && !eventsLoaded) {
                 setError("행사 목록을 불러오는 중입니다. 잠시 후 다시 시도해주세요.")
                 setErrorField("topic")
                 focusField("topic")
                 setLoading(false)
+                return
+            }
+
+            if (isEventTopic && eventSlug && !selectedEvent) {
+                setError("선택한 행사는 현재 신청할 수 없습니다. 문의 유형을 다시 선택하거나 다른 행사를 선택해주세요.")
+                setErrorField("topic")
+                focusField("topic")
                 return
             }
 
@@ -280,26 +308,31 @@ export default function ContactPage() {
             }
             // generate_lead(form_type=contact) + Google Ads 전환. 서버가 저장하지 않은 제출
             // (허니팟·60초 중복 → stored:false)은 보내지 않고, 같은 접수는 탭 안에서 1회만 센다.
-            trackLeadSubmitted({
-                formType: "contact",
-                source: "contact_page",
-                stored: data.stored,
-                dedupeKey: data.conversionEventId ?? data.leadId,
-                eventId: data.conversionEventId,
-                transactionId: data.leadId,
-                contactTopic: topicValue,
-                adConsent: isAdConsentGiven(adConsent),
-                userData: { email: formData.get("email") as string, phone },
-                params: {
-                    lead_id: data.leadId,
-                    stored: data.stored,
-                    event_slug: selectedEvent?.slug,
-                    lead_magnet: leadMagnet || undefined,
-                    academy_size: formData.get("size") as string,
-                },
-            })
-            toast.success("상담 요청이 접수되었어요")
+            // Preserve the existing acknowledged-response UI even if optional analytics/UI fails.
             setSubmitted(true)
+            try {
+                trackLeadSubmitted({
+                    formType: "contact",
+                    source: "contact_page",
+                    stored: data.stored,
+                    dedupeKey: data.conversionEventId ?? data.leadId,
+                    eventId: data.conversionEventId,
+                    transactionId: data.leadId,
+                    contactTopic: topicValue,
+                    adConsent: isAdConsentGiven(adConsent),
+                    userData: { email: formData.get("email") as string, phone },
+                    params: {
+                        lead_id: data.leadId,
+                        stored: data.stored,
+                        event_slug: selectedEvent?.slug,
+                        lead_magnet: leadMagnet || undefined,
+                        academy_size: formData.get("size") as string,
+                    },
+                })
+                toast.success("상담 요청이 접수되었어요")
+            } catch {
+                console.warn("[lead-form] Post-submission feedback unavailable")
+            }
         } catch (err) {
             const msg = err instanceof Error ? err.message : "상담 요청을 제출하지 못했습니다. 잠시 후 다시 시도해주세요."
             setError(msg)
@@ -483,7 +516,14 @@ export default function ContactPage() {
                                         <Label htmlFor="event-slug" className="text-[#44514A] font-bold ml-1">
                                             신청하실 {topic === "세미나 신청" ? "세미나" : "행사"} <span className="text-fg-accent">*</span>
                                         </Label>
-                                        {!eventsLoaded ? (
+                                        {eventsError ? (
+                                            <div role="alert" className="rounded-xl border border-[#E5E5E0] bg-white px-4 py-3 text-sm text-[#615D59]">
+                                                <p>{eventsError}</p>
+                                                <button type="button" className="mt-2 underline underline-offset-4" onClick={() => { setEventsError(""); setEventsRetry((value) => value + 1) }}>
+                                                    다시 확인
+                                                </button>
+                                            </div>
+                                        ) : !eventsLoaded ? (
                                             <div className="flex h-11 items-center gap-2 rounded-xl border border-[#E5E5E0] bg-[#F6F5F4] px-4 text-sm text-[#A39E98]">
                                                 <Loader2 className="h-4 w-4 animate-spin" />
                                                 목록을 불러오는 중...

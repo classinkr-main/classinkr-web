@@ -71,12 +71,15 @@ interface ImportFreshnessStripProps {
 
 // 원천 경고는 한 줄 상태로 유지하고, 상세만 펼쳐 본다.
 function ImportFreshnessStrip({ importRun, importCosting }: ImportFreshnessStripProps) {
-  const { level, failed, finishedKey, daysAgo } = judgeImportFreshness(importRun)
+  const { level, failed } = judgeImportFreshness(importRun)
   const recovered = importCosting?.recoveredFromRawCount ?? 0
   const sourceIssue = level !== "ok"
   const issueCount = Number(sourceIssue) + Number(recovered > 0)
   const tone = failed || level === "danger" ? "text-[#B43E3E]" : level === "warning" || recovered > 0 ? "text-[#A8741A]" : "text-[#615D59]"
-  const headline = !importRun ? "시트 이관 기록 없음" : failed ? "시트 이관 실패" : `시트 ${finishedKey?.slice(5).replace("-", "/") ?? "일자 미확인"}${level !== "ok" ? " · 갱신 검토" : ""}`
+  // 확인만으로 실제 반영 시각을 덮어 표시하지 않는다. 시작 시각도 완료 증거가 아니다.
+  const checkedAt = !failed && importRun?.last_checked_at ? formatCheckedAt(importRun.last_checked_at) : ""
+  const appliedAt = !failed && importRun?.finished_at ? formatCheckedAt(importRun.finished_at) : ""
+  const headline = !importRun ? "시트 이관 기록 없음" : failed ? "시트 이관 실패" : `시트 ${checkedAt ? `확인 ${checkedAt}` : appliedAt ? `반영 ${appliedAt}` : "시각 미확인"}${level !== "ok" ? " · 갱신 검토" : ""}`
 
   return (
     <section id="hardware-section-freshness" data-testid="hardware-import-freshness" className="relative flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] sm:w-auto">
@@ -85,11 +88,11 @@ function ImportFreshnessStrip({ importRun, importCosting }: ImportFreshnessStrip
         <summary className={`cursor-pointer rounded-md px-1 py-2 font-semibold focus-visible:outline-2 focus-visible:outline-[#084734] ${tone}`}>{issueCount ? `확인 ${issueCount}건` : "시트 상세"}</summary>
         <div className="absolute left-0 top-full z-40 mt-1 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-lg border border-[rgba(0,0,0,0.08)] bg-white p-4 text-[12px] shadow-lg sm:left-auto sm:right-0">
           <div>
-            <p className={`font-semibold ${tone}`}>{!importRun ? "시트를 가져와 시작하세요" : failed ? "마지막 시트 이관 실패" : daysAgo == null ? "반영 일자 확인 필요" : `시트 반영 ${formatNumber(daysAgo)}일 전`}</p>
-            <p className="mt-1 leading-relaxed text-[#615D59]">{failed ? importRun?.error ?? "최신화 메뉴에서 다시 시도하세요." : sourceIssue ? "시트 최신화 메뉴에서 동기화·백업 후 반영할 수 있습니다." : "원천 갱신이 정상 범위입니다."}</p>
+            <p className={`font-semibold ${tone}`}>{!importRun ? "시트를 가져와 시작하세요" : failed ? "마지막 시트 이관 실패" : checkedAt ? `마지막 확인 ${checkedAt} (KST)` : appliedAt ? `마지막 반영 ${appliedAt} (KST)` : "확인·반영 시각 미확인"}</p>
+            <p className="mt-1 leading-relaxed text-[#615D59]">{failed ? importRun?.error ?? "최신화 메뉴에서 다시 시도하세요." : sourceIssue ? "시트 최신화 메뉴에서 동기화·백업 후 반영할 수 있습니다." : checkedAt || appliedAt ? "원천 확인 시각이 정상 범위입니다." : "완료 시각이 없어 최신성을 확인할 수 없습니다."}</p>
           </div>
-          {importRun ? <p className="text-[11px] tabular-nums text-[#615D59]">{finishedKey ?? "일자 미확인"} · {formatNumber(importRun.rows_imported ?? 0)}행 반영 · {formatNumber(importRun.rows_skipped ?? 0)}행 건너뜀</p> : null}
-          {importRun && !failed && importRun.last_checked_at ? <p className="text-[11px] tabular-nums text-[#615D59]">매시간 자동 확인 · 마지막 확인 {formatCheckedAt(importRun.last_checked_at)} · 시트 변경 없음</p> : null}
+          {importRun && !failed ? <p className="text-[11px] tabular-nums text-[#615D59]">마지막 반영 {appliedAt ? `${appliedAt} (KST)` : "시각 미확인"} · {importRun.rows_imported == null ? "반영 행 수 미확인" : `${formatNumber(importRun.rows_imported)}행 반영`} · {importRun.rows_skipped == null ? "건너뛴 행 수 미확인" : `${formatNumber(importRun.rows_skipped)}행 건너뜀`}</p> : null}
+          {checkedAt ? <p className="text-[11px] tabular-nums text-[#615D59]">매시간 자동 확인 · 마지막 확인 {checkedAt} (KST) · 시트 변경 없음</p> : null}
           {recovered > 0 ? <div data-testid="hardware-import-costing-recovery" className="border-t border-[rgba(0,0,0,0.08)] pt-3"><p className="font-semibold text-[#A8741A]">금액 원본 확인 필요</p><p className="mt-1 leading-relaxed text-[#615D59]">{formatNumber(recovered)}건은 백업 금액을 사용 중입니다. 원본 금액 저장 상태를 확인해야 합니다.</p></div> : null}
         </div>
       </details>

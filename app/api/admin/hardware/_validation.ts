@@ -72,7 +72,7 @@ export function readRequiredPositiveInt(body: JsonObject, key: string, label: st
         ? Number(value.trim())
         : Number.NaN
 
-  if (!Number.isInteger(parsed) || parsed <= 0) {
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
     throw new HardwareApiValidationError(`${label}은(는) 1 이상 정수여야 합니다.`)
   }
   return parsed
@@ -88,7 +88,7 @@ export function readOptionalNonNegativeInt(body: JsonObject, key: string, label:
         ? Number(value.trim())
         : Number.NaN
 
-  if (!Number.isInteger(parsed) || parsed < 0) {
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
     throw new HardwareApiValidationError(`${label}은(는) 0 이상 정수여야 합니다.`)
   }
   return parsed

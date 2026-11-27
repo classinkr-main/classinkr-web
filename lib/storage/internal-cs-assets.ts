@@ -65,6 +65,7 @@ async function uploadValidatedInternalCsAsset(input: {
   conversationId: string
   fileName: string
   mimeType: InternalCsAssetMimeType
+  signal?: AbortSignal
 }): Promise<InternalCsAssetUploadResult> {
   if (!UUID_PATTERN.test(input.conversationId)) {
     return { ok: false, error: { kind: "bad_conversation_id" } }
@@ -84,6 +85,7 @@ async function uploadValidatedInternalCsAsset(input: {
 
   const sha256 = createHash("sha256").update(input.buffer).digest("hex")
   const path = `${input.conversationId.toLowerCase()}/${sha256}.${EXTENSION_BY_TYPE[input.mimeType]}`
+  input.signal?.throwIfAborted()
   const supabase = createSupabaseAdminClient()
   const { error } = await supabase.storage
     .from(INTERNAL_CS_ASSETS_BUCKET)
@@ -109,8 +111,9 @@ async function uploadValidatedInternalCsAsset(input: {
 
 export async function uploadInternalCsAsset(
   file: File | null,
-  options: { conversationId: string }
+  options: { conversationId: string; signal?: AbortSignal }
 ): Promise<InternalCsAssetUploadResult> {
+  options.signal?.throwIfAborted()
   if (!file || file.size <= 0) return { ok: false, error: { kind: "missing" } }
   if (!UUID_PATTERN.test(options.conversationId)) {
     return { ok: false, error: { kind: "bad_conversation_id" } }
@@ -130,11 +133,14 @@ export async function uploadInternalCsAsset(
     }
   }
 
+  options.signal?.throwIfAborted()
+
   return uploadValidatedInternalCsAsset({
     buffer: validated.buffer,
     conversationId: options.conversationId,
     fileName: file.name,
     mimeType: file.type,
+    signal: options.signal,
   })
 }
 

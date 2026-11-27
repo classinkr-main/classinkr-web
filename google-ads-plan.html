@@ -1,0 +1,1363 @@
+<title>ClassIn 구글 애즈 캠페인 설계</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<style>
+/* Layout: one reading column (plan document), wide tables scroll inside their own box. Brand tokens from classin_home DESIGN.md */
+:root{
+  --bg:#FAFAF8; --surface:#FFFFFF; --sunk:#F6F5F4;
+  --fg:#111110; --muted:#615D59; --faint:#A39E98; --line:rgba(0,0,0,.08);
+  --accent:#084734; --accent-soft:#ECFDF5;
+  --warn:#A8741A; --warn-soft:#FBF1E0; --danger:#B43E3E; --danger-soft:#FCE9E9;
+  --bar-off:#E8E8E4;
+  --sans:"IBM Plex Sans KR","Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#141413; --surface:#1C1C1A; --sunk:#222220;
+  --fg:#EDECE8; --muted:#ABA69F; --faint:#77726B; --line:rgba(255,255,255,.10);
+  --accent:#7FDDB5; --accent-soft:rgba(127,221,181,.10);
+  --warn:#E3B45C; --warn-soft:rgba(227,180,92,.13); --danger:#F08F8F; --danger-soft:rgba(240,143,143,.13);
+  --bar-off:#33322F; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#141413; --surface:#1C1C1A; --sunk:#222220;
+  --fg:#EDECE8; --muted:#ABA69F; --faint:#77726B; --line:rgba(255,255,255,.10);
+  --accent:#7FDDB5; --accent-soft:rgba(127,221,181,.10);
+  --warn:#E3B45C; --warn-soft:rgba(227,180,92,.13); --danger:#F08F8F; --danger-soft:rgba(240,143,143,.13);
+  --bar-off:#33322F; color-scheme:dark}
+
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.7;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:920px;margin:0 auto;padding-block:48px 96px;display:flex;flex-direction:column;gap:56px}
+h1,h2,h3{text-wrap:balance;line-height:1.3;margin:0}
+h1{font-size:clamp(26px,4.4vw,36px);font-weight:700;letter-spacing:-.01em}
+h2{font-size:22px;font-weight:700}
+h3{font-size:16px;font-weight:700}
+p{margin:0;max-width:68ch}
+a{color:var(--accent)}
+code,.mono{font-family:var(--mono);font-size:.88em}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.06em;color:var(--muted);text-transform:uppercase}
+section{display:flex;flex-direction:column;gap:18px;min-width:0}
+.sec-head{display:flex;flex-direction:column;gap:6px;padding-top:20px;border-top:1px solid var(--line)}
+.lede{color:var(--muted)}
+
+/* header */
+header{display:flex;flex-direction:column;gap:14px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--muted);font-size:13px}
+.meta b{color:var(--fg);font-weight:500}
+
+/* summary */
+.summary{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:24px;display:grid;gap:20px}
+.summary ul{margin:0;padding-left:1.1em;display:grid;gap:8px}
+.first3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.step{background:var(--accent-soft);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.step .n{font-family:var(--mono);font-size:12px;color:var(--accent)}
+.step b{font-weight:700}
+.step span{color:var(--muted);font-size:13.5px;line-height:1.6}
+
+/* tables */
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:13.5px;line-height:1.55}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:0}
+th{font-weight:500;color:var(--muted);font-size:12px;background:var(--sunk);white-space:nowrap}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td .sub{display:block;color:var(--muted);font-size:12.5px}
+.group-row td{background:var(--sunk);font-weight:700;font-size:12.5px;color:var(--fg)}
+
+/* pills */
+.pill{display:inline-block;font-size:11.5px;font-weight:500;padding:1px 8px;border-radius:99px;white-space:nowrap}
+.p-danger{background:var(--danger-soft);color:var(--danger)}
+.p-warn{background:var(--warn-soft);color:var(--warn)}
+.p-ok{background:var(--accent-soft);color:var(--accent)}
+.p-mute{background:var(--sunk);color:var(--muted)}
+
+/* volume meter */
+.vol{display:inline-flex;gap:2px;vertical-align:middle;margin-right:8px}
+.vol i{width:7px;height:12px;border-radius:2px;background:var(--bar-off)}
+.vol i.on{background:var(--accent)}
+
+/* campaign blocks */
+.camps{display:grid;gap:14px}
+.camp{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.camp-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.camp-h .name{font-family:var(--mono);font-size:14px;font-weight:500}
+.camp-h .why{flex-basis:100%;color:var(--muted);font-size:13.5px}
+.camp-b{display:grid;grid-template-columns:120px 1fr;gap:0}
+.camp-b dt,.camp-b dd{margin:0;padding:9px 18px;border-bottom:1px solid var(--line);font-size:13.5px;min-width:0}
+.camp-b dt{color:var(--muted);font-size:12.5px;background:var(--sunk)}
+.camp-b dt:nth-last-of-type(1),.camp-b dd:last-of-type{border-bottom:0}
+.kw{display:flex;flex-wrap:wrap;gap:5px}
+.kw code{background:var(--sunk);border-radius:4px;padding:1px 6px;font-size:12.5px;white-space:nowrap}
+.kw.neg code{color:var(--danger);background:var(--danger-soft)}
+.ag{display:grid;gap:8px}
+.ag-row{display:grid;gap:4px}
+.ag-row > b{font-size:13px}
+.note{font-size:12.5px;color:var(--warn)}
+@media (max-width:560px){
+  .camp-b{grid-template-columns:1fr}
+  .camp-b dt{border-bottom:0;padding-bottom:2px}
+}
+
+/* checklist */
+ol.check{margin:0;padding:0;list-style:none;display:grid;gap:10px;counter-reset:c}
+ol.check li{display:grid;grid-template-columns:28px 1fr;gap:10px;counter-increment:c}
+ol.check li::before{content:counter(c);font-family:var(--mono);font-size:12px;color:var(--accent);background:var(--accent-soft);border-radius:6px;height:24px;display:grid;place-items:center;margin-top:2px}
+ol.check li div{min-width:0}
+ol.check li b{font-weight:700}
+ol.check li p{color:var(--muted);font-size:13.5px}
+pre.code{margin:0;background:var(--sunk);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;font-family:var(--mono);font-size:12.5px;line-height:1.6}
+
+/* audience layers (11/4 segment section) */
+.layers{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.layer{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:grid;gap:6px;align-content:start;justify-items:start;min-width:0}
+.layer .d{color:var(--muted);font-size:13.5px;line-height:1.6}
+
+/* ad copy */
+.ads{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.ad{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:10px;align-content:start;min-width:0}
+.ad ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.ad li{display:flex;justify-content:space-between;gap:10px;font-size:13.5px}
+.ad li .w{font-family:var(--mono);font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums;flex-shrink:0}
+.ad .desc li{flex-direction:column;gap:0;color:var(--muted)}
+.ad .desc li .w{align-self:flex-end}
+
+.update{background:var(--warn-soft);border-radius:10px;padding:20px 24px;display:grid;gap:10px}
+.update .eyebrow{color:var(--warn)}
+.update ul{margin:0;padding-left:1.1em;display:grid;gap:8px}
+.decisions{display:grid;gap:10px}
+.dec{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 18px}
+.dec .q{font-weight:700}
+.dec .d{grid-column:2;color:var(--muted);font-size:13.5px}
+.dec .pill{grid-row:span 2;align-self:start;margin-top:3px}
+
+footer{color:var(--muted);font-size:12.5px;display:grid;gap:6px;border-top:1px solid var(--line);padding-top:20px}
+footer code{font-size:11.5px;word-break:break-all}
+.kw code i{font-style:normal;color:var(--muted);margin-left:3px}
+.camp-b dd .sub{display:block;color:var(--muted);font-size:12.5px}
+.camp-b dd > code{word-break:break-all}
+.ad li .pin{font-size:11px;font-weight:500;color:var(--accent);margin-left:6px;margin-right:auto}
+/* seasonality chart (11/5 search section) */
+.chart{margin:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 18px;display:grid;gap:8px;min-width:0}
+.chart-t{font-weight:700;font-size:14px}
+.chart-t span{font-weight:400;color:var(--muted);font-size:12.5px;margin-left:6px}
+.season{position:relative;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2px;align-items:end;height:150px;padding-top:20px;border-bottom:1px solid var(--line)}
+.season .ref{position:absolute;left:0;right:0;bottom:calc((100% - 20px) * .714);border-top:1px dashed var(--faint);pointer-events:none}
+.season .ref i{position:absolute;right:0;bottom:2px;font-style:normal;font-size:11px;color:var(--faint);background:var(--surface);padding-left:4px}
+.season .b{position:relative;background:color-mix(in srgb,var(--accent) 38%,var(--surface));border-radius:4px 4px 0 0;min-height:2px;cursor:default;outline-offset:2px}
+.season .b.hi{background:var(--accent)}
+.season .b .v{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);padding-bottom:2px;font-size:11.5px;color:var(--fg);font-variant-numeric:tabular-nums;white-space:nowrap}
+.season .b:hover,.season .b:focus-visible{background:var(--accent)}
+.season .b:hover::after,.season .b:focus-visible::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 18px);left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);font-size:12px;padding:3px 8px;border-radius:6px;white-space:nowrap;z-index:2}
+.season-x{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2px;text-align:center;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.chart figcaption{color:var(--muted);font-size:12.5px;line-height:1.6}
+.chart figcaption b{color:var(--fg);font-weight:500}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* 11/6 search hold */
+.hold-banner{background:var(--warn-soft);border-left:3px solid var(--warn);border-radius:10px;padding:20px 24px;display:grid;gap:10px}
+.hold-banner .eyebrow{color:var(--warn)}
+.sec-head .hold{align-self:flex-start}
+</style>
+
+<div class="wrap">
+
+<header>
+  <span class="eyebrow">Google Ads · 395-174-3288 · 초안</span>
+  <h1>ClassIn 구글 애즈 캠페인 설계</h1>
+  <p class="lede">학원 원장님이 구글에서 전자칠판·수업 운영 도구를 찾을 때 ClassIn을 만나고, 목동 쇼룸 예약이나 도입 상담으로 이어지게 만드는 계정 구성안입니다. 계정 화면, 키워드 플래너, 홈페이지 태그를 직접 확인한 결과를 바탕으로 했습니다.</p>
+  <div class="meta">
+    <span>작성 <b>2026-11-02</b> · 갱신 <b>11-06</b></span>
+    <span>대상 <b>마케팅팀</b></span>
+    <span>통화 <b>KRW (VAT 별도)</b></span>
+    <span>상태 <b>검색 보류 · 영상·미디어 집중 (11/6)</b></span>
+    <span>결정 <b>7건 대기 · 검색 5건 보류</b></span>
+  </div>
+</header>
+
+<section id="focus-1106">
+  <div class="hold-banner">
+    <span class="eyebrow">11/6 결정 · 검색 보류</span>
+    <p><b>구글 검색 광고(C4)는 보류합니다.</b> 11/6에 짠 5개 축(BR · HW 전자칠판 · SW 시험, 하루 ₩14,000안)은 계정에 만들지 않고 계획으로만 둡니다. 아래 검색 절(<a href="#search-1105">11/5 검색 추이</a>, <a href="#axes-1106">11/6 5개 축</a>, 캠페인 구조의 검색 캠페인)은 지우지 않고 '보류' 표시만 붙였습니다.</p>
+    <p>검색 수요가 작고(구글 검색이 받아 줄 돈 하루 ₩9,000~19,000), 착지 페이지 문구가 광고 문구보다 크게 말하며, 리드의 96%가 메타에서 옵니다.</p>
+    <p><b>다시 볼 때 (제안)</b> · ① 착지 페이지 과장 문구 정리가 끝난 뒤(다른 세션에서 진행 중) · ② 2월 중순, 3월 성수기 전. '전자칠판' 검색은 매년 3월 중순이 정점입니다.</p>
+  </div>
+
+  <div class="sec-head">
+    <span class="eyebrow">11/6 · 지금 집중</span>
+    <h2>지금은 영상·미디어 광고에 집중합니다</h2>
+    <p class="lede">유튜브·디맨드젠·메타로 원장님을 찾고, 본 사람을 다시 부릅니다. 지금 도는 것과 다음 순서입니다. 계정은 바꾸지 않았습니다.</p>
+  </div>
+
+  <h3>지금 도는 것 (11/6 기준)</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>캠페인</th><th>어디 · 목표</th><th class="num">돈</th><th>기간</th><th>상태</th></tr></thead>
+    <tbody>
+      <tr><td><b>C1 유튜브 전반성장_1102</b></td><td>Google Ads 395 · 동영상 조회</td><td class="num">하루 약 ₩4,600<span class="sub">총 ₩147,777</span></td><td>11/2–12/3</td><td><span class="pill p-ok">진행 중</span> 11/4 보정(S1+S2, X1·X3 제외)</td></tr>
+      <tr><td><b>G_DG_[SW]_AI강의분석</b></td><td>395 · 디맨드젠 · 웹사이트 트래픽</td><td class="num">하루 ₩20,000<span class="sub">최대 ₩280,000</span></td><td>11/5–11/18</td><td><span class="pill p-ok">진행 중</span> T1 시험</td></tr>
+      <tr><td><b>스튜디오 '원장님들 좋아죽는 AI'</b></td><td>유튜브 스튜디오 · 웹사이트 방문</td><td class="num">총 ₩100,000</td><td>11/2–11/30</td><td><span class="pill p-ok">진행 중</span> T1 비교 대상</td></tr>
+      <tr><td><b>스튜디오 '수업 중에 아이들 이해 상태…'</b></td><td>유튜브 스튜디오 · 시청자층 성장</td><td class="num">—</td><td>11/4~</td><td><span class="pill p-warn">결정 대기</span> 학생 쪽 쏠림 우려</td></tr>
+      <tr><td><b>메타 상시(AI강의평가)_260825</b></td><td>메타 · 리드 양식</td><td class="num">—</td><td>상시</td><td><span class="pill p-ok">진행 중</span> M2 제외</td></tr>
+      <tr><td><b>메타 상시(브랜드필름)</b></td><td>메타 · 리드 양식</td><td class="num">하루 $40<span class="sub">캠페인 예산</span></td><td>상시</td><td><span class="pill p-mute">검토 중</span> 11/6 영상 3비율·양식 교체, M2 제외</td></tr>
+      <tr><td><b>924 실적 최대화 · 유튜브</b></td><td>Google Ads 924</td><td class="num">하루 ₩10,000<span class="sub">실적 최대화</span></td><td>유튜브 11/12 종료</td><td><span class="pill p-danger">멈출 대상</span> 전환 신호 없이 쓰는 중 · 승인 대기</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>다음 순서</h3>
+  <ol class="check">
+    <li><div><b>924 캠페인 중지 + 395 GA4 <code>generate_lead</code> 보조로 내리기 · 승인 대기</b><p>PR #52가 운영에 있어 사이트 전환은 395로 갑니다. 924는 전환 신호 없이 돈만 씁니다. 395의 <code>generate_lead</code>를 그대로 두면 상담·쇼룸 리드가 두 번 잡힙니다.</p></div></li>
+    <li><div><b>11/18 T1 판정 → C2 디맨드젠 리드</b><p>AI강의분석과 스튜디오 프로모션의 방문 질을 비교한 뒤, C2를 영상 + 이미지 소재로 만듭니다. 광고그룹 A <code>S1</code> · B <code>S2</code>, 제외 <code>X1</code>·<code>X2</code>·<code>X3</code>.</p></div></li>
+    <li><div><b>11/22 T6 → C3 리마케팅</b><p>R1·R2 목록 크기를 보고 게재 가능한 목록만으로 켭니다. 하나도 없으면 미루고 예산을 C2로 옮깁니다.</p></div></li>
+    <li><div><b>11/30 스튜디오 프로모션 종료 → 다시 살지 판단</b><p>T1 결과로 정합니다. 디맨드젠이 낫다면 다시 사지 않습니다.</p></div></li>
+  </ol>
+  <p class="lede" style="font-size:13.5px"><b style="color:var(--fg)">제안 · 검색 예산 옮기기.</b> 검색에 잡았던 하루 ₩14,000을 C2·C3 쪽으로 돌립니다. C2(원장 세그먼트 디맨드젠)에 먼저 넣고, C3는 11/22 목록 점검을 통과하면 나눠 줍니다.</p>
+
+  <h3>소재 준비물</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>필요한 것</th><th>왜</th></tr></thead>
+    <tbody>
+      <tr><td>디맨드젠 이미지 3비율<span class="sub">가로 1.91:1 · 정사각 1:1 · 세로 4:5 + 로고</span></td><td>이미지가 있어야 디스커버·Gmail 게재가 열립니다. 지금 AI강의분석은 이미지가 없어 유튜브에만 나갑니다</td></tr>
+      <tr><td>가로 16:9 영상 1개</td><td>AI강의분석의 '가로 동영상 필요' 경고를 없애고, 인스트림 게재를 넓힙니다</td></tr>
+      <tr><td>메타 브랜드필름 재사용 검토<span class="sub">4x5 · 1x1 · 9x16</span></td><td>11/6 메타에 올린 쇼릴 30초 3비율을 C2 영상 소재로 쓸 수 있는지 봅니다</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="shorts-1104">
+  <div class="sec-head">
+    <span class="eyebrow">11/4 추가 · 유튜브 쇼츠 광고</span>
+    <h2>'AI로 수업분석과 강사관리까지 하는 시대' 쇼츠에 하루 ₩20,000</h2>
+    <p class="lede">오늘 올린 55초 쇼츠입니다. 2주 동안 시험 집행하고, 클릭당 비용과 착지 페이지 반응을 보고 연말까지 늘릴지 정합니다. 집행 방식은 Google Ads 디맨드젠을 권합니다. 유튜브 스튜디오 '홍보'로 돌리면 학생 시청자에게 예산이 쏠릴 가능성이 큽니다.</p>
+  </div>
+
+  <div class="tbl"><table>
+    <thead><tr><th>확인한 것 (11/4)</th><th>값</th><th>뜻</th></tr></thead>
+    <tbody>
+      <tr><td>영상</td><td><code>youtube.com/shorts/-BQ9XAyS2c8</code> · 55초 · 설명 없음</td><td>AI 강의 분석과 강사 관리가 주제라서 원장님이 대상입니다</td></tr>
+      <tr><td>게시 후 몇 시간 자연 조회</td><td>1,061회 · Shorts 피드 92.7% · 구독 +1</td><td>채널 평소 수준(1,000~1,400)입니다. 시청 지속 데이터는 최대 2일 뒤에 나옵니다</td></tr>
+      <tr><td>395 잔액</td><td>₩977,193 (11/2 ₩100만 수동 충전)</td><td>이미 잡힌 예산(C1 + 스튜디오 프로모션 2개 = ₩347,777)을 빼도 2주 시험 ₩280,000은 들어갑니다</td></tr>
+      <tr><td>스튜디오 프로모션 '원장님들 좋아죽는 AI'</td><td>웹사이트 방문 목표 · 총 ₩100,000 · 11/2–11/30 · ₩5,476에 방문 100</td><td>방문 1건 약 ₩55로 싸지만, 395의 리드 전환은 아직 0입니다. 싼 방문이 원장님 방문인지는 모릅니다</td></tr>
+      <tr><td>채널 시청자</td><td>조회 상위가 '진짜들의 시간, 정.시.'·'수능 금지곡' 같은 수험생 쇼츠</td><td>스튜디오 홍보는 '채널에 참여할 가능성이 큰 시청자'에게 나가므로 학생 쪽으로 쏠립니다</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="tbl"><table>
+    <thead><tr><th>방법</th><th>좋은 점</th><th>걸리는 점</th></tr></thead>
+    <tbody>
+      <tr><td><b>디맨드젠 (권장)</b><span class="sub">Google Ads 395에서 새 캠페인</span></td><td>원장님 검색어 세그먼트·나이로 대상을 좁힙니다. 어드민 Google Ads 섹션(PR #55)의 캠페인 실적 표에 잡히고, PR #52 배포 뒤에는 같은 캠페인을 전환 입찰로 바꿉니다</td><td>설정할 것이 많습니다(아래 표). 정사각형 로고 이미지가 필요합니다</td></tr>
+      <tr><td>유튜브 스튜디오 '홍보'</td><td>2분이면 켭니다. 기존 프로모션 2개와 같은 방식입니다</td><td>위치(국가)와 일부 고급 타깃만 고릅니다. 학생 쪽으로 쏠릴 수 있고, Google Ads 캠페인 목록에 보이지 않아 어드민에 잡히는지 확인이 필요합니다</td></tr>
+    </tbody>
+  </table></div>
+
+  <article class="camp">
+    <div class="camp-h"><span class="name">G_DG_[SW]_AI강의분석</span><span class="pill p-ok">11/4 생성 · 광고 검토 중</span><span class="pill p-mute">일 ₩20,000 · 11/5–11/18 · 최대 ₩280,000</span>
+      <span class="why">영상을 본 원장님을 '녹화·AI 리포트' 페이지로 데려와, 상담·쇼룸 전환과 12월 리마케팅 목록의 씨앗을 만듭니다.</span></div>
+    <dl class="camp-b">
+      <dt>유형·목표</dt><dd>디맨드젠 · 목표 '웹사이트 트래픽' · 입찰 클릭수 최대화. PR #52 배포 뒤 전환이 쌓이면 '도입 상담 신청'·'쇼룸 예약 완료' 전환수 최대화로 바꿉니다</dd>
+      <dt>채널</dt><dd>YouTube만(Shorts · 인스트림 · 인피드). 디스커버·Gmail은 이미지 소재가 없어 끕니다</dd>
+      <dt>위치·언어</dt><dd>대한민국 · 한국어</dd>
+      <dt>맞춤 세그먼트</dt><dd><div class="kw"><code>학원 관리 프로그램</code><code>학원 강사 관리</code><code>강사 평가</code><code>수업 녹화</code><code>수업 분석 AI</code><code>학원 운영</code><code>학원 창업</code><code>학원 전자칠판</code></div><span class="sub">'이런 검색을 한 사람' 기준. C1과 겹치는 단어는 같은 세그먼트를 재사용해도 됩니다</span></dd>
+      <dt>인구통계</dt><dd>25–64세 + 알 수 없음. 18–24세는 뺍니다(수험생·대학생 차단). 구글 연령 구간에 30세 경계가 없어 25세로 잡았습니다</dd>
+      <dt>콘텐츠 제외</dt><dd>어린이용 콘텐츠, 라이브 스트리밍, 민감한 콘텐츠 '제한된 인벤토리'</dd>
+      <dt>최종 URL</dt><dd><code>https://classin.co.kr/product/ai-report?utm_source=youtube&amp;utm_medium=paid_video&amp;utm_campaign=ai_lecture_short_1104</code><span class="sub">이 페이지에 '강사 관리 — 신입 강사의 수업, 리포트로 먼저 봅니다' 블록이 있어 영상 주제와 맞습니다</span></dd>
+      <dt>광고 제목</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul>
+        <li>강사 열 명의 수업, 리포트로 봅니다<span class="w">34/40</span></li>
+        <li>AI가 수업을 분석해 리포트로<span class="w">27/40</span></li>
+        <li>원장님이 교실에 없어도 수업이 보입니다<span class="w">38/40</span></li>
+        <li>신입 강사의 수업, 먼저 확인하세요<span class="w">33/40</span></li>
+        <li>좋은 수업이 학원에 남습니다<span class="w">27/40</span></li>
+      </ul></div></dd>
+      <dt>긴 제목</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul><li>수업이 끝나면 자동 녹화와 AI 리포트. 원장님이 교실에 없어도 학원의 모든 수업이 보입니다<span class="w">87/90</span></li></ul></div></dd>
+      <dt>설명</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul>
+        <li>온라인 수업도 교실 수업도 자동으로 녹화되고, 음성인식이 수업 내용을 리포트로 정리합니다.<span class="w">88/90</span></li>
+        <li>신입 강사의 수업을 참관 없이 리포트로 먼저 봅니다. 목동 쇼룸에서 직접 확인해 보세요.<span class="w">84/90</span></li>
+      </ul></div></dd>
+      <dt>행동 유도</dt><dd>자세히 알아보기 · 업체명 'ClassIn 클래스인' · 로고는 395 애셋 라이브러리에 있던 정사각형 ClassIn 로고</dd>
+      <dt>자동 소재</dt><dd>짧은 동영상·가로 크기 조정·방문 페이지 미리보기는 켰습니다. 구글이 문구를 지어 붙이는 '생성된 텍스트'와 '동영상 오버레이'는 껐습니다(검토 안 된 문구 차단)</dd>
+      <dt>생성 기록</dt><dd>11/4 395에 게시 · 캠페인 ID 24423930843 · 광고그룹 '원장_AI강의분석쇼츠' · 잠재고객 '원장_학원운영 검색자' · 광고 효력 '보통'. 세로 영상만 있어 '가로 동영상 필요' 경고가 있습니다(Shorts 게재에는 영향 없음). 구글 권장 예산 ₩39,000은 따르지 않았습니다</dd>
+      <dt>2주 뒤 판단</dt><dd>클릭당 비용, <code>/product/ai-report</code> 참여 세션 비율(GA4, utm_campaign 기준), 자료 신청·상담 수를 스튜디오 프로모션(방문 1건 ₩55)과 나란히 봅니다. 낫다면 12/31까지 늘리고(남은 43일 × ₩20,000 = ₩860,000, 추가 충전 필요), 아니면 예산을 C2로 옮깁니다</dd>
+      <dt>C2와의 관계</dt><dd>C2 리드(디맨드젠, 11/9~ 계획)도 원장님 대상입니다. C2를 켤 때 이 영상을 C2 소재로 넣고 두 캠페인을 합칠지 정합니다<span class="sub" style="display:block;color:var(--muted);font-size:12.5px">11/4 제안: 합칩니다. 아래 세그먼트 구조 참고</span></dd>
+    </dl>
+  </article>
+  <p class="lede" style="font-size:13.5px">영상 설명이 비어 있습니다. 첫 줄에 "클래스인 AI 강의 분석 · classin.co.kr/product/ai-report"를 넣으면 자연 조회에서도 맥락이 생깁니다(쇼츠 설명의 링크는 클릭되지 않을 수 있습니다).</p>
+</section>
+
+<section id="applied-1104">
+  <div class="sec-head">
+    <span class="eyebrow">11/4 적용 내역</span>
+    <h2>오늘 실제 계정에 바꾼 것</h2>
+    <p class="lede">사용자 승인('전부 다 진행') 뒤 Google Ads 395, GA4, 유튜브 스튜디오, 메타 광고 관리자에서 바꿨습니다. 메타 예산은 옮기지 않았습니다. 앞선 분석의 비교가 틀려서입니다(아래 메타 섹션).</p>
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>어디</th><th>무엇을</th><th>상태</th></tr></thead>
+    <tbody>
+      <tr><td>GA4</td><td>X1 상담·쇼룸 신청 완료자(540일) · X2 로그인·계정 방문자(90일) · R2 제품·쇼룸·자료 방문자(30일)</td><td><span class="pill p-ok">만듦</span> X1·X2는 Google Ads로 넘어온 것까지 확인</td></tr>
+      <tr><td>Google Ads 395</td><td>S1 운영고민 검색어 7개 · S2 수업도구 검색어 7개. '강사 평가'는 정책상 승인이 안 돼 넣지 않았습니다</td><td><span class="pill p-ok">만듦</span> 구글 검토 중</td></tr>
+      <tr><td>Google Ads 395</td><td>R1 원장 대상 영상 16개 시청자(90일) · R1b 같은 영상 광고 시청자(90일) · X3 수험생 쇼츠 6개와 학생 가이드 3개 시청자(540일)</td><td><span class="pill p-ok">만듦</span> 회원 모으는 중</td></tr>
+      <tr><td>C1 유튜브 전반성장</td><td>유튜브만(동영상 파트너 끔) · 주 3회 · S1+S2 · 25–64세 + 알 수 없음 · X1·X3 제외</td><td><span class="pill p-ok">적용</span></td></tr>
+      <tr><td>395 계정 전체</td><td>콘텐츠 적합성에서 라이브 영상·삽입 동영상·가족용 콘텐츠 제외</td><td><span class="pill p-ok">적용</span> 모든 캠페인에 걸림, 구글 예상 인벤토리 −3%</td></tr>
+      <tr><td>디맨드젠 AI강의분석</td><td>X1·X3 제외만 추가. 대상·예산은 그대로</td><td><span class="pill p-ok">적용</span></td></tr>
+      <tr><td>유튜브 스튜디오</td><td>'회의용 툴이 아닌 교육용 툴…' 시청자층 성장 프로모션</td><td><span class="pill p-ok">일시중지</span></td></tr>
+      <tr><td>메타 Classin Korea</td><td>M1 리드 양식 열고 미제출(90일) · M2 리드 양식 제출자(90일, 메타 최대치)</td><td><span class="pill p-ok">만듦</span></td></tr>
+      <tr><td>메타 · 상시(AI강의평가)_260825</td><td>M2 제외. 공유 저장 타겟을 바꾸지 않고, 이 광고 세트 전용 새 타겟으로 저장했습니다</td><td><span class="pill p-ok">게시됨</span> 학습 단계가 다시 시작될 수 있음</td></tr>
+      <tr><td>메타</td><td>M3 동영상 시청자</td><td><span class="pill p-warn">못 함</span> 영상을 하나씩 골라야 함</td></tr>
+      <tr><td>경로 B 개발</td><td>MKT 단계 변화를 메타 리드 번호로 보내는 코드(꺼진 채)</td><td><span class="pill p-mute">PR 열림</span> <a href="https://github.com/classinkr-main/classinkr-web/pull/69">#69</a> · 꺼진 채 · 켜면 바로 보낼 건 86건(dryRun)</td></tr>
+      <tr><td>개인정보처리방침</td><td><a href="https://claude.ai/artifact/3c4VP5C5zsEyv1wcLAs8Tu">개정안 초안(법무 검토용)</a></td><td><span class="pill p-warn">법무 검토 대기</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px"><b style="color:var(--fg)">하면서 새로 본 것.</b> GA4가 센 사이트 사용자는 28일에 115명뿐입니다(쿠키 분석에 동의한 방문자만 셉니다). 그중 23명이 로그인·계정 페이지를, 64명이 제품·쇼룸·자료 페이지를 봤습니다. 리마케팅 목록은 천천히 찰 것입니다. 메타 계정에는 남이 만든 크리에이티브 임시 저장본 2건(오류 상태)이 게시 대기 중이고, 손대지 않았습니다. 예약된 '상시(브랜드필름)'에는 M2 제외를 넣지 않았습니다.</p>
+</section>
+
+<section id="segments-1104">
+  <div class="sec-head">
+    <span class="eyebrow">11/4 추가 · 세그먼트·타깃 구조</span>
+    <h2>캠페인마다 누구에게 보여 주는지</h2>
+    <p class="lede">11/4에 395의 캠페인 목록, 연령 보고서, 잠재고객 보고서, 잠재고객 관리자를 직접 확인했습니다. 지금 원장님을 골라서 보여 주는 캠페인은 새 디맨드젠 하나뿐입니다. 리마케팅 목록은 아직 모두 0명이고, 제외 목록은 하나도 없습니다. 아래 제안은 공용 세그먼트를 한 번 만들어 캠페인마다 나눠 거는 구조입니다.</p>
+  </div>
+
+  <div class="layers">
+    <div class="layer"><span class="pill p-ok">신규 발굴</span><span class="d">ClassIn을 모르는 원장님을 찾습니다. '이런 검색을 한 사람' 맞춤 세그먼트로 고릅니다.</span></div>
+    <div class="layer"><span class="pill p-mute">리마케팅</span><span class="d">영상이나 사이트를 한 번 본 원장님을 다시 부릅니다. 쇼룸 예약·상담으로 닫는 단계입니다.</span></div>
+    <div class="layer"><span class="pill p-danger">제외</span><span class="d">돈을 쓰면 안 되는 사람을 뺍니다. 이미 신청한 사람, 이미 쓰는 학원, 수험생 시청자입니다.</span></div>
+  </div>
+
+  <h3>지금 걸려 있는 것 (11/4 확인)</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>캠페인</th><th>누구에게</th><th>세그먼트</th><th>실적·상태</th><th>빈 곳</th></tr></thead>
+    <tbody>
+      <tr><td><b>C1 유튜브 전반성장_1102</b><span class="sub">동영상 조회 · 총 ₩147,777 · 11/2–12/3</span></td><td>대한민국 · 25–64세<span class="sub">18–24세·65세 이상·나이 알 수 없음은 이미 빠져 있습니다</span></td><td>없음. 유튜브가 싼 조회를 알아서 고릅니다</td><td>11/2–3 조회 495회 · CPV ₩10<span class="sub">조회의 72%가 45–64세</span></td><td><span class="pill p-warn">승인 대기</span> 원장님인지 알 수 없습니다. 보정안은 아래 배정표에 있습니다</td></tr>
+      <tr><td><b>스튜디오 '원장님들 좋아죽는 AI'</b><span class="sub">웹사이트 방문 · ₩100,000 · 11/30까지</span></td><td>대한민국 · 나머지는 자동<span class="sub">'채널 시청자 기반'</span></td><td>고를 수 없음. 'Persona' 잠재고객이 자동으로 생겼습니다</td><td>₩5,476에 <code>/contact</code> 방문 100</td><td><span class="pill p-danger">쏠림</span> 채널 시청자가 수험생 쇼츠 시청자라 학생에게 갈 가능성이 큽니다</td></tr>
+      <tr><td><b>스튜디오 '회의용 툴이 아닌 교육용 툴…'</b><span class="sub">시청자층 성장 · ₩100,000</span></td><td>같음</td><td>같음</td><td>₩7,136에 구독 25</td><td><span class="pill p-danger">쏠림</span> 학생 구독자가 늘수록 채널 시청자층이 더 학생 쪽으로 기울고, 자동 타깃 전체가 그쪽을 따라갑니다</td></tr>
+      <tr><td><b>G_DG_[SW]_AI강의분석</b><span class="sub">디맨드젠 · 일 ₩20,000 · 11/5–11/18</span></td><td>대한민국에 있거나 자주 방문 · 한국어 · 25–64세 + 알 수 없음</td><td>맞춤 세그먼트 '원장_학원운영 강사관리 검색어'(검색어 8개) · 최적화 타겟팅 끔</td><td>11/5 시작 대기<span class="sub">구글 표시 '적격 잠재고객(제한적)'</span></td><td><span class="pill p-warn">주의</span> 검색어 8개 중 '강사 평가'가 정책상 승인되지 않아 '제한적'으로 나옵니다. 나머지 7개로 게재됩니다. C2와 대상이 같습니다</td></tr>
+      <tr><td><b>924 '유튜브 채널 광고(쇼츠+메타영상)_261030'</b></td><td colspan="2">395와 같은 영상을 다른 계정에서 집행</td><td>진행 중</td><td><span class="pill p-ok">결정됨</span> 같은 사람을 두 계정이 서로 경쟁해 삽니다. PR #52 배포 날 중지합니다</td></tr>
+      <tr><td><b>C2 · C3 · C4</b><span class="sub">계획만 있음</span></td><td colspan="2">C2는 원장 세그먼트(새 디맨드젠과 겹침), C3는 GA4 리마케팅 목록, C4는 검색 키워드</td><td>아직 없음</td><td><span class="pill p-warn">주의</span> C3가 쓸 목록이 아직 0명입니다</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>리마케팅 재료 (11/4 잠재고객 관리자)</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>목록</th><th>출처</th><th>크기</th><th>뜻</th></tr></thead>
+    <tbody>
+      <tr><td>요금 페이지 방문자(180일) · 문의 시작 후 미접수 · 자료 다운로드</td><td>GA4 (11/3 생성)</td><td>각 0명 · 게재 불가</td><td>C3가 쓸 목록입니다. 아직 비어 있습니다</td></tr>
+      <tr><td>All Users of ClassIn KR Web</td><td>GA4 자동</td><td>0명 · 게재 불가</td><td>사이트 방문자 전체 목록도 비어 있습니다</td></tr>
+      <tr><td>Viewed any video (Promote auto)</td><td>유튜브 자동</td><td>YouTube 410 · 검색 380 · Gmail 220</td><td>채널 영상을 본 모든 사람입니다. 수험생이 대부분이라 그대로 쓰면 학생을 다시 쫓아갑니다</td></tr>
+      <tr><td>Liked · Subscribed · Visited channel (Promote auto)</td><td>유튜브 자동</td><td>8명 이하 또는 '회원 추가 중'</td><td>아직 쓸 수 없습니다</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">GA4 목록이 비어 있는 이유는 두 가지입니다. 11/3에 만들어 그날부터 모이기 시작했고, 쿠키 배너에서 마케팅에 동의한 방문자만 들어갑니다(사이트 기본값이 광고 개인화 거부). 그래서 목록은 천천히 찹니다. C3를 11/23에 켜려면 11/22에 크기를 보고, '게재 불가' 목록은 빼고 켭니다.</p>
+
+  <h3>제안 · 공용 세그먼트 4개 + 제외 목록 3개</h3>
+  <p class="lede" style="font-size:13.5px">세그먼트는 캠페인마다 따로 만들지 않고, 한 번 만들어 여러 캠페인에 겁니다. 그래야 어떤 세그먼트가 리드를 만드는지 캠페인끼리 비교할 수 있습니다. 목록은 만든 날부터 모이므로 캠페인보다 먼저 만듭니다. 만드는 데는 돈이 들지 않습니다.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>이름</th><th>층</th><th>만드는 곳</th><th>내용</th><th>쓰는 캠페인</th></tr></thead>
+    <tbody>
+      <tr><td><b>S1 원장_운영고민</b></td><td><span class="pill p-ok">신규 발굴</span></td><td>Google Ads 맞춤 세그먼트 (검색어 기준)</td><td><div class="kw"><code>학원 운영</code><code>학원 창업</code><code>학원 마케팅</code><code>퇴원율</code><code>고교학점제</code><code>학원 관리 프로그램</code><code>학원 강사 관리</code><code>강사 평가</code></div></td><td>C1 · C2-A</td></tr>
+      <tr><td><b>S2 원장_수업도구</b></td><td><span class="pill p-ok">신규 발굴</span></td><td>Google Ads 맞춤 세그먼트 (검색어 기준)</td><td><div class="kw"><code>학원 전자칠판</code><code>전자칠판 추천</code><code>수업 녹화</code><code>강의 녹화 장비</code><code>수업 분석 AI</code><code>온라인 수업 플랫폼</code><code>학원 lms</code></div></td><td>C1 · C2-B</td></tr>
+      <tr><td><b>R1 원장 영상 시청자</b></td><td><span class="pill p-mute">리마케팅</span></td><td>YouTube 데이터 세그먼트 (특정 동영상 시청, 광고로 본 사람 포함)</td><td>AI강의분석 쇼츠, '원장님들 좋아죽는 AI', '회의용 툴이 아닌 교육용 툴…'처럼 원장님 대상 영상만 고릅니다. C1과 디맨드젠 조회가 이 목록을 채웁니다</td><td>C3</td></tr>
+      <tr><td><b>R2 사이트 관심 방문자</b></td><td><span class="pill p-mute">리마케팅</span></td><td>GA4 잠재고객 (기존 3개 + 새 1개)</td><td>요금 페이지 180일 · 문의 시작 후 미접수 · 자료 다운로드 · <b>새로</b> <code>/product/*</code>·<code>/showroom</code>·<code>/resources</code> 방문 30일</td><td>C3 · C4 관찰</td></tr>
+      <tr><td><b>X1 신청 완료자</b></td><td><span class="pill p-danger">제외</span></td><td>GA4 잠재고객 (새로)</td><td>도입 상담·쇼룸 예약을 마친 사람, 540일. GA4 <code>generate_lead</code> 중 <code>lead_type=demo_request</code>와 쇼룸 예약 기준</td><td>C1 · 디맨드젠 · C2 · C3</td></tr>
+      <tr><td><b>X2 기존 사용자</b></td><td><span class="pill p-danger">제외</span></td><td>GA4 잠재고객 (새로)</td><td><code>/login</code>·<code>/account</code> 방문자, 90일. 이미 계정이 있는 학원입니다. <code>/download</code>(앱 받기)는 체험하려는 원장님도 오므로 넣지 않습니다</td><td>C2 · C3</td></tr>
+      <tr><td><b>X3 수험생 시청자</b></td><td><span class="pill p-danger">제외</span></td><td>YouTube 데이터 세그먼트 (새로)</td><td>'진짜들의 시간, 정.시.'·'수능 금지곡' 같은 수험생 쇼츠를 본 사람</td><td>C1 · 디맨드젠 · C2 · C3</td></tr>
+      <tr><td><b>고객 일치</b><span class="sub">보류</span></td><td><span class="pill p-danger">제외</span></td><td>고객 연락처 업로드</td><td>기존 고객 연락처로 제외하고, 비슷한 사람으로 넓힙니다. 개인정보처리방침 개정과 395 약관 동의가 먼저입니다. 그 전에는 X2가 대신합니다</td><td>나중</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px"><b style="color:var(--fg)">공통 규칙.</b> 위치는 '대한민국에 있거나 자주 방문하는 사용자', 언어는 한국어입니다. 나이는 18–24세와 65세 이상을 빼고 '알 수 없음'은 남깁니다. 25–34세도 남깁니다. 도입을 검증하는 실장·교무도 대상이기 때문입니다(브랜드 기준: 원장 최종 결정, 실장·교무 검증). 동영상 캠페인은 어린이용 콘텐츠·라이브·삽입 동영상을 뺍니다. 새 디맨드젠의 세그먼트는 S1과 S2를 섞은 것입니다. 시험 중이라 그대로 두고, C2에서 둘로 나눕니다.</p>
+
+  <h3>캠페인별 배정</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>캠페인</th><th>역할</th><th>신규 발굴</th><th>리마케팅</th><th>제외</th><th>그 밖의 설정</th></tr></thead>
+    <tbody>
+      <tr><td><b>C1</b> 유튜브 전반성장<span class="sub">승인 대기</span></td><td>싸게 많이 보여 주고, 원장님 영상 시청자(R1)를 쌓습니다</td><td><div class="kw"><code>S1</code><code>S2</code></div></td><td>—</td><td><div class="kw neg"><code>X1</code><code>X3</code></div></td><td>25–64세 + 알 수 없음(계획의 35–64세에서 넓힘) · 게재빈도 7일 3회 · 콘텐츠 제외 3종</td></tr>
+      <tr><td><b>새 디맨드젠</b> AI강의분석<span class="sub">11/5–11/18</span></td><td>2주 클릭 시험</td><td>지금 세그먼트 그대로</td><td>—</td><td><div class="kw neg"><code>X1</code><code>X3</code></div></td><td>시험 중에는 대상을 바꾸지 않고 제외만 더합니다. 11/18에 끝나면 C2가 이어받습니다</td></tr>
+      <tr><td><b>C2</b> 리드<span class="sub">#52·#57 배포 뒤</span></td><td>리드 (맞춤 목표 'C2 리드')</td><td>광고그룹 A <code>S1</code> · B <code>S2</code> · C 유사 세그먼트(씨앗이 쌓인 뒤)</td><td>— (C3가 맡음)</td><td><div class="kw neg"><code>X1</code><code>X2</code><code>X3</code></div></td><td>소재는 AI강의분석 쇼츠 + C1 영상. 최적화 타겟팅은 끈 채로 시작합니다</td></tr>
+      <tr><td><b>C3</b> 리타게팅<span class="sub">11/23~</span></td><td>본 사람을 쇼룸 예약·상담으로</td><td>—</td><td><div class="kw"><code>R1</code><code>R2</code></div><span class="sub">게재 가능한 목록만</span></td><td><div class="kw neg"><code>X1</code><code>X2</code></div></td><td>11/22에 목록 크기를 봅니다. 모두 작으면 미루고 예산은 C2로 옮깁니다</td></tr>
+      <tr><td><b>C4</b> 검색<span class="sub"><span class="pill p-warn">보류 · 11/6</span></span></td><td>의도가 높은 검색</td><td>키워드가 대상</td><td><code>R2</code> · <code>S1</code> 관찰</td><td>학생 제외어(로그인·숙제 등)</td><td>세그먼트로 좁히지 않고 '관찰'로만 겁니다</td></tr>
+      <tr><td><b>스튜디오 프로모션 2개</b></td><td>—</td><td colspan="3">대상을 고를 수 없습니다</td><td>'시청자층 성장'은 중지를 권합니다. '웹사이트 방문'은 11/30까지 두고 디맨드젠과 비교한 뒤 다시 사지 않습니다</td></tr>
+      <tr><td><b>924 유튜브</b></td><td>—</td><td colspan="3">—</td><td>PR #52 배포 날 중지(결정됨)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">'관찰'은 대상을 좁히지 않고, 그 세그먼트에 든 사람의 실적만 따로 보는 설정입니다. 검색 캠페인에서 입찰 조정 근거로 씁니다.</p>
+
+  <h3>새 디맨드젠과 C2는 합치기를 권합니다</h3>
+  <p>둘 다 원장님 검색어 세그먼트를 쓰는 디맨드젠입니다. 따로 돌리면 같은 원장님을 두 캠페인이 서로 경쟁해 사고, 하루 ₩20,000과 ₩14,000으로 나뉘어 어느 쪽도 학습할 전환이 모자랍니다. AI강의분석은 계획대로 11/18까지 클릭 시험으로 끝내고, C2를 켤 때 그 쇼츠를 C2 소재로 옮깁니다. #52·#57 배포가 늦어 C2가 11/18 뒤에 켜지면, 그 사이에는 AI강의분석을 하루 ₩10,000으로 줄여 이어 가는 방법이 있습니다.</p>
+
+  <h3>시험 계획</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>시험</th><th>기간</th><th>비교</th><th>보는 지표</th><th>판단</th></tr></thead>
+    <tbody>
+      <tr><td><b>T1</b> 디맨드젠 vs 스튜디오</td><td>11/5–11/18</td><td>AI강의분석 vs '원장님들 좋아죽는 AI'</td><td>방문 1건 비용 · GA4 참여 세션 비율·평균 참여 시간 · 자료 신청·상담 수</td><td>디맨드젠 방문의 질이 낫다면 스튜디오 프로모션은 다시 사지 않습니다</td></tr>
+      <tr><td><b>T2</b> C1 보정 전후</td><td>보정 전 2주 vs 후 2주</td><td>같은 캠페인</td><td>CPV · 조회율 · R1 목록이 느는 속도 · 유튜브에서 온 사이트 세션</td><td>대상을 좁히면 CPV는 오릅니다. 조회 단가보다 사이트 참여 세션 1건당 비용으로 봅니다</td></tr>
+      <tr><td><b>T3</b> C2 세그먼트 A vs B</td><td>C2 시작 후 4주</td><td>운영고민 vs 수업도구 (같은 소재)</td><td>'C2 리드' 전환 1건당 비용</td><td>예산이 작아 4주 누적으로 봅니다. 두 배 넘게 차이 날 때만 약한 쪽 예산을 줄입니다</td></tr>
+      <tr><td><b>T4</b> 유사 세그먼트</td><td>씨앗이 구글 최소 기준을 넘은 뒤</td><td>C2에 광고그룹 C 추가 (씨앗: 자료 신청자 + 상담 신청자)</td><td>T3와 같음</td><td>A·B보다 싸면 예산을 옮깁니다</td></tr>
+      <tr><td><b>T5</b> 최적화 타겟팅</td><td>C2 전환이 30일에 15건을 넘은 뒤</td><td>광고그룹 하나만 켜고 나머지와 비교</td><td>전환 1건당 비용 · CRM에서 상담으로 이어진 비율</td><td>리드 질이 떨어지면 다시 끕니다</td></tr>
+      <tr><td><b>T6</b> 리마케팅 목록 점검</td><td>11/22</td><td>—</td><td>목록별 '게재 가능' 여부</td><td>게재 가능한 목록만으로 C3를 켜고, 하나도 없으면 미룹니다</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>승인 뒤 만드는 순서</h3>
+  <ol class="check">
+    <li><div><b>목록·세그먼트 먼저 (돈 안 듦)</b><p>S1·S2는 Google Ads, R1·X3는 YouTube 데이터 세그먼트, R2 추가분·X1·X2는 GA4에서 만듭니다. 목록은 만든 날부터 모입니다.</p></div></li>
+    <li><div><b>C1 보정</b><p>S1+S2, 25–64세 + 알 수 없음, X1·X3 제외, 콘텐츠 제외 3종, 게재빈도 7일 3회.</p></div></li>
+    <li><div><b>새 디맨드젠에 제외만 추가</b><p>X1·X3. 대상과 예산은 그대로 둡니다.</p></div></li>
+    <li><div><b>스튜디오 '시청자층 성장' 중지</b><p>멈추면 남은 금액은 쓰이지 않습니다.</p></div></li>
+    <li><div><b>PR #52·#57 배포 날</b><p>924 중지 · 395 GA4 가져오기 전환을 보조로 · C2를 광고그룹 A·B로 생성.</p></div></li>
+    <li><div><b>11/22 목록 점검 뒤 C3</b><p>T6 기준으로 켜거나 미룹니다.</p></div></li>
+  </ol>
+</section>
+
+<section id="meta-funnel-1104">
+  <div class="sec-head">
+    <span class="eyebrow">11/4 추가 · 메타 리드 리타게팅·단계별 퍼널</span>
+    <h2>메타 리드 827건을 단계별로 다시 쓰기</h2>
+    <p class="lede">MKT(Compass)에 쌓인 메타 리드는 2025-04-22부터 827건입니다(11/4 기준). 리드마다 단계가 이미 기록돼 있어서, 단계마다 다른 말을 하고 끝난 사람은 빼는 퍼널을 만들 수 있습니다. 데이터는 충분합니다. 걸리는 것은 개인정보 조건입니다.</p>
+  </div>
+
+  <h3>지금 메타 리드는 어느 단계에 있나 (Compass, 11/4)</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>단계 (MKT 표기)</th><th class="num">건수</th><th>뜻</th></tr></thead>
+    <tbody>
+      <tr><td>유입</td><td class="num">281</td><td>폼은 냈고, 아직 다음 단계로 안 넘어간 리드</td></tr>
+      <tr><td>데모 · 미팅</td><td class="num">48 · 12</td><td>데모를 했거나 고객관리 미팅을 하는 중</td></tr>
+      <tr><td>BD인계</td><td class="num">311</td><td>영업(BD)에 넘긴 리드</td></tr>
+      <tr><td>결제</td><td class="num">0</td><td>결제 단계는 0건입니다. BD 쪽 결제일 기록은 1건, 고객관리 '결제' 표시는 3건 있습니다</td></tr>
+      <tr><td>종료</td><td class="num">175</td><td>거절 80 · 무효 65 · 무응답 18 · 보류 10</td></tr>
+      <tr class="group-row"><td colspan="3">단계와 따로 보는 숫자</td></tr>
+      <tr><td>체험 계정을 만든 리드</td><td class="num">143</td><td>ClassIn 체험 계정 개설 기록이 있음</td></tr>
+      <tr><td>폼을 다시 낸 리드</td><td class="num">129</td><td>6명 중 1명꼴입니다. 같은 사람에게 광고비를 두 번 쓴 셈이지만, 관심이 다시 생겼다는 신호이기도 합니다</td></tr>
+      <tr><td>연락처</td><td class="num">827 · 648</td><td>전화번호는 전부, 이메일은 648건에 있습니다</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>단계별 퍼널 · 누구에게 무슨 말을</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>단계</th><th>대상</th><th>광고가 할 말</th><th>어디서</th><th>데이터 경로</th></tr></thead>
+    <tbody>
+      <tr><td><b>1 관심</b></td><td>원장님 대상 영상을 봤거나 사이트를 봤지만 아직 리드가 아닌 사람</td><td>자료 받기 (도입 전 22질문, 운영 누수 진단표)</td><td>구글 C3 (R1·R2) · 메타 동영상 시청자</td><td><span class="pill p-ok">A 지금</span></td></tr>
+      <tr><td><b>2 폼만 열고 닫음</b></td><td>메타 리드 폼을 열었다가 내지 않은 사람</td><td>같은 폼을 한 번 더. 질문 수를 줄인 버전</td><td>메타</td><td><span class="pill p-ok">A 지금</span></td></tr>
+      <tr><td><b>3 리드, 통화 전</b></td><td>폼은 냈지만 통화가 안 된 원장님 (유입 281 · 무응답 18)</td><td>목동 쇼룸 60분, 우리 학원 교안으로 시연</td><td>메타 · 구글</td><td><span class="pill p-warn">B 또는 C</span></td></tr>
+      <tr><td><b>4 체험 계정</b></td><td>체험 계정을 만든 원장님 (143)</td><td>첫 주 사용법(<code>/docs/first-week</code>) · 쇼룸 예약</td><td>메타 · 구글</td><td><span class="pill p-warn">B 또는 C</span></td></tr>
+      <tr><td><b>5 데모·미팅</b></td><td>데모까지 본 원장님 (60)</td><td>1개 교실 파일럿 · 도입 전 22질문</td><td>메타 · 구글, 적게 보이게</td><td><span class="pill p-warn">B 또는 C</span></td></tr>
+      <tr><td><b>6 BD인계</b></td><td>영업이 관리 중인 원장님 (311)</td><td>설치·온보딩 지원처럼 신뢰를 주는 소재만. 영업 연락과 겹치지 않게 적게</td><td>메타</td><td><span class="pill p-warn">B 또는 C</span></td></tr>
+      <tr><td><b>7 결제·고객</b></td><td>이미 고객</td><td>신규 광고에서 뺍니다. 교실 추가는 CSM이 맡습니다</td><td>—</td><td><span class="pill p-danger">제외</span></td></tr>
+      <tr><td><b>8 종료 · 거절·무효</b></td><td>거절 80 · 무효 65</td><td>모든 광고에서 뺍니다. 거절은 90일 뒤 다시 봅니다</td><td>—</td><td><span class="pill p-danger">제외</span></td></tr>
+      <tr><td><b>9 종료 · 보류</b></td><td>보류 10</td><td>신학기 전에 다시 연락할 목록</td><td>메타 · 구글</td><td><span class="pill p-warn">B 또는 C</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">3단계 이후는 "이 사람이 지금 어느 단계인지"를 광고 플랫폼이 알아야 합니다. 그걸 알려 주는 방법이 아래 B와 C입니다. A는 플랫폼이 이미 가진 데이터만 씁니다.</p>
+
+  <h3>데이터 경로 세 가지</h3>
+  <div class="camps">
+    <article class="camp">
+      <div class="camp-h"><span class="name">A · 플랫폼 안 데이터</span><span class="pill p-ok">지금 가능</span>
+        <span class="why">우리 쪽 개인정보를 밖으로 보내지 않습니다. 메타와 구글이 이미 아는 행동(폼을 열었다, 영상을 봤다)만 씁니다.</span></div>
+      <dl class="camp-b">
+        <dt>메타</dt><dd>광고 관리자에서 맞춤 타겟 3개를 만듭니다. 리드 양식을 열었지만 안 낸 사람, 양식을 낸 사람, 동영상을 본 사람입니다</dd>
+        <dt>바로 쓰는 곳</dt><dd>'양식을 낸 사람'을 메타 신규 리드 광고에서 뺍니다. 폼을 다시 낸 129건처럼 이미 받은 리드에 돈을 또 쓰는 일이 줄어듭니다. '열고 안 낸 사람'은 2단계 리타게팅에 씁니다</dd>
+        <dt>구글</dt><dd>위 세그먼트 구조의 R1(원장 영상 시청자)·R2(사이트 관심 방문자)</dd>
+        <dt>한계</dt><dd>단계(통화 전·체험·데모)는 모릅니다. '냈다/안 냈다'까지만 압니다</dd>
+      </dl>
+    </article>
+    <article class="camp">
+      <div class="camp-h"><span class="name">B · 단계 신호를 메타로 돌려보내기</span><span class="pill p-warn">개발 + 확인</span>
+        <span class="why">MKT에서 단계가 바뀔 때마다 메타에 알려 줍니다. 메타 리드 번호로 보내므로 전화번호·이메일은 보내지 않아도 됩니다.</span></div>
+      <dl class="camp-b">
+        <dt>보내는 것</dt><dd>통화 성공 · 체험 계정 · 데모 · 결제 같은 단계 변화와 그 리드의 메타 리드 번호</dd>
+        <dt>좋아지는 것</dt><dd>메타가 '폼만 내는 사람' 대신 '데모까지 가는 사람'에 맞춰 광고를 보냅니다(메타 '전환 리드' 최적화). 무효 65건(8%) 같은 리드가 줄어드는 것을 기대합니다. 단계별 맞춤 타겟(데모 본 사람, 결제한 사람)도 생겨 3~9단계 리타게팅·제외·유사 타겟에 씁니다</dd>
+        <dt>필요한 것</dt><dd>MKT·어드민 개발 작업과 짧은 법무 확인. 메타 리드 번호는 9/8 이후 리드 265건에 연결돼 있어, 그 리드부터 바로 보낼 수 있습니다. 그 전 리드는 번호가 없어 C로만 다룹니다. 메타가 요구하는 전송 조건은 개발할 때 확인합니다</dd>
+        <dt>구글은</dt><dd>메타 리드는 구글 클릭 번호가 없어 이 방식으로는 구글에 못 보냅니다. 구글 쪽은 C가 필요합니다</dd>
+      </dl>
+    </article>
+    <article class="camp">
+      <div class="camp-h"><span class="name">C · 연락처 목록 올리기</span><span class="pill p-danger">조건 가장 무거움</span>
+        <span class="why">단계별 전화번호·이메일을 암호화해서 메타 맞춤 타겟과 구글 고객 일치에 올립니다. 메타에서 들어온 원장님에게 유튜브로도 다시 보여 줄 수 있습니다.</span></div>
+      <dl class="camp-b">
+        <dt>쓸 수 있는 양</dt><dd>전화번호 827건 전부, 이메일 648건</dd>
+        <dt>필요한 것</dt><dd>개인정보처리방침 개정, 메타 리드 폼의 동의 문구가 '광고 활용·외부 플랫폼 제공'까지 덮는지 법무 확인, 구글 395 고객 일치 약관 동의</dd>
+        <dt>걸리는 점</dt><dd>리드 표에 리드별 마케팅 동의 칸이 없습니다. 그래서 지금은 동의한 사람만 골라 올릴 수도 없습니다</dd>
+      </dl>
+    </article>
+  </div>
+  <p class="lede" style="font-size:13.5px"><b style="color:var(--fg)">권하는 순서.</b> A는 이번 주에 바로 합니다(메타 맞춤 타겟 3개 + 양식 제출자 제외). B는 법무 확인을 가볍게 하고 개발로 넘깁니다. 메타 리드의 질을 올리는 데 가장 효과가 큽니다. C는 개인정보처리방침을 개정한 뒤에 합니다. 이미 계획에 있는 향상된 전환과 같은 조건입니다.</p>
+
+  <h3>어드민·MKT에 이미 있는 리드는 어디까지 쓸 수 있나</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>가진 데이터 (11/4)</th><th class="num">건수</th><th>쓸 곳</th></tr></thead>
+    <tbody>
+      <tr><td>MKT 전체 리드<span class="sub">NEO에서 가져온 3,556건 포함</span></td><td class="num">약 5,240</td><td>단계별 목록의 원본</td></tr>
+      <tr><td>NEO 고객 계정과 연결된 리드</td><td class="num">1,009</td><td>고객 제외 목록, 유사 타겟 씨앗</td></tr>
+      <tr><td>메타 리드 (전화 · 이메일)</td><td class="num">827 · 648</td><td>단계별 리타게팅</td></tr>
+      <tr><td>메타 리드 번호가 연결된 리드 (9/8 이후)</td><td class="num">265</td><td>경로 B를 바로 시작할 수 있는 양</td></tr>
+      <tr><td>어드민 리드 표 (메타 615 포함)</td><td class="num">638</td><td>MKT와 같은 사람. 전화번호로 연결됨</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="tbl"><table>
+    <thead><tr><th>쓰는 방법</th><th>지금 가능?</th><th>이유</th></tr></thead>
+    <tbody>
+      <tr><td><b>내부 분석</b><span class="sub">어떤 광고가 데모까지 가는 리드를 만드나</span></td><td><span class="pill p-ok">지금 가능</span></td><td>개인정보가 밖으로 나가지 않습니다. 개인정보처리방침의 이용 목적에 '캠페인 성과 측정'이 있습니다. 결과는 아래 표에 있습니다</td></tr>
+      <tr><td><b>경로 B</b><span class="sub">메타 리드 번호로 단계 신호 보내기</span></td><td><span class="pill p-warn">법무 짧게</span></td><td>방침 목적에 'Meta 광고 및 분석 도구 연동, 캠페인 성과 측정'이 있어 지금 방침과 가장 가깝습니다. 전화번호·이메일은 보내지 않습니다</td></tr>
+      <tr><td><b>경로 C</b><span class="sub">연락처를 메타·구글에 올리기</span></td><td><span class="pill p-danger">방침 개정 먼저</span></td><td>지금 방침에는 네 가지가 없습니다. 맞춤형 광고라는 이용 목적, 처리 위탁 도구 목록의 Google Ads, 해외 이전 항목, 리드별 동의 기록입니다. 그래서 지금은 올리지 않는 편이 안전합니다. 정확한 판단은 법무가 합니다</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>메타 리드의 데모 비율 (내부 분석, 11/4 고침)</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>캠페인 · 광고</th><th>기간</th><th class="num">리드</th><th class="num">데모</th><th class="num">데모 비율</th><th class="num">리드 1건</th></tr></thead>
+    <tbody>
+      <tr><td>상시(HW·SW) · 7~9월 광고<span class="sub">옛 캠페인 이름 '오프라인 HW/SW'</span></td><td>7/20–9/28</td><td class="num">177</td><td class="num">23</td><td class="num">13%</td><td class="num">$9</td></tr>
+      <tr><td>상시(HW·SW) · 8/25~ AI강의평가 광고<span class="sub">30일 넘은 리드만</span></td><td>8/25–9/30</td><td class="num">72</td><td class="num">9</td><td class="num">13%</td><td class="num">$13</td></tr>
+      <tr><td>상시(개인칠판)<span class="sub">10/2 종료</span></td><td>6/13–10/2</td><td class="num">108</td><td class="num">10</td><td class="num">9%</td><td class="num">$9</td></tr>
+      <tr><td>HW스마트교실<span class="sub">6/22 종료</span></td><td>2/5–6/22</td><td class="num">67</td><td class="num">3</td><td class="num">4%</td><td class="num">$11</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px"><b style="color:var(--fg)">앞서 쓴 '$69 vs $140'은 틀린 비교였습니다.</b> '오프라인 HW/SW'와 '상시(HW·SW)'는 캠페인 ID가 같은 한 캠페인이고, 이름만 바뀌었습니다. 같은 캠페인의 옛 광고와 새 광고를 비교한 셈이었고, 새 광고의 최근 리드는 아직 데모까지 갈 시간이 없었습니다. 30일 넘은 리드만 보면 데모 비율은 두 시기 모두 13%입니다. 차이는 리드 1건 비용($9 → $13)입니다. 지금 켜진 메타 리드 캠페인은 이것 하나뿐이라, 캠페인 사이 예산 이동은 하지 않습니다. 경로 B가 켜지면 데모 기준으로 다시 봅니다.</p>
+
+  <h3>경로 C를 열려면</h3>
+  <ol class="check">
+    <li><div><b>개인정보처리방침 개정안</b><p>이용 목적에 '맞춤형 광고와 광고 대상 제외(연락처를 암호화해 Google·Meta에 제공)'를 넣습니다. 처리 위탁 도구에 Google Ads를 넣고, 해외 이전 항목(받는 회사, 나라, 항목, 방법, 보관 기간, 거부 방법)을 새로 씁니다. 향상된 전환을 켜는 데도 같은 개정이 필요합니다.</p></div></li>
+    <li><div><b>앞으로 받는 리드에 동의 저장</b><p>사이트 폼과 메타 리드 폼에 '맞춤형 광고 활용 동의(선택)'를 넣고, 리드마다 동의 여부를 저장합니다. 지금은 리드 표와 MKT 어디에도 리드별 동의 칸이 없습니다.</p></div></li>
+    <li><div><b>기존 리드의 사용 범위는 법무가 판단</b><p>고객 제외 목록(1,009건)처럼 광고를 덜 보내는 용도부터 열지, 기존 리드 전체로 리타게팅까지 할지를 나눠서 묻습니다.</p></div></li>
+  </ol>
+</section>
+
+<div class="update">
+  <span class="eyebrow">11/3 갱신 · GA4·계정 점검 반영</span>
+  <ul>
+    <li><b>Google Ads 계정이 하나 더 있었습니다.</b> 924-032-2833 '클래스인' 계정에서 실적 최대화(하루 ₩10,000)와 유튜브 캠페인이 돌고 있고, 사이트 태그 <code>AW-18252550128</code>은 이 계정 것입니다. 11/3에 395로 통일하기로 확정했고, 924 캠페인은 PR #52를 배포하는 날 일시중지합니다.</li>
+    <li><b>GA4 정비는 끝났습니다.</b> <code>generate_lead</code>를 주요 이벤트로 지정하고, 맞춤 측정기준 7개('학원 규모' 포함)를 만들었습니다. 데이터 보관은 14개월로 늘렸고, URL 쿼리 가리기와 원치 않는 추천 도메인을 설정했고, 겹치던 자동 수집 3종을 껐습니다. GA4는 395에 연결돼 있습니다(맞춤 광고·자동 태그 켬).</li>
+    <li><b>리마케팅 잠재고객 3개가 생겼습니다.</b> 요금 페이지 방문자(180일), 문의를 시작했지만 접수하지 않은 사람, 자료를 받은 사람입니다. 12월 리마케팅에 그대로 씁니다.</li>
+    <li><b>395에서 중복 집계를 막아야 합니다.</b> 395는 지금 GA4 <code>generate_lead</code>를 기본 전환으로 가져오고 있습니다. PR #52 배포 당일 이 전환을 보조로 내립니다. 그대로 두면 상담·쇼룸 리드가 두 번 잡히고 뉴스레터 구독도 입찰에 섞입니다.</li>
+    <li><b>추적 코드 3건이 PR #52 위에 올라갑니다.</b> 향상된 전환, 섹션·학원 규모·직원 트래픽 표시, 리드 품질 신호(<code>qualify_lead</code>·<code>close_convert_lead</code>)입니다. 향상된 전환은 개인정보처리방침을 개정하고 395에서 약관에 동의해야 켜집니다.</li>
+    <li><b>캠페인 집행은 '395 캠페인 계획'을 따릅니다.</b> 검색 캠페인 초안은 그 계획(C1~C4, 연말까지 ₩182.2만, 승인 대기)에 맡기기로 했습니다(11/3). 이 문서의 키워드·문구·구조는 그 계획의 참고 자료입니다. 계획 원문: <code>docs/active/google-ads-accounts-2026-11-03.md</code></li>
+  </ul>
+</div>
+
+<div class="summary">
+  <ul>
+    <li><b>지금 계정은 리드를 학습할 수 없습니다.</b> 운영 계정(395-174-3288)에는 유튜브 조회수 캠페인 1개뿐이고, 전환 액션은 자동 생성된 '참여'와 'YouTube 후속 조회수'만 있습니다.</li>
+    <li><b>홈페이지 광고 태그가 다른 계정을 가리킵니다.</b> 사이트는 924 계정 태그 <code>AW-18252550128</code>로 전환을 보내고, 395 태그 <code>AW-18551599540</code>에는 데이터가 없습니다. PR #52로 395에 맞춥니다.</li>
+    <li><b>구글 검색 수요는 작습니다.</b> '전자칠판'만 월 1천~1만 회이고, 나머지 핵심어는 대부분 월 10~100회입니다. 검색은 의도가 높은 소량을 잡는 용도로, 노출량은 유튜브와 리마케팅으로 채웁니다.</li>
+    <li><b>제안 순서:</b> 측정 정비(1주) → 검색 3개 캠페인 런칭 → 12월 리마케팅·오프라인 전환 → 1~2월 성과 보고 증액. <span class="pill p-warn">11/6 바뀜</span> 검색은 보류하고 영상·미디어부터 합니다(<a href="#focus-1106">맨 위</a>).</li>
+  </ul>
+  <div class="first3">
+    <div class="step"><span class="n">이번 주 1 · 배포 대기</span><b>태그 계정 일치시키기</b><span>395로 통일 확정(11/3). PR #52 배포 당일 924 캠페인 일시중지와 395의 GA4 전환 보조 전환을 함께 합니다.</span></div>
+    <div class="step"><span class="n">이번 주 2 · 코드 완료</span><b>전환 액션 분리</b><span>395에 쇼룸 예약·도입 상담 전환을 만들었고, 지원 문의는 광고 전환에서 뺐습니다(PR #52).</span></div>
+    <div class="step"><span class="n">이번 주 3 · 일부 완료</span><b>GA4 연결·자동 적용 끄기</b><span>GA4 연결과 정비는 끝났습니다. 자동 적용 추천 끄기는 아직 확인하지 않았습니다.</span></div>
+  </div>
+</div>
+
+<!-- 1 -->
+<section id="search-1105">
+  <div class="sec-head">
+    <span class="pill p-warn hold">보류 · 11/6</span>
+    <span class="eyebrow">11/5 조회 · 검색 추이 · 유입 · 경쟁 검색어</span>
+    <h2>구글 검색은 '전자칠판'에 몰려 있고, 수업 운영 검색은 작지만 비어 있습니다</h2>
+    <p class="lede">키워드 플래너(924 계정, 월평균 값), 구글 트렌드(대한민국 5년·12개월), 924 실적 최대화의 검색어 보고서, 구글 검색 결과 화면 19개, 광고 투명성 센터, 사이트 자체 로그(분석 쿠키 동의자만), 경쟁사·유사 서비스 15묶음의 공개 자료를 모아 다시 봤습니다. 아래 '4 · 키워드 플래너 실측'의 구간 값을 이 절의 숫자가 대신합니다.</p>
+  </div>
+
+  <div class="summary">
+    <ul>
+      <li><b>원장님이 구글에서 찾는 말은 거의 '전자칠판'입니다.</b> '전자칠판'은 월 3,600회입니다. 학원 운영·SW 쪽에서 가장 큰 '학원 관리 프로그램'은 390회입니다. 녹화·AI 수업 분석·하이브리드는 월 10~170회이거나 집계 기준에 못 미칩니다.</li>
+      <li><b>3월 중순이 1년의 정점입니다.</b> 트렌드 계절 지수(평균 100)는 3월 128, 11월 116, 9월 107이고, 6~7월과 1~2월이 바닥입니다. 플래너도 2월 2,400회에서 3월 4,400회로 뜁니다. 예산은 2월 중순부터 늘리고 6~7월에 줄입니다.</li>
+      <li><b>계획에 없던 검색어가 커지고 있습니다.</b> '전자칠판 프로그램'은 1년 사이 월 50회에서 1,600회(9월)로 늘었습니다. '디지털 칠판'은 1년 전보다 +878%, '판서 프로그램'은 +127%입니다. '전자칠판 가격'은 3월부터 약 2.5배로 올라 그대로입니다. 누가 찾는 말인지는 결과 화면을 확인해야 합니다.</li>
+      <li><b>우리 사이트의 구글 자연 검색 유입은 정체입니다.</b> 동의 방문자 기준 월 23~28건이고, 그중 절반 가까이가 로그인·다운로드를 찾는 기존 사용자입니다. 소프트웨어·AI 리포트·가격 페이지와 블로그 글로 들어온 구글 자연 검색은 0건입니다. 서치 콘솔이 인증되지 않아 검색어는 보이지 않습니다.</li>
+      <li><b>924 실적 최대화는 ₩139만을 썼고, Ads가 센 도입 문의는 1건입니다.</b> 전환 10건 중 9건은 페이지 조회·유튜브 후속 조회였습니다. 검색어로 설명되는 클릭은 전체의 10%뿐이고, 그중 절반이 브랜드 검색입니다. 'ai 교육' 같은 엉뚱한 검색어에도 ₩9만이 나갔습니다.</li>
+      <li><b>경쟁은 세 판으로 나뉩니다.</b> 전자칠판 머리 검색은 가격 경쟁, 학원 관리 프로그램은 무료 출결·수납 서비스의 광고판, 화상 수업은 '줌 대안' 목록 글이 차지합니다. '녹화 → 보강 → AI 수업 분석'으로 잇는 흐름을 내세우는 곳은 없습니다. 다만 이 검색어들은 양이 작아 광고보다 글로 받는 게 맞습니다.</li>
+    </ul>
+  </div>
+
+  <h3>검색 추이 · 3월 중순이 정점</h3>
+  <figure class="chart" aria-label="전자칠판 월별 계절 지수">
+    <p class="chart-t">'전자칠판' 월별 계절 지수 <span>구글 트렌드, 2022–2025 평균, 그해 평균 = 100</span></p>
+    <div class="season" role="list">
+      <span class="ref" aria-hidden="true"><i>평균 100</i></span>
+      <span class="b" role="listitem" tabindex="0" style="height:65%" data-tip="1월 91"></span>
+      <span class="b" role="listitem" tabindex="0" style="height:63%" data-tip="2월 88"></span>
+      <span class="b hi" role="listitem" tabindex="0" style="height:91%" data-tip="3월 128"><span class="v">128</span></span>
+      <span class="b" role="listitem" tabindex="0" style="height:74%" data-tip="4월 103"></span>
+      <span class="b" role="listitem" tabindex="0" style="height:72%" data-tip="5월 101"></span>
+      <span class="b" role="listitem" tabindex="0" style="height:62%" data-tip="6월 86"></span>
+      <span class="b" role="listitem" tabindex="0" style="height:61%" data-tip="7월 85"><span class="v">85</span></span>
+      <span class="b" role="listitem" tabindex="0" style="height:71%" data-tip="8월 99"></span>
+      <span class="b" role="listitem" tabindex="0" style="height:76%" data-tip="9월 107"></span>
+      <span class="b" role="listitem" tabindex="0" style="height:67%" data-tip="10월 93"></span>
+      <span class="b hi" role="listitem" tabindex="0" style="height:83%" data-tip="11월 116"><span class="v">116</span></span>
+      <span class="b" role="listitem" tabindex="0" style="height:74%" data-tip="12월 103"></span>
+    </div>
+    <div class="season-x" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span></div>
+    <figcaption>값 · 1월 91 · 2월 88 · 3월 128 · 4월 103 · 5월 101 · 6월 86 · 7월 85 · 8월 99 · 9월 107 · 10월 93 · 11월 116 · 12월 103. 정점 주는 매년 3월 중순(2026년 3/15–21)입니다. 키워드 플래너 월 검색량(2025.10–2026.9)은 2,900 · 3,600 · 3,600 · 2,900 · <b>2,400(2월)</b> · <b>4,400(3월)</b> · 3,600 · 3,600 · 3,600 · 2,900 · 3,600 · 3,600입니다. 플래너에는 11월 2차 정점이 보이지 않습니다.</figcaption>
+  </figure>
+
+  <div class="tbl"><table>
+    <thead><tr><th>검색어</th><th class="num">월평균</th><th class="num">1년 전 대비</th><th>트렌드</th><th>읽는 법</th></tr></thead>
+    <tbody>
+      <tr class="group-row"><td colspan="5">전자칠판 · 하드웨어</td></tr>
+      <tr><td>전자칠판</td><td class="num">3,600</td><td class="num">−18%</td><td>12개월 평균 +3%</td><td>두 지표가 엇갈립니다. 플래너는 최근 달과 1년 전 같은 달을, 트렌드는 12개월 평균을 비교합니다. 성장보다 정체로 봅니다</td></tr>
+      <tr><td>전자칠판 가격</td><td class="num">480</td><td class="num">+84%</td><td>관련 검색 급상승 +90%</td><td>2월까지 월 210~320회에서 3월 720회, 이후 590회로 유지. 견적 비교 수요가 늘었습니다</td></tr>
+      <tr><td>전자칠판 프로그램</td><td class="num">720</td><td class="num">+3,100%</td><td>—</td><td>월 50회(2025.10) → 1,600회(2026.9). 칠판을 이미 가진 교사의 앱 검색일 수도 있어 결과 화면 확인이 먼저입니다</td></tr>
+      <tr><td>디지털 칠판 · 판서 프로그램</td><td class="num">480 · 390</td><td class="num">+878% · +127%</td><td>—</td><td>동의어·소프트웨어 검색. 경쟁 '낮음'</td></tr>
+      <tr><td>삼성 전자칠판 · lg 전자칠판</td><td class="num">390 · 260</td><td class="num">+50% · 0%</td><td>—</td><td>'삼성 플립'(720)은 대부분 갤럭시 Z 플립 휴대폰 검색입니다(트렌드 관련 검색이 전부 갤럭시)</td></tr>
+      <tr class="group-row"><td colspan="5">학원 운영 · 소프트웨어</td></tr>
+      <tr><td>학원 관리 프로그램</td><td class="num">390</td><td class="num">+22%</td><td>집계 기준 미달</td><td>5월 정점(720). 결과 화면은 출결·수납 무료 서비스 광고판입니다</td></tr>
+      <tr><td>학원 창업</td><td class="num">110</td><td class="num">−22%</td><td>월간 +52%</td><td>두 지표가 엇갈립니다. 계절 정점은 3월·12월이 비교적 안정적입니다</td></tr>
+      <tr><td>강의 녹화 · 강의 녹화 프로그램</td><td class="num">170 · 170</td><td class="num">0% · +53%</td><td>2022년 뒤 낮음</td><td>학생의 '인강 녹화'(590)가 바로 옆에 있어 제외어가 필요합니다</td></tr>
+      <tr><td>온라인 수업</td><td class="num">390</td><td class="num">—</td><td>2020년 정점의 약 15%</td><td>관련 검색 1위가 학점은행제. 원장님 의도는 약합니다</td></tr>
+      <tr class="group-row"><td colspan="5">브랜드</td></tr>
+      <tr><td>클래스인 · classin</td><td class="num">590 · 480</td><td class="num">+50% · +23%</td><td>'인클래스' 섞임</td><td>트렌드에서 '클래스인' 관련 검색 1위가 '인 클래스'(인강 서비스)입니다. 플래너의 7월 정점(880)도 그 수능 시즌과 겹쳐 일부 섞였을 수 있습니다</td></tr>
+      <tr class="group-row"><td colspan="5">광고 대상 아님</td></tr>
+      <tr><td>구글 클래스룸 · 패들렛 · 띵커벨 · 하이클래스</td><td class="num">36.8만 · 24.6만 · 24.6만 · 20.1만</td><td class="num">—</td><td>학기 따라 출렁</td><td>학교·학생 검색입니다. 3월에 뛰고 1~2월에 꺼집니다. 모든 검색 캠페인에서 제외어로 둡니다</td></tr>
+      <tr><td>ai 디지털 교과서 · 고교학점제</td><td class="num">4.05만 · 1.48만</td><td class="num">−18% · −63%</td><td>정책 뉴스</td><td>광고 대신 기존 글 갱신(법적 지위·기준일 확인)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">지역별로 보면 '전자칠판' 검색 비중(그 지역 전체 검색 대비)은 전북·경남·울산이 높고 서울 69, 경기 53으로 중간입니다. 절대량은 수도권이 크므로 지역 입찰 조정은 하지 않습니다. 유튜브 안의 '전자칠판' 검색은 웹 검색과 달리 3~6월까지 높게 이어집니다. 원장 대상 영상은 2월에 올려 두는 편이 맞습니다.</p>
+
+  <h3>우리 사이트로 오는 검색 유입</h3>
+  <p class="lede" style="font-size:13.5px">사이트 자체 로그입니다. 분석 쿠키에 동의한 방문자만 남고, 같은 사람의 30분 안 이동은 한 번으로 셌습니다. 절대량보다 비율과 흐름으로 읽습니다.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>월</th><th class="num">구글 자연검색</th><th class="num">그중 로그인·다운로드</th><th class="num">구글 광고</th><th class="num">네이버</th><th class="num">메타</th><th class="num">직접</th></tr></thead>
+    <tbody>
+      <tr><td>7월</td><td class="num">24</td><td class="num">3</td><td class="num">49</td><td class="num">1</td><td class="num">11</td><td class="num">77</td></tr>
+      <tr><td>8월</td><td class="num">23</td><td class="num">12</td><td class="num">40</td><td class="num">1</td><td class="num">15</td><td class="num">49</td></tr>
+      <tr><td>9월</td><td class="num">28</td><td class="num">14</td><td class="num">35</td><td class="num">2</td><td class="num">10</td><td class="num">52</td></tr>
+      <tr><td>10월</td><td class="num">27</td><td class="num">16</td><td class="num">45</td><td class="num">6</td><td class="num">36</td><td class="num">50</td></tr>
+    </tbody>
+  </table></div>
+  <div class="tbl"><table>
+    <thead><tr><th>본 것</th><th>숫자</th><th>뜻</th></tr></thead>
+    <tbody>
+      <tr><td>구글 자연검색 착지 (5/19–11/5, 113건)</td><td>홈 39 · /login 25 · /download 21 · /product/hw 11 · /about 4 · /docs 4 · /contact 3 · 기타 6</td><td>/product/sw · /product/ai-report · /pricing · /showroom · 블로그 개별 글은 0건입니다. 새 수요를 받는 페이지가 아직 없습니다</td></tr>
+      <tr><td>구글 자연검색 방문자의 버튼 클릭</td><td>68건 중 59건이 앱 다운로드</td><td>대부분 기존 사용자입니다. 이 경로의 리드는 0건입니다</td></tr>
+      <tr><td>홈·하위 페이지로 들어온 구글 자연검색</td><td>7월 21 → 8월 11 → 9월 14 → 10월 11</td><td>표본은 작지만 늘지 않습니다</td></tr>
+      <tr><td>구글 광고 유입 180건</td><td>171건이 /product/hw 착지 · 다수가 디스플레이·유튜브</td><td>924 실적 최대화의 몫으로 보입니다(추정)</td></tr>
+      <tr><td>네이버</td><td>진입 12건(방문자 11명) · 데모 신청 2 · 가격 페이지 4 · 리드 2</td><td>진입당 성과는 좋아 보이지만 표본이 너무 작습니다. 네이버 데이터를 먼저 모읍니다</td></tr>
+      <tr><td>리드 650건의 출처</td><td>메타 리드 양식 626건(96%) · 광고 클릭 표시가 있는 리드 3건(그중 검색 결과 경유 2건) · 네이버 검색 2건</td><td>구글 자연검색에서 온 리드는 0건입니다</td></tr>
+      <tr><td>GA4 최근 90일 세션 559</td><td>실적 최대화 152 · 자연검색 112(20%) · 직접 103 · 미분류 92 · 유료 소셜 54 · 유료 검색 0</td><td>미분류에 /admin 화면 방문이 섞여 있습니다. 내부 트래픽 필터가 필요합니다</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>구글이 실제로 보여 준 검색어 · 924 실적 최대화 (6/19–11/5)</h3>
+  <p class="lede" style="font-size:13.5px">검색어 보고서가 설명하는 클릭은 4,747개 중 481개(약 10%)입니다. 나머지는 유튜브·디스플레이 같은 다른 지면입니다. 묶음은 검색어를 주제별로 나눈 것입니다.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>묶음</th><th>대표 검색어 (노출)</th><th class="num">노출</th><th class="num">클릭</th><th class="num">비용</th><th>판단</th></tr></thead>
+    <tbody>
+      <tr><td>브랜드</td><td>클래스 인 835 · classin 351 · class in 29 · 클래스 인 다운로드 21 · 중국어 공식 사이트·로그인</td><td class="num">1,303</td><td class="num">252</td><td class="num">₩98,880</td><td>클릭당 ₩392. 브랜드 검색 광고는 하루 ₩700~1,000이면 충분했습니다</td></tr>
+      <tr><td>AI 교육</td><td>ai 교육 188 · ai 온라인 교육 58 · 한국 ai 교육 44 · 기업 ai 교육 30</td><td class="num">437</td><td class="num">175</td><td class="num">₩92,929</td><td>기업·일반 AI 교육 검색. 대부분 8/7 전에 나갔습니다. 제외어로 막습니다</td></tr>
+      <tr><td>전자칠판 일반</td><td>전자 칠판 664 · 추천 98 · 사용법 55 · 가격 33 · 학교 전자 칠판 16 · 학원 전자 칠판 16</td><td class="num">1,253</td><td class="num">23</td><td class="num">₩46,139</td><td>노출 대비 클릭이 1.8%로 적습니다. 검색 캠페인으로 따로 받을 몫입니다</td></tr>
+      <tr><td>에듀테크·LMS</td><td>클래스 업 68 · 브리스크 티칭 34 · 클래스 101 31 · 코들 29 · 라이브 클래스 20</td><td class="num">583</td><td class="num">10</td><td class="num">₩17,203</td><td>최근 90일 누수가 가장 큰 묶음(₩15,970). 제외어</td></tr>
+      <tr><td>일반 학습·인강</td><td>공부 앱 40 · 온라인 교육 16 · 재직자 교육 8</td><td class="num">259</td><td class="num">15</td><td class="num">₩14,395</td><td>제외어</td></tr>
+      <tr><td>경쟁 전자칠판 브랜드</td><td>넥소 76 · 스마트 터치 39 · 아하 31 · 에이텍 28 · 현대 21 · 브이 보드 12 · 이제이 보드 11 · 벤큐 10</td><td class="num">436</td><td class="num">4</td><td class="num">₩9,478</td><td>원장님이 비교하는 브랜드 목록입니다. 경쟁 키워드 캠페인 판단 자료</td></tr>
+      <tr><td>학원 운영·관리</td><td>학원 관리 프로그램 10 · 학원 인 9 · 아카데미 업 6 · 아카 2000 5</td><td class="num">66</td><td class="num">1</td><td class="num">₩1,445</td><td>학원 관리 프로그램 이름들입니다</td></tr>
+      <tr><td>기타·무관</td><td>정보처리기사, 서울런 등</td><td class="num">149</td><td class="num">1</td><td class="num">₩6,307</td><td>—</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>경쟁사와 ClassIn 핵심 기능, 검색에서 어디가 비어 있나</h3>
+  <p class="lede" style="font-size:13.5px">결과 화면은 11/5 한 번 조회한 것입니다. 광고가 없다고 입찰자가 없다는 뜻은 아닙니다. '위치'는 그 기능을 검색에서 누가 내세우는지 본 것이고, 광고 문구에는 타사 이름을 쓰지 않습니다.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>ClassIn 기능</th><th>위치</th><th>사람들이 쓰는 말 (월 검색량)</th><th>결과 화면</th><th>받을 곳 · 할 일</th></tr></thead>
+    <tbody>
+      <tr><td>녹화 → 복습·결석 보강</td><td><span class="pill p-ok">앞섬</span></td><td>학원 보강 30 · 온라인 보충 수업 110(의도 미확인) · 결석 보강 영상(집계 안 됨)</td><td>'학원 보강 영상 수업 녹화' 광고 0, 블로그 조각뿐</td><td>미발행 초안 2개 발행 + <code>/product/ai-report</code> 보강 구간. '온라인 보충 수업'만 검색 시험</td></tr>
+      <tr><td>AI 강의 분석 · 강사 코칭</td><td><span class="pill p-ok">앞섬 · 초기</span></td><td>수업 컨설팅 20 · 수업 분석 10 · 강의 평가 590(대학 강의평가로 추정) · ai 수업 분석(집계 안 됨)</td><td>'AI 수업 분석 학원 강사' 광고 0. 논문·교사 블로그. 경쟁은 화상회의 유료 부가기능, '집중도 분석'형 서비스</td><td>검색은 <code>[ai 강의 평가]</code> 완전 일치만. 나머지는 ai-report 문구(지금 'AI 강의 분석'이 0회)와 유튜브 세그먼트. '집중도·감시·점수표'는 쓰지 않습니다</td></tr>
+      <tr><td>관리자 운영 데이터</td><td><span class="pill p-ok">앞섬</span></td><td>강사 관리 10 · 학원 운영 30</td><td>—</td><td>글과 세그먼트로만</td></tr>
+      <tr><td>카메라 녹화 · 판서 녹화</td><td><span class="pill p-warn">초기 다툼</span></td><td>강의 녹화 170 · 강의 녹화 프로그램 170 · 자동 추적 카메라 30 · 강의 촬영 장비 10 · 인강 녹화 590(학생)</td><td>'수업 녹화' 하단 광고 1(음성 기록 서비스). 자연검색에 화면 녹화 프로그램과 한 전자칠판 브랜드의 수업 자동 녹화 시스템</td><td>HW 녹화 광고그룹(구문 일치) → <code>/product/hw</code> 카메라 구간. 문구는 'AI 추적 카메라를 함께 구성하면'처럼 조건을 붙입니다</td></tr>
+      <tr><td>OPS 내장 윈도우 전자칠판</td><td><span class="pill p-warn">다툼</span></td><td>ops 전자 칠판 10 · 전자칠판 프로그램 720(의도 확인 필요)</td><td>'OPS 윈도우 전자칠판' 광고 0. 대기업 제품도 OPS 슬롯을 둡니다</td><td>비교는 브랜드가 아니라 '외장 PC를 연결하는 구성 vs OPS 내장 구성'으로, 주장마다 출처·확인일</td></tr>
+      <tr><td>실시간 온라인 · 하이브리드</td><td><span class="pill p-warn">다툼</span></td><td>화상 수업 140 · 줌 수업 480(학생 접속) · 하이브리드 수업 30</td><td>'줌 대체'·'화상 수업 프로그램' 광고 0, 줌 대안 목록 글. 저가 국내 서비스가 '회의는 줌, 수업은 우리'를 이미 씁니다</td><td>광고하지 않습니다. 줌 비교 글 2개에 비교 기준일·검토일과 교실 녹화·보강 관점 추가</td></tr>
+      <tr><td>EDB 교안 · 판서</td><td><span class="pill p-warn">다툼</span></td><td>판서 프로그램 390 · 화이트보드 프로그램 110 · 온라인 화이트보드 390(협업 도구)</td><td>아직 안 봄</td><td>결과 화면 확인 뒤 SW '판서·전자칠판 프로그램' 그룹</td></tr>
+      <tr><td>개인 칠판</td><td><span class="pill p-warn">다툼</span></td><td>집계 안 됨</td><td>'학생 태블릿 판서 실시간 확인' 광고 0</td><td>글(<code>see-every-student-solution-live</code>)과 메타 소재</td></tr>
+      <tr><td>LMS 과제</td><td><span class="pill p-warn">다툼</span></td><td>학원 lms 20 · 학습 관리 시스템 480(대학·기업 섞임)</td><td>'학원 lms' 광고 4개는 LMS 구축·인강 솔루션·학원 관리 프로그램</td><td>광고하지 않습니다. 제외어 구축·제작·개발·임대</td></tr>
+      <tr><td>학부모 리포트</td><td><span class="pill p-mute">경쟁사 영역</span></td><td>학습 리포트 70</td><td>학원 관리 프로그램들</td><td>광고하지 않습니다</td></tr>
+      <tr><td>결제·수납 · 오프라인 출결</td><td><span class="pill p-danger">없음</span></td><td>학원 출결 관리 시스템 50 · 무료 출결 관리 프로그램 30</td><td>'50명까지 영구 무료' 같은 무료 서비스 광고</td><td>제외어로 막고, 상담에서는 '쓰시던 관리 프로그램과 함께 씁니다'로 답합니다</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="tbl"><table>
+    <thead><tr><th>누가 구글 광고를 하나 (11/5)</th><th>어디에</th><th>무슨 말로</th><th>우리 쪽 대응</th></tr></thead>
+    <tbody>
+      <tr><td>LG전자 공식몰</td><td>전자칠판 · 추천 · 가격 · lg 전자칠판 · 삼성 플립 전자칠판</td><td>공식몰 직영, 설치부터 A/S, 다품목 할인, 온라인 견적</td><td>가격·할인으로 맞서지 않습니다</td></tr>
+      <tr><td>스마트스토어 '88만원 전자칠판'</td><td>전자칠판 머리 검색 7개</td><td>원장님을 직접 부르며 '비싼 칠판 필요 없다', 무료 시연</td><td>숫자 없이 '칠판만이 아니라 수업 시스템 견적'으로 답합니다</td></tr>
+      <tr><td>이제이보드 · 다나와</td><td>가격 · 교육용 · 추천</td><td>설치 전문, 가격 비교</td><td>—</td></tr>
+      <tr><td>현대아이티</td><td>텍스트·이미지·영상 19개, 렌탈</td><td>월 렌탈, 학원 설치 사례</td><td>자연검색 '학원 전자칠판'을 설치 사례·가격 총정리 글로 잡고 있습니다. 같은 형식의 글이 필요합니다</td></tr>
+      <tr><td>학원 관리 서비스 2곳</td><td>학원 관리 프로그램 · 학원 lms</td><td>무료, 출결·수납·키오스크</td><td>이 검색어에서 빠집니다</td></tr>
+      <tr><td>삼성 · 줌 · 클래스팅 · 웨일</td><td colspan="2">전자칠판·교육 검색 광고가 보이지 않았습니다</td><td>—</td></tr>
+      <tr><td>ClassIn (924)</td><td>'클래스인' 검색 위·아래</td><td>'전국 학원이 선택한 교육 특화 전자칠판'</td><td>도입 규모를 단정하는 말이라 캐논에 맞는지 확인이 필요합니다. 395 문안에는 쓰지 않습니다</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">'클래스인' 자연검색 1위는 글로벌 사이트 classin.com이고 classin.co.kr은 2위입니다. EEO에 한국어 검색은 classin.co.kr을 가리키도록(hreflang) 요청합니다. '클래스인 전자칠판' 결과에는 다른 판매처 광고가 붙습니다. 상표권자가 누구인지 확인한 뒤, 구글 상표 신고로 광고 문구에서 우리 이름을 쓰지 못하게 할 수 있습니다.</p>
+
+  <h3>기존 검색 캠페인에 바꿀 것</h3>
+  <div class="camps">
+    <article class="camp">
+      <div class="camp-h"><span class="name">G_SA_BR_브랜드</span><span class="pill p-mute">하루 ₩1,000–2,000이면 충분</span><span class="why">924에서 브랜드 검색 클릭은 클릭당 ₩392, 하루 ₩700~1,000이었습니다.</span></div>
+      <dl class="camp-b">
+        <dt>키워드</dt><dd><div class="kw"><code>[클래스인]</code><code>[classin]</code><code>[class in]</code><code>[클래스인 전자칠판]</code><code>"클래스인 코리아"</code></div><span class="sub">'class in'은 영어 일반 검색을 끌어오지 않게 완전 일치로만. '이이오'는 924 검색어에서 실제로 무엇을 찾는지 본 뒤 넣습니다</span></dd>
+        <dt>제외어</dt><dd><div class="kw neg"><code>[인 클래스]</code><code>"인클래스"</code><code>"시대인재"</code><code>中文</code><code>官网</code><code>登录</code><code>"설치 오류"</code><code>"로그인"</code></div><span class="sub">'인 클래스'를 확장 일치로 넣으면 순서를 안 가려서 '클래스 인'까지 막습니다. 반드시 완전·구문 일치로</span></dd>
+        <dt>다운로드</dt><dd>지금은 막지 않습니다. BR 안에 '클래스인 다운로드' 광고그룹을 따로 두고 <code>/download</code>로, CPC 상한 ₩300. 2주 뒤(T7) 막을지 정합니다</dd>
+      </dl>
+    </article>
+    <article class="camp">
+      <div class="camp-h"><span class="name">G_SA_HW_전자칠판</span><span class="pill p-mute">광고그룹 4개로 재편</span><span class="why">가격 경쟁인 머리 검색은 '수업 흐름'으로 차별하고, 경쟁이 낮은 동의어·녹화 검색을 더합니다.</span></div>
+      <dl class="camp-b">
+        <dt>① 머리</dt><dd><div class="kw"><code>[전자칠판]</code><code>"전자칠판 추천"</code><code>"교육용 전자칠판"</code><code>"학원 전자칠판"</code></div></dd>
+        <dt>② 견적 구성</dt><dd><div class="kw"><code>"전자칠판 가격"</code><code>"86 인치 전자 칠판"</code><code>"전자칠판 86인치"</code><code>"전자칠판 75인치"</code><code>"전자칠판 설치"</code></div><span class="sub">문구는 금액 없이 '칠판·PC·카메라·설치·온보딩까지 한 번에 견적'</span></dd>
+        <dt>③ 동의어 (새)</dt><dd><div class="kw"><code>"디지털 칠판"</code><code>"인터랙티브 화이트보드"</code><code>"전자 화이트 보드"</code><code>"전자교탁"</code></div><span class="sub">'인터랙티브 화이트보드'·'전자교탁'은 924 노출 점유율이 1% 아래라 빈자리가 큽니다. '전자교탁'은 2주 검색어를 보고 유지 여부를 정합니다</span></dd>
+        <dt>④ 녹화</dt><dd><div class="kw"><code>"강의 녹화 장비"</code><code>"강의 촬영 장비"</code><code>"학원 수업 녹화"</code><code>"전자칠판 녹화"</code></div><span class="sub">월 10회짜리는 '검색량 적음'으로 안 나갈 수 있습니다(T8)</span></dd>
+        <dt>빼는 것</dt><dd>'스마트보드'(SMART 사 상표이자 다른 회사 제품명) · '전자칠판 렌탈'(렌탈 제공 확인 전) · '전자칠판 65인치'(S65 규격 미확인) · '수업 녹화' 단독(학생·화면 녹화 검색)</dd>
+        <dt>제외어</dt><dd><div class="kw neg"><code>메모패드</code><code>전자노트</code><code>lcd 메모</code><code>장난감</code><code>유아</code><code>가정용</code><code>중고</code><code>수리</code><code>인강</code><code>반디캠</code><code>"화면 녹화"</code><code>우회</code></div><span class="sub">'나라장터'·'조달'은 '학교도 대상에 넣나'를 정한 뒤 넣습니다</span></dd>
+        <dt>입찰</dt><dd>CPC 상한 ₩2,500 → ₩1,800. 주요 검색어의 상단 입찰가 상한은 대부분 ₩1,400~1,800이고, '86 인치 전자 칠판'(₩2,211)·'전자칠판 설치'(₩2,226)만 그보다 높습니다</dd>
+      </dl>
+    </article>
+    <article class="camp">
+      <div class="camp-h"><span class="name">G_SA_[SW]_학원운영</span><span class="pill p-warn">'학원 운영 시스템' 광고그룹 삭제 제안</span><span class="why">학원 관리 프로그램 검색은 출결·수납 무료 서비스 시장이고, ClassIn에 없는 기능입니다. 잘못된 리드만 옵니다.</span></div>
+      <dl class="camp-b">
+        <dt>남길 것</dt><dd><div class="kw"><code>[ai 강의 평가]</code><code>[ai 강의평가]</code><code>"온라인 보충 수업"</code></div><span class="sub">ai 강의 평가 → <code>/product/ai-report</code>. 메타 'AI강의평가' 광고와 쇼츠를 본 원장님이 다시 찾는 검색입니다</span></dd>
+        <dt>확인 뒤 추가</dt><dd><div class="kw"><code>"전자칠판 프로그램"</code><code>"판서 프로그램"</code><code>"화이트보드 프로그램"</code></div><span class="sub">결과 화면으로 누가 찾는지 본 뒤 SW 캠페인의 별도 그룹으로. HW 캠페인에 넣지 않습니다(착지가 /product/sw라서)</span></dd>
+        <dt>제외어</dt><dd><div class="kw neg"><code>"대학 강의평가"</code><code>"강의평가 기간"</code><code>"에브리타임"</code><code>출결</code><code>수납</code><code>학원비</code><code>키오스크</code><code>구축</code><code>제작</code><code>개발</code><code>임대</code><code>"영어 화상"</code><code>과외</code></div><span class="sub">'강의 평가' 단독은 막지 않습니다. 막으면 'ai 강의 평가'까지 막힙니다</span></dd>
+        <dt>규모</dt><dd>남길 검색어는 월 100여 회입니다(온라인 보충 수업 110, ai 강의 평가는 따로 집계 안 됨). 판서·프로그램 그룹을 더해도 월 1,400회 안팎이라 하루 ₩1,000~4,000이면 다 받습니다</dd>
+      </dl>
+    </article>
+    <article class="camp">
+      <div class="camp-h"><span class="name">G_SA_CP_대체비교</span><span class="pill p-warn">법무 승인 뒤 · 키워드 5개로</span><span class="why">'삼성 플립' 단독은 휴대폰 검색이고, '줌 수업'은 줌에 접속하려는 학생 검색이라 뺍니다.</span></div>
+      <dl class="camp-b">
+        <dt>키워드</dt><dd><div class="kw"><code>"삼성 전자칠판"</code><code>"lg 전자칠판"</code><code>"삼성 플립 전자 칠판"</code><code>"현대 아이티 전자 칠판"</code><code>"엘지 전자 칠판"</code></div><span class="sub">합쳐 월 약 860회</span></dd>
+        <dt>제외어</dt><dd><div class="kw neg"><code>갤럭시</code><code>"z 플립"</code><code>폴드</code><code>자급제</code><code>매뉴얼</code><code>"서비스 센터"</code><code>미러링</code></div></dd>
+        <dt>착지</dt><dd>비교 페이지가 법무 검토를 통과할 때까지 <code>/product/hw</code></dd>
+        <dt>끌 것</dt><dd>자동 생성 애셋 · AI Max 텍스트 맞춤 · 최종 URL 확장 · 키워드 삽입. 검색어 속 타사 이름이 광고 문구로 들어가는 길을 막습니다</dd>
+        <dt>법무에 물을 것</dt><dd>① 저명 상표를 키워드로만 입찰해도 되는지 ② 비교 페이지의 주장별 실증 자료와 기준일 ③ 타사 검색어로 들어온 사람에게 구성 비교 페이지를 보여 주면 비교광고에 해당하는지</dd>
+      </dl>
+    </article>
+    <article class="camp">
+      <div class="camp-h"><span class="name">924 실적 최대화</span><span class="pill p-warn">승인 필요</span><span class="why">PR #52 배포 날 멈추기로 했습니다. 그 전까지 새는 돈만 막습니다.</span></div>
+      <dl class="camp-b">
+        <dt>계정 제외어</dt><dd><div class="kw neg"><code>"ai 교육"</code><code>"기업 ai 교육"</code><code>"공부 앱"</code><code>"클래스 업"</code><code>"클래스 101"</code><code>코들</code><code>"라이브 클래스"</code><code>"브리스크 티칭"</code><code>"에듀 테크"</code></div><span class="sub">최근 90일 비브랜드 누수는 에듀테크 ₩15,970, 일반 학습 ₩14,139였고 전환은 0입니다</span></dd>
+      </dl>
+    </article>
+  </div>
+
+  <div class="tbl"><table>
+    <thead><tr><th>검색이 받아 줄 수 있는 돈 (추정)</th><th class="num">월 검색량</th><th class="num">하루 상한</th><th>가정</th></tr></thead>
+    <tbody>
+      <tr><td>브랜드</td><td class="num">약 1,200</td><td class="num">₩1,000–2,000</td><td>924 실측 하루 ₩700~1,000</td></tr>
+      <tr><td>HW ①~④</td><td class="num">약 5,400</td><td class="num">₩6,000–13,000</td><td>노출 점유율 60~100%, 클릭률 5%, 클릭당 ₩1,000~1,500</td></tr>
+      <tr><td>SW (판서·프로그램 그룹 포함 시)</td><td class="num">약 110 (1,400)</td><td class="num">₩1,000 (₩3,000–4,000)</td><td>같은 가정</td></tr>
+      <tr><td><b>합계</b></td><td class="num">—</td><td class="num"><b>₩9,000–19,000</b></td><td>3월 정점에는 약 1.3~1.4배</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">'395 캠페인 계획'의 C4 검색 하루 ₩7,000은 이 범위의 아래쪽입니다. 수요보다 많이 주면 클릭은 늘지 않고 클릭당 비용만 상한까지 오릅니다. 위 '월 약 ₩200만 기본안'의 검색 하루 ₩50,000은 구글 검색 수요로는 다 쓰이지 않습니다. 남는 몫은 네이버 검색광고나 C2로 보냅니다.</p>
+
+  <h3>자연 검색으로 받을 글과 페이지</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>순위</th><th>무엇</th><th>받을 검색어</th><th>메모</th></tr></thead>
+    <tbody>
+      <tr><td><span class="pill p-danger">P0</span></td><td><code>/product/hw</code> 보강: H1에 '학원 전자칠판', '견적에 들어가는 것'(칠판·OPS·카메라·스탠드·설치·온보딩) 구간</td><td>전자칠판 · 학원 전자칠판 · 전자칠판 가격</td><td>금액은 쓰지 않습니다. 지금 H1에는 검색어가 없습니다</td></tr>
+      <tr><td><span class="pill p-danger">P0</span></td><td>기존 글 '학원 전자칠판 선택 가이드'(<code>academy-smart-board-buying-guide</code>) 확장: 과목별 사례, 외장 PC 구성 vs OPS 내장 구성, 인치 FAQ. 미발행 HW 초안 3개를 여기에 합칩니다</td><td>전자칠판 추천 · 전자칠판 비교 · 전자 칠판 종류 · 86 인치 전자 칠판</td><td>경쟁사가 설치 사례·가격 총정리 형식으로 자연검색 상위를 잡고 있습니다</td></tr>
+      <tr><td><span class="pill p-danger">P0</span></td><td><code>/product/ai-report</code>에 'AI 수업 분석 · 강사 코칭' 말과 FAQ</td><td>AI 수업 분석 · 수업 컨설팅 · 강사 코칭 · ai 강의 평가</td><td>캐논 순서대로: 강사 자기 점검 → 코칭 근거 → 관리자 비교</td></tr>
+      <tr><td><span class="pill p-warn">P1</span></td><td>결석 보강 초안 2개 발행 + 녹화·복습 자료 연결</td><td>학원 보강 · 결석 보강 · 온라인 보충 수업</td><td><code>absent-student-makeup-reexplain</code>, <code>makeup-class-recording-teacher-time</code></td></tr>
+      <tr><td><span class="pill p-warn">P1</span></td><td>줌 비교 글 2개 갱신: 비교 기준일·검토일 + 교실 녹화·보강 관점</td><td>화상 수업 프로그램 · 줌 대체</td><td>워크리스트 D3(법무 확인) 선행</td></tr>
+      <tr><td><span class="pill p-warn">P1</span></td><td>FAQ: 권장 사양 · 도입 90일 · 견적에 포함되는 것</td><td>클래스인 사양 · 설치 · 요금</td><td>한 비교 글이 '학습 곡선·추가 비용·고사양'을 약점으로 적고 있습니다. 반박 대신 정보로 답합니다</td></tr>
+      <tr><td><span class="pill p-warn">P1</span></td><td>AI 디지털교과서·고교학점제 글 사실 확인과 기준일</td><td>정책 검색(광고 아님)</td><td>고교학점제는 12월이 정점입니다</td></tr>
+      <tr><td><span class="pill p-mute">P2</span></td><td>'쓰시던 학원 관리 프로그램과 함께 쓰는 수업 시스템' 글</td><td>학원 관리 프로그램 · 학원 학생 관리 엑셀</td><td>대체한다고 쓰지 않습니다(캐논)</td></tr>
+      <tr><td><span class="pill p-mute">P2</span></td><td>오프라인 학원 창업 때 교실 장비·수업 시스템 체크 · 학원용 하이브리드 수업 가이드(D13)</td><td>학원 창업 · 하이브리드 수업</td><td>지금은 온라인 학원 창업 글만 있습니다</td></tr>
+      <tr><td><span class="pill p-mute">P2</span></td><td>원장 대상 유튜브 영상 2~3개: 학원 전자칠판 고르는 기준, 판서 저장부터 녹화까지</td><td>유튜브 '전자칠판' 검색(3~6월)</td><td>2월 게시. C2 소재와 R1 리마케팅 씨앗</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">새 글이 검색에 자리 잡는 데는 몇 주가 걸립니다. 3월 정점에 맞추려면 P0·P1은 1월 말까지 발행합니다. 새 경로(<code>/guides</code> 같은)는 만들지 않고 <code>/blog</code>·<code>/docs</code> 안에 둡니다.</p>
+
+  <h3>일정</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>언제</th><th>할 일</th></tr></thead>
+    <tbody>
+      <tr><td>지금 ~ #52 배포</td><td>서치 콘솔 인증(DNS TXT, 사람) · 네이버 서치어드바이저 등록 · '전자칠판 프로그램'·'판서 프로그램' 결과 화면 확인 · 영업팀에 렌탈 제공 여부 확인 · (승인 시) 924 제외어</td></tr>
+      <tr><td>#52 배포 + 테스트 전환 확인 뒤</td><td>BR 켜기 → HW ①②③ (C4 예산 안에서) · T7 · T8 시작</td></tr>
+      <tr><td>12월</td><td>11월 2차 정점이 지나면 검색어 보고서로 제외어 정리 · 고교학점제 글 갱신 · P0 글 작성</td></tr>
+      <tr><td>1/1 – 2/14</td><td>HW 유지(바닥권) · P0·P1 발행 마무리 · 유튜브 영상 제작</td></tr>
+      <tr><td>2/15 – 3/31</td><td>HW 증액(3월 중순 정점) · T9 하나만</td></tr>
+      <tr><td>4 – 5월</td><td>'학원 관리 프로그램' 5월 정점은 광고가 아니라 공존 글로</td></tr>
+      <tr><td>6 – 7월</td><td>HW 감액</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>시험 (T7–T10)</h3>
+  <p class="lede" style="font-size:13.5px">지금 예산으로는 시험을 동시에 여러 개 읽을 수 없습니다. 11~12월에는 T7·T8만 돌리고, 나머지는 3월 정점에 하나씩 돌립니다. 판단은 Google Ads 전환이 아니라 자체 리드 표(광고 클릭 표시·검색어)로 합니다. 쿠키 동의 기본값 때문에 Ads·GA4 전환은 덜 잡힙니다.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>시험</th><th>기간</th><th>방법</th><th>판단</th></tr></thead>
+    <tbody>
+      <tr><td>T7 브랜드 다운로드 분리</td><td>BR 켠 날부터 2주</td><td>'클래스인 다운로드' 광고그룹(→ /download, ₩300 상한)과 나머지 브랜드를 나눔</td><td>다운로드 클릭이 가입·상담으로 이어지는지 본 뒤 계속할지, 제외어로 막을지</td></tr>
+      <tr><td>T8 작은 검색어 게재</td><td>4주</td><td>월 10회짜리 키워드가 '검색량 적음'으로 멈추는지, 실제 노출이 생기는지</td><td>안 나가면 구문 일치 뿌리어로 합칩니다</td></tr>
+      <tr><td>T9 머리 검색 착지</td><td>2/15 – 3/31</td><td>캠페인 실험 50:50, <code>[전자칠판]</code> 착지만 <code>/product/hw</code> vs <code>/showroom</code></td><td>상담·쇼룸 예약 수(자체 리드 표)</td></tr>
+      <tr><td>T10 판서·전자칠판 프로그램</td><td>결과 화면 확인 뒤 4주</td><td>SW 별도 그룹, → /product/sw</td><td>다운로드가 아니라 자료 신청·상담이 나오는지</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>측정에서 먼저 막을 구멍</h3>
+  <ol class="check">
+    <li><div><b>서치 콘솔 인증</b><p>classin.co.kr DNS에 TXT 한 줄(11/5에도 비어 있음). 인증 → 사이트맵 제출 → GA4 연결. 4주 뒤부터 자연 검색어별 노출·클릭이 보입니다. 이게 없으면 어떤 검색어로 들어오는지 계속 모릅니다.</p></div></li>
+    <li><div><b>네이버 데이터</b><p>서치어드바이저 등록, 검색광고 라이선스가 나오면 같은 키워드 목록을 네이버 키워드 도구로 조회합니다. 이번에 네이버 데이터랩은 브라우저 도구가 막아 보지 못했습니다.</p></div></li>
+    <li><div><b>광고 검색어를 리드에 남기기</b><p>최종 URL 접미사 <code>utm_source=google&amp;utm_medium=cpc&amp;utm_campaign={_campaign}&amp;utm_term={keyword}&amp;utm_content={adgroupid}&amp;mt={matchtype}</code>. 캠페인 이름은 맞춤 매개변수로 넣어 사이트의 광고별 자료 추천이 계속 동작하게 합니다. 테스트 문의 1건으로 <code>utm_term</code>이 리드에 저장되는지 확인합니다.</p></div></li>
+    <li><div><b>검색어 보고서 주기</b><p>켠 뒤 4주는 매주, 그 뒤 격주. 새 제외어는 공용 목록에 모읍니다.</p></div></li>
+    <li><div><b>GA4 내부 트래픽</b><p>/admin 방문이 '미분류'에 섞여 있습니다. PR #57 배포 뒤 'Internal Traffic' 필터를 켭니다.</p></div></li>
+  </ol>
+
+  <div class="update">
+    <span class="eyebrow">이번 조사에서 생긴 일 · 주의</span>
+    <ul>
+      <li>키워드 플래너에서 검색량을 조회하자 924 계정에 키워드 계획 초안이 저장됐습니다('11월 5, 2026, 11 오후(GMT+09:00)에 생성된 계획'). 광고·설정은 바뀌지 않았습니다. 지워도 됩니다.</li>
+      <li>Chrome에 classinkorea@gmail.com이 로그인되어 있지 않아 이번에는 395를 직접 보지 못했습니다. 키워드 숫자는 924 계정에서 나왔습니다.</li>
+      <li>924 실적 최대화와 유튜브 캠페인은 계획대로 PR #52 배포 전까지 돌고 있습니다.</li>
+      <li>경쟁사 가격·기능은 공개 자료와 판매처 페이지를 읽은 것이라 광고·공개 글에 옮기지 않습니다. 문구에 쓸 때는 출처와 확인일을 다시 확인합니다.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="axes-1106">
+  <div class="sec-head">
+    <span class="pill p-warn hold">보류 · 11/6</span>
+    <span class="eyebrow">11/6 · 검색 광고그룹 5개 축</span>
+    <h2>전자칠판 · 전자칠판 프로그램 · 판서 프로그램 · 녹화 장비 · 수업 녹화 프로그램</h2>
+    <p class="lede">축마다 구글 결과 화면(25개)으로 누가 찾는 말인지 보고, 924 키워드 플래너(11/5에 생긴 초안 안에서만, 새 초안 없음)로 변형 검색어를 재고, 저장소의 문서·제품 페이지로 광고에 써도 되는 말을 골랐습니다. 축마다 설계와 반대 검토를 한 번씩 거쳤고, 글자 수는 코드로 셌습니다(한글 1자 = 2).</p>
+  </div>
+
+  <div class="update">
+    <span class="eyebrow">먼저 확인할 것 · PR #52가 이미 운영에 있습니다</span>
+    <ul>
+      <li>PR #52(사이트 전환을 395 태그로)는 11/3 병합됐고, 운영 커밋 86ab9b9e(11/6 다른 세션 기록)에 들어 있습니다. 사이트 전환은 지금 395로 갑니다.</li>
+      <li>11/3 결정은 '#52 배포 당일 924 캠페인 일시중지, 395의 GA4 generate_lead 가져오기는 보조로'였습니다. 11/5 조회 때 924 실적 최대화(하루 ₩10,000)는 아직 돌고 있었습니다. 전환 신호 없이 비용만 나가는 상태라, 승인하시면 멈추고 보조 전환으로 내립니다.</li>
+    </ul>
+  </div>
+
+  <div class="tbl"><table>
+    <thead><tr><th>축</th><th class="num">월 검색량</th><th>결과 화면에서 본 의도 (11/6)</th><th>판단</th><th>캠페인 · 입찰</th><th>착지</th></tr></thead>
+    <tbody>
+      <tr><td><a href="#ag-a1">A1 전자칠판</a></td><td class="num">약 5,400</td><td>칠판 구매 조사. 상단은 공식몰·최저가 판매처 광고, '업체'·'ai 전자칠판'은 교육 광고주가 거의 없음</td><td><span class="pill p-ok">켬</span></td><td>HW · 클릭수 최대화 ₩1,800 상한</td><td><code>/product/hw#classin-board-summary</code></td></tr>
+      <tr><td><a href="#ag-a4">A4 녹화 장비</a></td><td class="num">약 60</td><td>학원 수업 촬영 장비·설치 사례, AV 업체. 광고 0</td><td><span class="pill p-ok">켬</span></td><td>HW 안 광고그룹</td><td><code>/product/hw#classin-board-summary</code></td></tr>
+      <tr><td><a href="#ag-a2">A2 전자칠판 프로그램</a></td><td class="num">720 + 50</td><td>이미 칠판을 가진 교사의 번들 판서 SW·사용법·무료 도구. 광고 0</td><td><span class="pill p-warn">4주 시험</span></td><td>SW 시험 · 수동 CPC ₩900</td><td><code>/product/hw#classin-board-summary</code></td></tr>
+      <tr><td><a href="#ag-a5">A5 녹화 프로그램</a></td><td class="num">190</td><td>화면 녹화기, 학생의 인강 녹화('안 걸리는'·'우회')</td><td><span class="pill p-warn">작게 시험</span></td><td>SW 시험 · 수동 CPC ₩1,000</td><td><code>/resources/classroom-recording-replay-setup-guide</code></td></tr>
+      <tr><td><a href="#ag-a3">A3 판서 프로그램</a></td><td class="num">390 + 10</td><td>무료 화면 판서 도구 일색. '학원'을 붙여도 같음. 광고 0</td><td><span class="pill p-mute">지금은 안 켬</span></td><td>SW 시험 · ₩800 (1월 후보)</td><td><code>/product/sw#classin-software-summary</code></td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">'전자칠판 프로그램'이 1년 새 월 50회에서 1,600회로 늘어난 것은 새 구매자보다 칠판을 이미 들인 곳이 늘어난 결과로 보입니다(결과 화면 기준 추정). 이 축이 진짜 기회가 되려면 ClassIn 소프트웨어를 다른 회사 칠판(윈도우)에 깔아 쓸 수 있어야 합니다. 저장소 문서에는 근거가 없어 광고는 'Classin Board 기본 탑재'로만 썼습니다. 제품팀이 확인해 주면 '보유 전자칠판에도' 광고와 착지를 따로 시험합니다.</p>
+
+  <h3>축끼리 검색어를 나누는 규칙</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>이 말이 들어가면</th><th>받는 축</th><th>나머지 축은 제외어로 넘김</th></tr></thead>
+    <tbody>
+      <tr><td>전자칠판 · 디지털 칠판 · 인치 · 가격 · 업체</td><td>A1</td><td>A1은 프로그램·소프트웨어·판서·녹화·카메라를 제외어로 둡니다</td></tr>
+      <tr><td>장비 · 촬영 · 카메라 · 자동 녹화 · 녹화 시스템</td><td>A4</td><td>A4는 프로그램·소프트웨어를 제외어로 둡니다</td></tr>
+      <tr><td>녹화 + 프로그램 · 소프트웨어 · 솔루션</td><td>A5</td><td>A5는 자동·시스템·촬영·장비·카메라·전자칠판을 제외어로 둡니다</td></tr>
+      <tr><td>전자칠판 + 프로그램 · 소프트웨어</td><td>A2</td><td>A2는 화이트보드·화면·필기를 제외어로 둡니다</td></tr>
+      <tr><td>판서 프로그램 · 화이트보드 프로그램</td><td>A3</td><td>A3는 "전자칠판"·녹화를 제외어로 둡니다</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>캠페인과 하루 예산</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>캠페인</th><th>광고그룹</th><th>입찰</th><th class="num">하루 예산</th><th>메모</th></tr></thead>
+    <tbody>
+      <tr><td>G_SA_BR_브랜드</td><td>브랜드 · 다운로드(T7)</td><td>클릭수 최대화 ₩1,500 상한</td><td class="num">₩2,000</td><td>924 실측 하루 ₩700~1,000</td></tr>
+      <tr><td>G_SA_HW_전자칠판</td><td>A1 · A4</td><td>클릭수 최대화 ₩1,800 상한</td><td class="num">₩9,000</td><td>A1 중앙 예상 월 85클릭</td></tr>
+      <tr><td>G_SA_[SW]_수업SW시험</td><td>A2 · A5 (A3는 1월)</td><td>수동 CPC, 그룹마다 상한</td><td class="num">₩3,000</td><td>클릭수 최대화로 두면 그룹 상한이 무시돼 수동 CPC로 둡니다. 실제 지출은 하루 ₩1,500 안팎 예상</td></tr>
+      <tr><td colspan="3"><b>합계</b></td><td class="num"><b>₩14,000</b></td><td>C4 ₩7,000을 유지하면 BR ₩1,500 + A1만 ₩5,500, SW 시험은 미룹니다</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">공통 설정: 구글 검색만, 대한민국에 있거나 정기적으로 방문하는 사용자, 한국어. 자동 생성 애셋 · AI Max 텍스트 맞춤 · 최종 URL 확장 · 키워드 삽입 · 자동 적용 추천은 모두 끕니다. 최종 URL 접미사는 <code>utm_source=google&amp;utm_medium=cpc&amp;utm_campaign={_campaign}&amp;utm_term={keyword}&amp;utm_content={adgroupid}&amp;mt={matchtype}</code>이고, 켠 뒤 테스트 문의 1건으로 <code>utm_term</code>이 리드에 남는지 확인합니다. 앵커(#)가 붙은 최종 URL에서 접미사가 # 앞에 붙는지도 함께 봅니다. 깨지면 앵커를 뺍니다.</p>
+
+  <h3>광고그룹별 문안</h3>
+  <div class="camps">
+    <article class="camp" id="ag-a1">
+      <div class="camp-h"><span class="name">A1 · 전자칠판</span><span class="pill p-ok">켬</span><span class="pill p-mute">G_SA_HW_전자칠판 › HW_전자칠판_머리</span>
+        <span class="why">구매를 알아보는 머리 검색입니다. 상단은 가격 경쟁이라 수업 흐름과 견적 구성으로 차별합니다.</span></div>
+      <dl class="camp-b">
+        <dt>키워드</dt><dd><div class="kw"><code>[전자칠판] <i>3,600</i></code><code>[전자칠판 가격] <i>480</i></code><code>[디지털 칠판] <i>480</i></code><code>[스마트 칠판] <i>260</i></code><code>&quot;인터랙티브 화이트보드&quot; <i>170</i></code><code>&quot;86인치 전자칠판&quot; <i>90</i></code><code>&quot;전자 화이트보드&quot; <i>70</i></code><code>&quot;대형 전자칠판&quot; <i>50</i></code><code>&quot;전자칠판 추천&quot; <i>50</i></code><code>&quot;스마트 전자칠판&quot; <i>50</i></code><code>&quot;전자칠판 86인치&quot; <i>40</i></code><code>&quot;교육용 전자칠판&quot; <i>30</i></code><code>&quot;전자칠판 75인치&quot; <i>20</i></code><code>&quot;학원 전자칠판&quot; <i>10</i></code><code>&quot;전자칠판 업체&quot; <i>10</i></code><code>[ai 전자칠판] <i>10</i></code></div><span class="sub">[ ] 완전 일치 · " " 구문 일치 · 숫자는 월 검색량(924 키워드 플래너)</span></dd>
+        <dt>제외어 (78)</dt><dd><div class="kw neg"><code>프로그램</code><code>소프트웨어</code><code>판서</code><code>녹화</code><code>카메라</code><code>사용법</code><code>매뉴얼</code><code>설명서</code><code>드라이버</code><code>미러링</code><code>연결</code><code>블루투스</code><code>고장</code><code>수리</code><code>중고</code><code>가정용</code><code>소형</code><code>미니</code><code>유아</code><code>어린이</code><code>장난감</code><code>메모패드</code><code>메모</code><code>전자노트</code><code>lcd</code><code>렌탈</code><code>대여</code><code>임대</code><code>회의실</code><code>화상회의</code><code>스마트오피스</code><code>사이니지</code><code>사무용</code><code>대학</code><code>대학교</code><code>교육청</code><code>나라장터</code><code>조달</code><code>무료</code><code>최저가</code><code>앱</code><code>어플</code><code>다운로드</code><code>스탠드</code><code>펜</code><code>65인치</code><code>&quot;65 인치&quot;</code><code>55인치</code><code>&quot;55 인치&quot;</code><code>관련주</code><code>주식</code><code>다나와</code><code>스마트보드</code><code>삼성</code><code>lg</code><code>엘지</code><code>플립</code><code>현대</code><code>현대아이티</code><code>아하</code><code>aha</code><code>스마트터치</code><code>&quot;스마트 터치&quot;</code><code>넥소</code><code>에이텍</code><code>이제이</code><code>벤큐</code><code>benq</code><code>제노스</code><code>브이보드</code><code>탐투스</code><code>오맥스</code><code>뷰소닉</code><code>비저닉스</code><code>맥스허브</code><code>maxhub</code><code>클래스인</code><code>classin</code></div><span class="sub">광고그룹 단위. 따옴표 없는 것은 확장 일치</span></dd>
+        <dt>착지</dt><dd><code>/product/hw#classin-board-summary</code><span class="sub">표시 경로 classin.co.kr/전자칠판/학원</span></dd>
+        <dt>제목 (15)</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul><li>학원 전자칠판 Classin Board <b class=pin>고정</b><span class="w">27/30</span></li><li>OPS 내장 윈도우 전자칠판 <b class=pin>고정</b><span class="w">24/30</span></li><li>75·86인치 학원 전자칠판 <b class=pin>고정</b><span class="w">23/30</span></li><li>판서·녹화·복습을 한 흐름으로<span class="w">28/30</span></li><li>외장 PC 없이 보드로 바로 수업<span class="w">29/30</span></li><li>4K 화면·50점 멀티터치<span class="w">21/30</span></li><li>지우지 않고 50페이지 판서<span class="w">25/30</span></li><li>칠판부터 설치까지 한 번에 견적<span class="w">30/30</span></li><li>수업 뒤가 다른 학원 전자칠판<span class="w">28/30</span></li><li>AI 추적 카메라 함께 구성 가능<span class="w">29/30</span></li><li>목동 쇼룸에서 직접 시연<span class="w">23/30</span></li><li>우리 학원 교안으로 시연<span class="w">23/30</span></li><li>1개 교실 파일럿부터<span class="w">19/30</span></li><li>수업 시스템 OS Classin<span class="w">22/30</span></li><li>판서를 PDF·EDB로 저장<span class="w">21/30</span></li></ul></div></dd>
+        <dt>설명 (4)</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul class="desc"><li>보드 안 OPS 컴퓨터로 외장 PC 없이 수업합니다. 판서·녹화·복습이 한 흐름으로 이어집니다.<span class="w">86/90</span></li><li>칠판·OPS·설치·온보딩, 필요하면 AI 추적 카메라까지 교실별로 한 번에 견적을 냅니다.<span class="w">81/90</span></li><li>4K 화면, 50점 터치, 최대 50페이지 판서. 75·86인치 중 교실에 맞게 고릅니다.<span class="w">74/90</span></li><li>목동 쇼룸에서 우리 학원 교안으로 판서부터 녹화까지 봅니다. 60분 상담을 예약하세요.<span class="w">82/90</span></li></ul></div></dd>
+        <dt>고정</dt><dd>1번 자리에 &#x27;전자칠판&#x27;이 든 제목 3개를 고정해 번갈아 나오게 합니다</dd>
+        <dt>사이트링크</dt><dd>목동 쇼룸 시연 예약 <code>/showroom#booking</code> · 전자칠판 구매 체크리스트 <code>/resources/electronic-whiteboard-classroom-checklist</code> · 수업 소프트웨어 보기 <code>/product/sw#classin-software-summary</code> · 수업 녹화·복습 가이드 <code>/resources/classroom-recording-replay-setup-guide</code></dd>
+        <dt>입찰 · 예상</dt><dd>클릭수 최대화 · CPC 상한 ₩1,800 (캠페인 단위)<span class="sub">월 약 30~160회, 중앙값 약 85회(노출 점유율 30~60%, 클릭률 2~5% 가정)</span></dd>
+        <dt>켜는 때</dt><dd>A4와 같은 날 켭니다. 착지 요약 문단의 카메라 문구를 먼저 고칩니다.</dd>
+        <dt>멈추는 기준</dt><dd>2주 검색어 보고서로 제외어를 보탭니다. [전자칠판 가격]의 상담당 비용이 나쁘면 견적 전용 광고그룹으로 떼어 냅니다.</dd>
+      </dl>
+    </article>
+    <article class="camp" id="ag-a4">
+      <div class="camp-h"><span class="name">A4 · 녹화 장비</span><span class="pill p-ok">켬</span><span class="pill p-mute">G_SA_HW_전자칠판 › HW_녹화장비</span>
+        <span class="why">학원 수업 촬영·녹화 장비를 알아보는 검색입니다. 결과 화면 5개 모두 광고가 없었습니다. 보드, 추적 카메라, 다시보기를 한 번에 구성한다는 말이 가장 잘 맞는 축입니다.</span></div>
+      <dl class="camp-b">
+        <dt>키워드</dt><dd><div class="kw"><code>&quot;강의 녹화 장비&quot; <i>10</i></code><code>&quot;수업 녹화 장비&quot; <i>미측정</i></code><code>&quot;강의 촬영 장비&quot; <i>10</i></code><code>&quot;학원 강의 촬영&quot; <i>미측정</i></code><code>&quot;학원 수업 녹화&quot; <i>미측정</i></code><code>&quot;수업 자동 녹화&quot; <i>10</i></code><code>&quot;강의 자동 녹화&quot; <i>미측정</i></code><code>&quot;수업 녹화 시스템&quot; <i>미측정</i></code><code>&quot;강의 녹화 카메라&quot; <i>10</i></code><code>&quot;강의 촬영 카메라&quot; <i>20</i></code><code>&quot;강사 추적 카메라&quot; <i>미측정</i></code><code>[자동 추적 카메라 강의] <i>미측정</i></code><code>[전자칠판 녹화] <i>미측정</i></code></div><span class="sub">[ ] 완전 일치 · " " 구문 일치 · 숫자는 월 검색량(924 키워드 플래너)</span></dd>
+        <dt>제외어 (58)</dt><dd><div class="kw neg"><code>대학</code><code>대학교</code><code>캠퍼스</code><code>제안요청서</code><code>인강</code><code>인터넷</code><code>인터넷강의</code><code>&quot;온라인 강의&quot;</code><code>&quot;동영상 강의&quot;</code><code>&quot;화면 녹화&quot;</code><code>화면녹화</code><code>프로그램</code><code>소프트웨어</code><code>앱</code><code>어플</code><code>무료</code><code>다운로드</code><code>반디캠</code><code>오캠</code><code>곰캠</code><code>obs</code><code>우회</code><code>적발</code><code>불법</code><code>몰래</code><code>유튜브</code><code>유튜버</code><code>웨딩</code><code>결혼식</code><code>cctv</code><code>방범</code><code>홈캠</code><code>감시</code><code>방송</code><code>중고</code><code>대여</code><code>렌탈</code><code>교회</code><code>필라테스</code><code>스터디카페</code><code>화상회의</code><code>회의실</code><code>설정</code><code>리모컨</code><code>사용법</code><code>매뉴얼</code><code>디시</code><code>클리앙</code><code>dslr</code><code>미러리스</code><code>줌</code><code>zoom</code><code>스마트폰</code><code>핸드폰</code><code>휴대폰</code><code>알바</code><code>구인</code><code>채용</code></div><span class="sub">광고그룹 단위. 따옴표 없는 것은 확장 일치</span></dd>
+        <dt>착지</dt><dd><code>/product/hw#classin-board-summary</code><span class="sub">표시 경로 classin.co.kr/녹화장비/추적카메라</span></dd>
+        <dt>제목 (15)</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul><li>학원 수업 녹화 장비 구성<span class="w">24/30</span></li><li>강의 촬영 장비 고민이라면<span class="w">25/30</span></li><li>강의 녹화 장비 한 번에 견적<span class="w">27/30</span></li><li>강사 따라가는 추적 카메라<span class="w">25/30</span></li><li>추적 카메라로 조작 없이 촬영<span class="w">28/30</span></li><li>판서 화면·교실 영상 따로 녹화<span class="w">29/30</span></li><li>추적 카메라는 교실 맞춤 구성<span class="w">28/30</span></li><li>보드·카메라·마이크 한 번에<span class="w">26/30</span></li><li>설치 때 카메라 세팅까지<span class="w">23/30</span></li><li>판서·녹화·복습을 한 흐름으로<span class="w">28/30</span></li><li>결석생에게 녹화 수업 배정<span class="w">25/30</span></li><li>목동 쇼룸에서 직접 시연<span class="w">23/30</span></li><li>녹화 장비 도입 상담 받기<span class="w">24/30</span></li><li>우리 학원 교안으로 시연<span class="w">23/30</span></li><li>1개 교실 파일럿부터<span class="w">19/30</span></li></ul></div></dd>
+        <dt>설명 (4)</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul class="desc"><li>전자칠판에 강사 추적 카메라와 마이크를 교실에 맞춰 구성하고, 설치 때 세팅까지 합니다.<span class="w">85/90</span></li><li>AI 추적 카메라를 함께 구성하면 사람이 카메라를 돌리지 않아도 강사를 따라 찍습니다.<span class="w">82/90</span></li><li>판서 화면은 수업 녹화로, 교실 장면은 현장 녹화로 따로 남기고 다시보기에서 골라 봅니다.<span class="w">86/90</span></li><li>녹화를 켠 수업은 다시보기로 남아 결석생 보강에 씁니다. 목동 쇼룸 60분 상담을 예약하세요.<span class="w">88/90</span></li></ul></div></dd>
+        <dt>고정</dt><dd>설명 &#x27;AI 추적 카메라를 함께 구성하면…&#x27;을 설명 1번에 고정합니다. 카메라 제목이 어떻게 조합돼도 조건이 같이 보입니다. 제목은 고정하지 않습니다</dd>
+        <dt>사이트링크</dt><dd>쇼룸 시연 예약 <code>/showroom#booking</code> · 녹화 장비 설치 체크리스트 <code>/resources/classroom-install-av-readiness-checklist</code> · 녹화·복습 세팅 가이드 <code>/resources/classroom-recording-replay-setup-guide</code> · 파일럿 도입 로드맵 <code>/resources/classin-90-day-adoption-roadmap</code></dd>
+        <dt>입찰 · 예상</dt><dd>캠페인 상한 ₩1,800 그대로<span class="sub">월 약 2~10회. 측정된 검색량 합이 월 60회로 작습니다</span></dd>
+        <dt>켜는 때</dt><dd>A1과 같이 켭니다.</dd>
+        <dt>멈추는 기준</dt><dd>4주 동안 노출이 0이면 뿌리어로 합치거나, 결과 화면을 본 뒤 [강의 녹화](170)를 완전 일치로 시험합니다.</dd>
+      </dl>
+    </article>
+    <article class="camp" id="ag-a2">
+      <div class="camp-h"><span class="name">A2 · 전자칠판 프로그램</span><span class="pill p-warn">4주 시험</span><span class="pill p-mute">G_SA_[SW]_수업SW시험 › SW_전자칠판프로그램</span>
+        <span class="why">검색량(720)은 크지만, 결과 화면은 이미 칠판이 있는 교사가 번들 판서 SW·사용법·무료 도구를 찾는 검색입니다. 광고는 0입니다. 구매에 가장 가까운 말은 &#x27;전자칠판 수업 프로그램&#x27;입니다.</span></div>
+      <dl class="camp-b">
+        <dt>키워드</dt><dd><div class="kw"><code>[전자칠판 프로그램] <i>720</i></code><code>[전자칠판 수업 프로그램] <i>미측정</i></code><code>&quot;전자칠판 수업 프로그램&quot; <i>미측정</i></code><code>&quot;학원 전자칠판 프로그램&quot; <i>미측정</i></code><code>[전자칠판 소프트웨어] <i>10</i></code><code>&quot;전자칠판 수업 소프트웨어&quot; <i>미측정</i></code><code>[전자칠판 판서 프로그램] <i>40</i></code></div><span class="sub">[ ] 완전 일치 · " " 구문 일치 · 숫자는 월 검색량(924 키워드 플래너)</span></dd>
+        <dt>제외어 (77)</dt><dd><div class="kw neg"><code>무료</code><code>다운로드</code><code>다운</code><code>설치</code><code>설치파일</code><code>사용법</code><code>방법</code><code>매뉴얼</code><code>메뉴얼</code><code>설명서</code><code>드라이버</code><code>터치</code><code>업데이트</code><code>오류</code><code>연결</code><code>블루투스</code><code>무선</code><code>미러링</code><code>eshare</code><code>안드로이드</code><code>윈도우</code><code>pc</code><code>크롬</code><code>화면</code><code>필기</code><code>태블릿</code><code>아이패드</code><code>화이트보드</code><code>사이트</code><code>웹</code><code>어플</code><code>디시</code><code>학교</code><code>가정용</code><code>유아</code><code>회의실</code><code>화상회의</code><code>크랙</code><code>줌잇</code><code>zoomit</code><code>에픽펜</code><code>&quot;epic pen&quot;</code><code>판서펜</code><code>gink</code><code>아이캔노트</code><code>오픈보드</code><code>쵸크박스</code><code>매직펜</code><code>maxpen</code><code>탐보드</code><code>닥줌</code><code>doczoom</code><code>이제이펜</code><code>에듀펜</code><code>edupen</code><code>ezwrite</code><code>현대</code><code>현대아이티</code><code>아하</code><code>aha</code><code>삼성</code><code>lg</code><code>엘지</code><code>오맥스</code><code>이제이보드</code><code>이제이</code><code>탐투스</code><code>스마트터치</code><code>넥소</code><code>벤큐</code><code>benq</code><code>뉴라인</code><code>newline</code><code>플렉슬</code><code>flexcil</code><code>클랙스</code><code>claix</code></div><span class="sub">광고그룹 단위. 따옴표 없는 것은 확장 일치</span></dd>
+        <dt>착지</dt><dd><code>/product/hw#classin-board-summary</code><span class="sub">표시 경로 classin.co.kr/전자칠판/수업프로그램</span></dd>
+        <dt>제목 (15)</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul><li>전자칠판 수업 프로그램 <b class=pin>고정</b><span class="w">22/30</span></li><li>학원 전자칠판 수업 프로그램 <b class=pin>고정</b><span class="w">27/30</span></li><li>전자칠판 프로그램, Classin <b class=pin>고정</b><span class="w">26/30</span></li><li>전자칠판용 수업 소프트웨어<span class="w">26/30</span></li><li>칠판을 수업 시스템으로<span class="w">22/30</span></li><li>판서·녹화·과제를 한 앱에서<span class="w">26/30</span></li><li>판서를 PDF·EDB 파일로 저장<span class="w">26/30</span></li><li>지우지 않고 50페이지 판서<span class="w">25/30</span></li><li>Classin Board 기본 탑재 SW<span class="w">26/30</span></li><li>OPS 윈도우에서 바로 수업<span class="w">24/30</span></li><li>녹화부터 복습 배정까지<span class="w">22/30</span></li><li>결석생에게 보강 영상 배정<span class="w">25/30</span></li><li>PC·태블릿에서도 같은 계정<span class="w">25/30</span></li><li>목동 쇼룸에서 직접 시연<span class="w">23/30</span></li><li>Classin 학원 도입 상담<span class="w">22/30</span></li></ul></div></dd>
+        <dt>설명 (4)</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul class="desc"><li>판서는 PDF·EDB 파일로 저장하고, 녹화를 켠 수업은 학생이 다시보기로 복습합니다.<span class="w">78/90</span></li><li>Classin Board에는 수업 소프트웨어가 기본으로 들어 있어 OPS 윈도우에서 바로 수업합니다.<span class="w">86/90</span></li><li>녹화 수업을 결석생에게 배정하고 시청 기록으로 복습을 확인합니다. 학습 보고서도 남습니다.<span class="w">88/90</span></li><li>목동 쇼룸에서 우리 학원 교안으로 시연하고, 1개 교실 파일럿부터 도입을 상담합니다.<span class="w">81/90</span></li></ul></div></dd>
+        <dt>고정</dt><dd>1번 자리에 검색어 + &#x27;학원&#x27;·&#x27;Classin&#x27; 제목 3개를 고정합니다</dd>
+        <dt>사이트링크</dt><dd>목동 쇼룸 상담 예약 <code>/showroom#booking</code> · EDB 교안 표준화 키트 <code>/resources/teacher-edb-onboarding-sop-kit</code> · 수업 녹화·복습 가이드 <code>/resources/classroom-recording-replay-setup-guide</code> · Classin 소프트웨어 보기 <code>/product/sw#classin-software-summary</code></dd>
+        <dt>입찰 · 예상</dt><dd>수동 CPC ₩900<span class="sub">월 약 10~40회, 최대 월 ₩36,000</span></dd>
+        <dt>켜는 때</dt><dd>HW와 같은 날 켭니다. 첫 줄에 &#x27;학원&#x27;·&#x27;Classin&#x27;을 고정해 무료·지원 검색자를 클릭 전에 거릅니다.</dd>
+        <dt>멈추는 기준</dt><dd>40클릭에 상담·쇼룸·자료 신청이 0이면 멈춥니다.</dd>
+      </dl>
+    </article>
+    <article class="camp" id="ag-a5">
+      <div class="camp-h"><span class="name">A5 · 녹화 프로그램 (수업류)</span><span class="pill p-warn">작게 시험</span><span class="pill p-mute">G_SA_[SW]_수업SW시험 › SW_수업녹화프로그램</span>
+        <span class="why">결과 화면은 화면 녹화기와 학생의 인강 녹화(&#x27;안 걸리는&#x27;, &#x27;우회&#x27;)가 차지합니다. &#x27;수업&#x27;을 붙여도 바뀌지 않습니다. 측정된 수요는 [강의 녹화 프로그램] 170 하나입니다. &#x27;녹화 프로그램&#x27;(2,400)은 일반 화면 녹화라 제외어로 둡니다.</span></div>
+      <dl class="camp-b">
+        <dt>키워드</dt><dd><div class="kw"><code>[강의 녹화 프로그램] <i>170</i></code><code>[수업 녹화 프로그램] <i>10</i></code><code>[판서 녹화 프로그램] <i>10</i></code><code>[강의 녹화 소프트웨어] <i>미측정</i></code><code>[수업 녹화 소프트웨어] <i>미측정</i></code><code>[학원 수업 녹화 프로그램] <i>미측정</i></code><code>[학원 녹화 프로그램] <i>미측정</i></code><code>&quot;강의 녹화 솔루션&quot; <i>미측정</i></code><code>&quot;수업 녹화 솔루션&quot; <i>미측정</i></code></div><span class="sub">[ ] 완전 일치 · " " 구문 일치 · 숫자는 월 검색량(924 키워드 플래너)</span></dd>
+        <dt>제외어 (71)</dt><dd><div class="kw neg"><code>인강</code><code>인터넷</code><code>인터넷강의</code><code>&quot;온라인 강의&quot;</code><code>&quot;동영상 강의&quot;</code><code>우회</code><code>적발</code><code>걸리면</code><code>&quot;안 걸리는&quot;</code><code>감지</code><code>불법</code><code>몰래</code><code>디시</code><code>대학</code><code>대학교</code><code>교수</code><code>panopto</code><code>파놉토</code><code>해커스</code><code>kollus</code><code>콜러스</code><code>캡쳐보드</code><code>hdcp</code><code>캡처</code><code>캡쳐</code><code>화면</code><code>화면녹화</code><code>pc</code><code>컴퓨터</code><code>윈도우</code><code>게임</code><code>반디캠</code><code>&quot;반 디캠&quot;</code><code>오캠</code><code>곰캠</code><code>obs</code><code>모바비</code><code>movavi</code><code>easeus</code><code>캔바</code><code>아이캔노트</code><code>아이캔</code><code>줌잇</code><code>zoomit</code><code>무료</code><code>다운로드</code><code>크랙</code><code>편집</code><code>확장</code><code>크롬</code><code>어플</code><code>앱</code><code>유튜브</code><code>줌</code><code>zoom</code><code>미러링</code><code>녹음</code><code>회의</code><code>자동</code><code>시스템</code><code>촬영</code><code>장비</code><code>카메라</code><code>캠코더</code><code>전자칠판</code><code>&quot;전자 칠판&quot;</code><code>사용법</code><code>방법</code><code>[녹화 프로그램]</code><code>[영상 녹화 프로그램]</code><code>[동영상 녹화 프로그램]</code></div><span class="sub">광고그룹 단위. 따옴표 없는 것은 확장 일치</span></dd>
+        <dt>착지</dt><dd><code>/resources/classroom-recording-replay-setup-guide</code><span class="sub">표시 경로 classin.co.kr/수업녹화/복습보강</span></dd>
+        <dt>제목 (15)</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul><li>학원 수업 녹화 프로그램 <b class=pin>고정</b><span class="w">23/30</span></li><li>강의 녹화 프로그램 Classin <b class=pin>고정</b><span class="w">26/30</span></li><li>화면 녹화 말고 수업 녹화<span class="w">24/30</span></li><li>판서까지 담기는 수업 녹화<span class="w">25/30</span></li><li>수업 앱 안에서 녹화까지<span class="w">23/30</span></li><li>녹화본은 코스에서 다시보기<span class="w">26/30</span></li><li>결석생에게 보강 영상 배정<span class="w">25/30</span></li><li>시청 기록으로 복습 확인<span class="w">23/30</span></li><li>수업마다 학습 보고서 자동 생성<span class="w">30/30</span></li><li>학원 원장님을 위한 수업 녹화<span class="w">28/30</span></li><li>AI 강의 분석도 선택해 사용<span class="w">26/30</span></li><li>판서 PDF로 복습 공유<span class="w">20/30</span></li><li>목동 쇼룸에서 직접 시연<span class="w">23/30</span></li><li>녹화·복습 세팅 가이드 받기<span class="w">26/30</span></li><li>1개 교실 파일럿부터<span class="w">19/30</span></li></ul></div></dd>
+        <dt>설명 (4)</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul class="desc"><li>화면 녹화기가 아니라 수업 녹화입니다. 판서와 자료가 담긴 녹화본을 코스에서 다시 봅니다.<span class="w">87/90</span></li><li>결석생에게 녹화 수업을 배정하고 시청 마감일과 확인 과제를 붙입니다. 시청 기록이 남습니다.<span class="w">89/90</span></li><li>수업마다 학습 보고서가 만들어지고, AI 강의 분석을 켜면 녹화 수업 분석 보고서가 나옵니다.<span class="w">88/90</span></li><li>녹화 설정부터 결석생 안내, 복습 루틴까지 5단계 세팅 가이드로 우리 학원에 맞춰 보세요.<span class="w">85/90</span></li></ul></div></dd>
+        <dt>고정</dt><dd>1번 자리에 &#x27;학원&#x27;·&#x27;Classin&#x27;으로 대상을 밝힌 제목 2개를 고정합니다</dd>
+        <dt>사이트링크</dt><dd>목동 쇼룸 시연 예약 <code>/showroom#booking</code> · 수업 소프트웨어 보기 <code>/product/sw#classin-software-summary</code> · 전자칠판·카메라 구성 <code>/product/hw#classin-board-summary</code> · 강사 판서 교안 키트 <code>/resources/teacher-edb-onboarding-sop-kit</code></dd>
+        <dt>입찰 · 예상</dt><dd>수동 CPC ₩1,000<span class="sub">월 약 2~7회, 월 ₩7,000 이하</span></dd>
+        <dt>켜는 때</dt><dd>A2와 같이 켭니다. 착지 자료 페이지가 운영에서 열리는지 먼저 확인합니다(자료 status가 &#x27;review&#x27;).</dd>
+        <dt>멈추는 기준</dt><dd>8주가 지나거나 ₩15,000을 쓴 시점에 상담·자료 신청이 0이고 검색어 절반 이상이 학생·화면 녹화면 멈춥니다.</dd>
+      </dl>
+    </article>
+    <article class="camp" id="ag-a3">
+      <div class="camp-h"><span class="name">A3 · 판서 프로그램</span><span class="pill p-mute">지금은 안 켬</span><span class="pill p-mute">G_SA_[SW]_수업SW시험 › SW_판서프로그램</span>
+        <span class="why">결과 화면 9개 모두 무료 화면 판서 도구였고 광고는 0입니다. &#x27;학원&#x27;을 붙여도 같은 무료 도구가 나옵니다. 상담 리드는 거의 기대하기 어렵습니다.</span></div>
+      <dl class="camp-b">
+        <dt>키워드</dt><dd><div class="kw"><code>[판서 프로그램] <i>390</i></code><code>[수업 판서 프로그램] <i>미측정</i></code><code>&quot;학원 판서 프로그램&quot; <i>미측정</i></code><code>[교육용 판서 프로그램] <i>미측정</i></code><code>[판서 저장 프로그램] <i>미측정</i></code><code>[전자 판서 프로그램] <i>10</i></code></div><span class="sub">[ ] 완전 일치 · " " 구문 일치 · 숫자는 월 검색량(924 키워드 플래너)</span></dd>
+        <dt>제외어 (83)</dt><dd><div class="kw neg"><code>무료</code><code>공짜</code><code>free</code><code>프리웨어</code><code>다운로드</code><code>다운</code><code>설치</code><code>설치파일</code><code>크랙</code><code>포터블</code><code>화면</code><code>필기</code><code>낙서</code><code>그림판</code><code>그리기</code><code>드로잉</code><code>앱</code><code>어플</code><code>사이트</code><code>아이패드</code><code>ipad</code><code>갤럭시탭</code><code>&quot;갤럭시 탭&quot;</code><code>태블릿</code><code>와콤</code><code>wacom</code><code>굿노트</code><code>goodnotes</code><code>노타빌리티</code><code>크롬</code><code>크롬북</code><code>윈도우</code><code>안드로이드</code><code>맥용</code><code>mac</code><code>pc</code><code>컴퓨터</code><code>노트북</code><code>ms</code><code>마이크로소프트</code><code>줌잇</code><code>zoomit</code><code>줌</code><code>zoom</code><code>에픽펜</code><code>&quot;epic pen&quot;</code><code>판서펜</code><code>&quot;판서 펜&quot;</code><code>gink</code><code>&quot;니가 그렸니&quot;</code><code>아이캔</code><code>아이캔노트</code><code>아이캔스크린</code><code>아이캔줌잇</code><code>오픈보드</code><code>focuspointer</code><code>kscreenpen</code><code>심플펜</code><code>이지보드</code><code>닥줌</code><code>디시</code><code>사용법</code><code>단축키</code><code>만들기</code><code>개발</code><code>github</code><code>발표</code><code>프레젠테이션</code><code>회의</code><code>인강</code><code>유튜브</code><code>대학</code><code>대학교</code><code>교수</code><code>학교</code><code>초등</code><code>초등학교</code><code>과외</code><code>&quot;전자칠판&quot;</code><code>&quot;전자 칠판&quot;</code><code>녹화</code><code>화이트보드</code><code>&quot;화이트 보드&quot;</code></div><span class="sub">광고그룹 단위. 따옴표 없는 것은 확장 일치</span></dd>
+        <dt>착지</dt><dd><code>/product/sw#classin-software-summary</code><span class="sub">표시 경로 classin.co.kr/판서프로그램/학원용</span></dd>
+        <dt>제목 (15)</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul><li>학원 수업용 판서 프로그램 <b class=pin>고정</b><span class="w">25/30</span></li><li>판서 프로그램 말고 수업 시스템 <b class=pin>고정</b><span class="w">30/30</span></li><li>학원 판서 프로그램 도입 상담<span class="w">28/30</span></li><li>판서를 EDB 교안 파일로<span class="w">22/30</span></li><li>지우지 않고 50페이지 판서<span class="w">25/30</span></li><li>교재 PDF 위에 바로 판서<span class="w">23/30</span></li><li>원격 학생도 판서를 실시간으로<span class="w">29/30</span></li><li>학생과 함께 쓰는 판서<span class="w">21/30</span></li><li>판서·녹화·복습을 한 흐름으로<span class="w">28/30</span></li><li>우수 강사 판서를 학원 교안으로<span class="w">30/30</span></li><li>판서를 PDF로 저장·공유<span class="w">22/30</span></li><li>목동 쇼룸에서 직접 시연<span class="w">23/30</span></li><li>우리 학원 교안으로 시연<span class="w">23/30</span></li><li>1개 교실 파일럿부터<span class="w">19/30</span></li><li>수업 시스템 OS Classin<span class="w">22/30</span></li></ul></div></dd>
+        <dt>설명 (4)</dt><dd><div class="ad" style="border:0;padding:0;background:none"><ul class="desc"><li>Classin 칠판은 지우지 않고 최대 50페이지까지 이어 씁니다. 교재 PDF 위에도 바로 씁니다.<span class="w">86/90</span></li><li>잘 된 수업의 판서를 EDB 교안 파일로 저장해 두고 다음 반 수업에서 다시 불러옵니다.<span class="w">81/90</span></li><li>개인용 필기 도구가 아니라 판서·녹화·복습을 한 흐름으로 잇는 학원 수업 시스템입니다.<span class="w">83/90</span></li><li>목동 쇼룸에서 우리 학원 교안으로 판서 수업을 시연합니다. 60분 상담을 예약하세요.<span class="w">80/90</span></li></ul></div></dd>
+        <dt>고정</dt><dd>1번 자리에 &#x27;학원·수업 시스템&#x27;으로 거르는 제목 2개를 고정합니다</dd>
+        <dt>사이트링크</dt><dd>목동 쇼룸 상담 예약 <code>/showroom#booking</code> · EDB 교안 표준화 SOP <code>/resources/teacher-edb-onboarding-sop-kit</code> · 수업 녹화·복습 가이드 <code>/resources/classroom-recording-replay-setup-guide</code> · 파일럿 도입 로드맵 <code>/resources/classin-90-day-adoption-roadmap</code></dd>
+        <dt>입찰 · 예상</dt><dd>수동 CPC ₩800, [판서 프로그램]만 ₩600<span class="sub">월 약 5~25회</span></dd>
+        <dt>켜는 때</dt><dd>/product/sw의 무료 버튼 교체(N5) 뒤 1/11–2/7 시험 후보입니다. 1/8까지 조건이 안 풀리면 4월로 미룹니다.</dd>
+        <dt>멈추는 기준</dt><dd>무료·기기·화면 검색이 절반을 넘거나 40클릭에 전환이 0이면 멈추고 글로 받습니다.</dd>
+      </dl>
+    </article>  </div>
+
+  <h3>문서로 확인한 사실 · 광고에서 지킬 것</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>주제</th><th>문서상 사실</th><th>광고에서는</th></tr></thead>
+    <tbody>
+      <tr><td>AI 추적 카메라</td><td>보드에 들어 있지 않은 선택 구성품(Cam T1 강사 추적, S1 학생). 4K는 카메라 센서 사양이고 녹화 해상도는 공개 문서에 없음. SW 플랜은 'SD 화질'·'SD / HD 화질'</td><td>'AI 추적 카메라를 함께 구성하면'처럼 조건을 붙입니다. '내장', '기본 포함', '4K 녹화'는 쓰지 않습니다</td></tr>
+      <tr><td>수업 녹화</td><td>수업을 만들 때 옵션을 켜고, 강사가 [즉시 녹화]를 눌러야 시작. 현장 녹화는 준비 시간 뒤 자동 시작. 수업 뒤 서버 처리에 시간이 걸림. 유료 결제와 계정 인증을 마친 학원만 사용</td><td>'녹화 버튼 없이', '모든 수업 자동 녹화', '즉시 업로드', '누락 없이'는 쓰지 않습니다. '녹화를 켠 수업은 …'으로 씁니다</td></tr>
+      <tr><td>판서</td><td>지우지 않고 다음 페이지로 이어 쓰기, 최대 50페이지. 판서를 PDF·EDB 파일로 저장</td><td>'무한 캔버스', '지운 판서도 남는다'는 쓰지 않습니다</td></tr>
+      <tr><td>무료</td><td>가입하면 무료 버전으로 시작하지만 무료 범위를 적은 문서가 없고, 공개 자료끼리 말이 다름</td><td>'무료'는 쓰지 않고 제외어로 막습니다. 무료는 자료(리드마그넷)에만 씁니다</td></tr>
+      <tr><td>학습 보고서 · AI 강의 분석</td><td>학습 보고서는 수업마다 자동 생성. AI 강의 분석은 관리자가 켜는 선택 기능, ClassIn 실시간 녹화본만 분석</td><td>'AI 강의 분석도 선택해 사용'처럼 선택임을 밝힙니다</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>착지 페이지가 광고보다 더 말하는 곳 (켜기 전에 고칠 것)</h3>
+  <p class="lede" style="font-size:13.5px">광고 문안은 조건을 지켰지만 착지 페이지가 과장하면 상담에서 기대가 어긋나고, 구글의 허위·오해 소지 정책에도 걸릴 수 있습니다. 코드 작업이라 따로 진행합니다.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>페이지</th><th>문구 (위치)</th><th>고칠 방향</th></tr></thead>
+    <tbody>
+      <tr><td rowspan="5"><code>/product/hw</code></td><td>요약 문단 '4K AI 카메라 자동 추적, 수업 영상 업로드…를 제공하는 교육용 전자칠판'·칩 '녹화: AI 카메라 추적' (page.tsx:848-854)</td><td>'AI 추적 카메라를 함께 구성하면'. A1·A2·A4가 모두 여기로 착지하므로 가장 먼저</td></tr>
+      <tr><td>'BUILT-IN AI TRACKING'·'복습 영상 즉시 배포' (AICameraSection.tsx:12-13, 26) · '수업 종료 즉시 … 별도 편집·업로드 불필요' (page.tsx:318-319)</td><td>선택 구성, 녹화 옵션·처리 시간 반영</td></tr>
+      <tr><td>'무한 캔버스' (page.tsx:275, 278, 947)</td><td>'최대 50페이지'</td></tr>
+      <tr><td>'0.03초' (page.tsx:279, PainPointsV2.tsx:19) · 'i7 OPS' (ValueAnchor.tsx:17, PainPointsV2.tsx:10)</td><td>규격서 값(응답 2ms, i5)으로 바꾸거나 뺌</td></tr>
+      <tr><td>H1에 '전자칠판' 없음 (page.tsx:782-789) · 카메라 구간 id 없음 · 쇼룸 버튼 없음</td><td>H1에 '학원 전자칠판', 카메라 구간에 id, 쇼룸 예약 CTA 추가</td></tr>
+      <tr><td rowspan="3"><code>/product/sw</code></td><td>'지금 무료로 시작하기'·'무료 체험 시작' (sw/page.tsx:31-32, 891) · '2주 무료 체험' (OnboardingRoadmap.tsx:32-33)</td><td>'도입 상담 받기'(N5, 11/3 결정)</td></tr>
+      <tr><td>'4K@120Hz'·'20포인트'·'120° 앵글 · 4K 녹화' (sw/page.tsx:790-791) · '레이어·도형·수식 편집기' (:1538)</td><td>규격서 값으로 바꾸거나 뺌</td></tr>
+      <tr><td>'집중도' 5곳 (sw/page.tsx:588, 702, 1808, 1857, 1883)</td><td>캐논 금지어. 다른 말로 교체</td></tr>
+      <tr><td><code>/product/ai-report</code></td><td>'누르지 않아도', '강사가 잊어도 … 누락되는 수업이 없습니다', '종료와 동시에 클라우드에 저장' (page.tsx:93, 132, 387-393) · '외부 다운로드 차단'·'워터마크' (:62-64, 534)</td><td>문서와 맞게 고침. 그 전까지 A5는 자료 페이지로 착지</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="audit">
+  <div class="sec-head">
+    <span class="eyebrow">1 · 계정 진단</span>
+    <h2>지금 상태와 바로잡을 것</h2>
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>심각도</th><th>항목</th><th>현재</th><th>조치</th></tr></thead>
+    <tbody>
+      <tr><td><span class="pill p-warn">배포 대기</span></td><td>사이트 태그 계정</td><td>사이트가 924 계정 태그 <code>AW-18252550128</code>로 전환을 보냄. 395 태그 <code>AW-18551599540</code>는 "최근 데이터 없음"</td><td>395로 통일(11/3 확정). PR #52 배포 대기</td></tr>
+      <tr><td><span class="pill p-danger">막힘</span></td><td>전환 액션</td><td>'참여', 'YouTube 후속 조회수'만 기본 전환으로 등록</td><td>리드 전환 6종 설계(2장). 입찰은 쇼룸·도입 상담만 학습</td></tr>
+      <tr><td><span class="pill p-warn">주의</span></td><td>계정 3개</td><td>924-032-2833 '클래스인': 실적 최대화 하루 ₩10,000(리드 전환 0), 유튜브 캠페인이 395와 같은 영상을 중복 집행. 145-679-4327: 스마트 캠페인 가입 화면에서 멈춤</td><td>924는 PR #52 배포 당일 일시중지(11/3 결정). 145는 가입을 마치지 않고 395 하나로 집중</td></tr>
+      <tr><td><span class="pill p-warn">주의</span></td><td>유튜브 캠페인</td><td>'유튜브 전반성장_1102': 조회수 목표, 대한민국 · 25–64세, 세그먼트 없음, 총 ₩147,777, 11/2–3 CPV ₩10 (11/4 확인)</td><td>원장님 맞춤 세그먼트·제외 목록 추가(11/4 세그먼트 구조)</td></tr>
+      <tr><td><span class="pill p-ok">연결됨</span></td><td>GA4 연결</td><td>11/3 395에 연결(맞춤 광고·자동 태그). <code>generate_lead</code>를 '리드 양식 제출' 기본 전환으로 가져옴</td><td>PR #52 배포 당일 이 전환을 보조로 내림(태그 전환과 중복)</td></tr>
+      <tr><td><span class="pill p-warn">주의</span></td><td>UTM</td><td>3~9월 구글 유입 131회가 모두 gclid만 있고 UTM 없음</td><td>최종 URL 접미사 설정. 사이트의 광고 훅 자료 추천이 캠페인 이름으로 동작하게 됨</td></tr>
+      <tr><td><span class="pill p-warn">주의</span></td><td>광고 착지 페이지</td><td><code>/checkout</code> 계측 차단, <code>/l/*</code> 정적 랜딩은 앵커 클릭 시 gclid 소실·개인정보 고지 없음</td><td>광고 착지는 <code>/</code>, <code>/product/hw</code>, <code>/product/sw</code>, <code>/showroom</code>, <code>/resources/…</code>만 사용</td></tr>
+      <tr><td><span class="pill p-mute">정리</span></td><td>근거 없는 수치</td><td><code>/product/sw</code>·<code>/product/hw</code>에 출처 없는 기관 수·가동률 문구</td><td>구글 허위·오해 소지 정책 위험. 정리 전까지 광고 문구·애셋에 쓰지 않음</td></tr>
+      <tr><td><span class="pill p-mute">정리</span></td><td>전화 추적</td><td>대표번호 02-6958-8566 링크에 클릭 추적 없음</td><td>통화 애셋 + GTM <code>tel:</code> 클릭 이벤트</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 2 -->
+<section id="measure">
+  <div class="sec-head">
+    <span class="eyebrow">2 · 0단계 측정 정비 · 11/3–11/9</span>
+    <h2>검색 예산을 쓰기 전에 깔아야 할 것</h2>
+    <p class="lede">지금 상태로 검색광고를 켜면 클릭은 사지만 어떤 키워드가 상담을 만드는지 알 수 없습니다. 이 단계가 끝나야 입찰 자동화도 쓸 수 있습니다.</p>
+  </div>
+
+  <h3>전환 액션 설계</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>전환 액션</th><th>사이트에서 잡는 신호</th><th>분류</th><th class="num">가치(예시)</th></tr></thead>
+    <tbody>
+      <tr><td>쇼룸 예약 완료</td><td>lead source <code>showroom_booking</code></td><td><span class="pill p-ok">기본</span></td><td class="num">₩100,000</td></tr>
+      <tr><td>도입 상담 신청</td><td><code>/contact</code> 문의 유형 '도입 상담'·'수업 운영 상담', <code>demo_modal</code></td><td><span class="pill p-ok">기본</span></td><td class="num">₩50,000</td></tr>
+      <tr><td>HW 주문 신청</td><td><code>checkout_request</code> (실제 금액 전달)<span class="sub">/checkout 계측 수정 전까지 보조</span></td><td><span class="pill p-mute">보조</span></td><td class="num">주문 금액</td></tr>
+      <tr><td>SW 온라인 결제</td><td><code>purchase</code> (<code>/checkout/success</code>)<span class="sub">같은 이유로 보조</span></td><td><span class="pill p-mute">보조</span></td><td class="num">결제 금액</td></tr>
+      <tr><td>자료 다운로드</td><td><code>download_materials</code> (리드마그넷)</td><td><span class="pill p-mute">보조</span></td><td class="num">₩5,000</td></tr>
+      <tr><td>전화</td><td>통화 애셋 60초 이상 + 사이트 <code>tel:</code> 클릭</td><td><span class="pill p-mute">보조</span></td><td class="num">₩30,000</td></tr>
+      <tr><td>행사·세미나 신청</td><td><code>/contact</code> 문의 유형 '행사 신청'·'세미나 신청'</td><td><span class="pill p-mute">보조</span></td><td class="num">—</td></tr>
+      <tr><td>GA4 문의 (가져오기)</td><td>GA4 <code>generate_lead</code> (문의·뉴스레터·자료 신청 포함)<span class="sub">지금은 기본. PR #52 배포 당일 보조로</span></td><td><span class="pill p-mute">보조</span></td><td class="num">—</td></tr>
+      <tr><td>유효 리드 · 계약</td><td>GA4 <code>qualify_lead</code> · <code>close_convert_lead</code> (CRM 상태가 바뀌면 서버가 전송)<span class="sub">리드 품질 신호 코드 배포 후. 쌓이면 가치 기반 입찰 후보</span></td><td><span class="pill p-mute">보조</span></td><td class="num">—</td></tr>
+      <tr><td colspan="4"><span class="pill p-danger">제외</span>&nbsp; 결제/영수증, 계정·기술 지원, 하드웨어 AS 문의는 전환으로 세지 않습니다. 지금은 한 라벨에 모두 섞여 있습니다.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13px">가치는 쇼룸 : 상담 : 자료 = 20 : 10 : 1 비율을 보여주는 예시입니다. 영업팀과 실제 성사율을 보고 정합니다. 기본 전환만 입찰에 쓰입니다.</p>
+
+  <h3>계정 설정 체크리스트</h3>
+  <ol class="check">
+    <li><div><b>자동 적용 추천 끄기</b><p>관리 › 설정 › 자동 적용 추천. 켜져 있으면 구글이 키워드·예산을 임의로 바꿉니다.</p></div></li>
+    <li><div><b>자동 태그 켜기 + 최종 URL 접미사</b><p>캠페인마다 맞춤 매개변수 <code>_campaign</code>에 캠페인 이름을 넣습니다. 사이트 광고 훅 규칙이 이름 속 'HW', '녹화', '강의평가' 같은 단어로 맞춤 자료를 추천합니다.</p>
+      <pre class="code">utm_source=google&amp;utm_medium=cpc&amp;utm_campaign={_campaign}&amp;utm_term={keyword}&amp;utm_content={creative}</pre></div></li>
+    <li><div><b>GA4 연결 · 완료(11/3)</b><p><code>G-6MWTJ8C0L2</code>가 395에 연결됐습니다. 잠재고객 3개(요금 페이지 방문자·문의 시작 후 미접수·자료 다운로드)를 공유받습니다.</p></div></li>
+    <li><div><b>오프라인 전환 가져오기</b><p>리드 표에 gclid가 이미 저장됩니다. CRM 단계 '데모완료'·'계약완료'를 gclid와 함께 월 1회 CSV로 올리는 것부터 시작합니다. 리드 품질 신호 코드가 배포되면 CRM 상태 변경이 GA4 <code>qualify_lead</code>·<code>close_convert_lead</code>로 자동 전송되므로, CSV 대신 이 이벤트를 가져와도 됩니다.</p></div></li>
+    <li><div><b>iOS 클릭 귀속</b><p>사이트가 <code>gbraid</code>·<code>wbraid</code>를 저장하지 않습니다. 개발에 추가 요청합니다.</p></div></li>
+    <li><div><b>향상된 전환(리드): 코드 준비, 켜기는 보류</b><p>코드는 GA4 사이트 신호 브랜치에 있고, 마케팅 동의자의 이메일·전화만 해시로 보냅니다. 개인정보처리방침에 Google Ads가 없으므로 방침 개정과 법무 확인을 먼저 합니다. 그다음 395에서 향상된 전환을 켜고 약관에 동의합니다. 고객 목록 업로드도 같은 조건입니다.</p></div></li>
+  </ol>
+
+  <h3>이름 규칙</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>형식</th><th>예</th><th>이유</th></tr></thead>
+    <tbody>
+      <tr><td><code>G_{유형}_{축}_{주제}</code></td><td><code>G_SA_HW_전자칠판</code></td><td>유형: SA 검색 · VID 동영상 · DG 디맨드젠. 축: BR 브랜드 · HW · [SW] · CP 대체비교 · RMK 리마케팅</td></tr>
+      <tr><td><code>MKT_설명회_{지역}_{MMDD}</code></td><td><code>MKT_설명회_대구_0611</code></td><td>Meta에서 쓰는 이름과 같게. Compass가 '설명회' 단어로 행사 광고를 자동 분류합니다</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 3 -->
+<section id="structure">
+  <div class="sec-head">
+    <span class="eyebrow">3 · 캠페인 구조</span>
+    <h2>캠페인 6개, 세 번에 나눠 켭니다</h2>
+    <p class="note">11/6: 이 표의 검색 캠페인 4개(C4)는 보류입니다. 계정에 만들지 않습니다. 유튜브·디맨드젠 줄은 그대로 진행합니다.</p>
+    <p class="lede">검색은 제품 축(HW·SW)으로 나눕니다. 착지 페이지와 영업 대화가 축마다 다르고, 예산을 따로 통제해야 하기 때문입니다. 실적 최대화(PMax)는 전환 신호가 깨끗해질 때까지 쓰지 않습니다.</p>
+  </div>
+
+  <div class="tbl"><table>
+    <thead><tr><th>캠페인</th><th>유형</th><th>할 일</th><th>착지</th><th class="num">일 예산</th><th>시작</th></tr></thead>
+    <tbody>
+      <tr><td><code>G_SA_BR_브랜드</code></td><td>검색</td><td>브랜드 검색 방어</td><td><code>/</code></td><td class="num">₩5,000</td><td><span class="pill p-warn">보류 · 11/6</span></td></tr>
+      <tr><td><code>G_SA_HW_전자칠판</code></td><td>검색</td><td>전자칠판 구매 검토자</td><td><code>/product/hw</code></td><td class="num">₩25,000</td><td><span class="pill p-warn">보류 · 11/6</span></td></tr>
+      <tr><td><code>G_SA_[SW]_학원운영</code></td><td>검색</td><td>온라인 수업·운영 도구 탐색자</td><td><code>/product/sw</code></td><td class="num">₩15,000</td><td><span class="pill p-warn">보류 · 11/6</span></td></tr>
+      <tr><td><code>G_SA_CP_대체비교</code></td><td>검색</td><td>타사 칠판·Zoom 비교자</td><td><code>/product/hw</code> · <code>/product/sw</code></td><td class="num">₩5,000</td><td><span class="pill p-warn">보류 · 11/6</span></td></tr>
+      <tr><td><code>G_VID_강의평가_원장</code></td><td>유튜브</td><td>원장님 인지 (기존 캠페인 재정비)</td><td><code>/product/sw</code></td><td class="num">총 ₩147,777</td><td>진행 중</td></tr>
+      <tr><td><code>G_DG_RMK_쇼룸</code></td><td>디맨드젠</td><td>방문자·시청자를 쇼룸 예약으로</td><td><code>/showroom</code></td><td class="num">₩10,000</td><td>12/1</td></tr>
+      <tr><td><code>G_DG_[SW]_AI강의분석</code></td><td>디맨드젠</td><td>AI 강의분석 쇼츠로 원장님 유입 (11/4 추가)</td><td><code>/product/ai-report</code></td><td class="num">₩20,000</td><td>11/5–11/18 · 생성됨</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>검색 캠페인 공통 설정 <span class="pill p-warn">보류 · 11/6</span></h3>
+  <div class="tbl"><table>
+    <tbody>
+      <tr><td>네트워크</td><td>구글 검색만. 검색 파트너·디스플레이 확장 끔</td></tr>
+      <tr><td>위치</td><td>대한민국 · '위치에 있거나 정기적으로 방문하는 사용자'만 (관심 지역 제외)</td></tr>
+      <tr><td>언어 · 기기</td><td>한국어 · 모든 기기. 원장님 검색은 모바일 비중이 클 것이므로 착지 페이지 모바일 확인 필수</td></tr>
+      <tr><td>일정</td><td>광고는 24시간. 학원 원장님은 오후~밤에 일하므로 4주 뒤 시간대별 성과로 조정. 통화 애셋만 평일 09:00–18:00</td></tr>
+      <tr><td>애셋</td><td>사이트링크: 쇼룸 예약 · 요금 안내 · 소프트웨어 · 자료실 / 콜아웃: 목동 쇼룸 60분 시연 · 1개 교실 파일럿 · 1영업일 내 연락 · 설치·온보딩 지원 / 구조화 스니펫(제품): 전자칠판, AI 카메라, EDB 교안, LMS, 관리자 대시보드 / 전화: 02-6958-8566</td></tr>
+      <tr><td>키워드 일치</td><td>구문·완전 일치로 시작. 확장 일치는 전환수 최대화로 바꾼 뒤 시험</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="camps">
+
+    <article class="camp">
+      <div class="camp-h"><span class="name">G_SA_BR_브랜드</span><span class="pill p-warn">보류 · 11/6</span><span class="pill p-mute">일 ₩5,000</span>
+        <span class="why">'클래스인'을 검색하는 사람은 학생·기존 사용자도 많습니다. 원장님만 공식 사이트로 데려오고 지원성 검색은 걸러냅니다.</span></div>
+      <dl class="camp-b">
+        <dt>키워드</dt><dd><div class="kw"><code>[클래스인]</code><code>[classin]</code><code>[클래스인 전자칠판]</code><code>"클래스인 쇼룸"</code><code>"classin board"</code><code>"이이오클래스인"</code></div></dd>
+        <dt>제외어</dt><dd><div class="kw neg"><code>로그인</code><code>학생</code><code>숙제</code><code>오류</code><code>접속</code><code>설치 방법</code><code>다운로드*</code></div><span class="note">* '다운로드'는 신규 체험 수요일 수도 있어 2주 검색어 보고서 확인 후 확정</span></dd>
+        <dt>입찰</dt><dd>클릭수 최대화 · CPC 상한 ₩1,500 (플래너 상단 입찰가 ₩186–₩1,659)</dd>
+      </dl>
+    </article>
+
+    <article class="camp">
+      <div class="camp-h"><span class="name">G_SA_HW_전자칠판</span><span class="pill p-warn">보류 · 11/6</span><span class="pill p-mute">일 ₩25,000</span>
+        <span class="why">구글에서 수요가 가장 큰 축입니다. '전자칠판' 단독 월 1천~1만 회. 차별점(OPS 내장 PC, AI 카메라 자동 녹화)을 앞세우고 쇼룸 시연으로 연결합니다.</span></div>
+      <dl class="camp-b">
+        <dt>광고그룹</dt><dd><div class="ag">
+          <div class="ag-row"><b>학원 전자칠판</b><div class="kw"><code>"학원 전자칠판"</code><code>"교육용 전자칠판"</code><code>"강의용 전자칠판"</code><code>"전자칠판 추천"</code></div></div>
+          <div class="ag-row"><b>가격·규격</b><div class="kw"><code>[전자칠판]</code><code>"전자칠판 가격"</code><code>"전자칠판 86인치"</code><code>"전자칠판 75인치"</code><code>"전자칠판 설치"</code><code>"전자칠판 렌탈"</code></div></div>
+          <div class="ag-row"><b>녹화 칠판</b><div class="kw"><code>"수업 녹화"</code><code>"강의 녹화 장비"</code><code>"강의 촬영 장비"</code><code>"ops 전자칠판"</code></div></div>
+        </div></dd>
+        <dt>제외어</dt><dd><div class="kw neg"><code>중고</code><code>가정용</code><code>유아</code><code>장난감</code><code>칠판 시트</code><code>분필</code><code>마카</code><code>매입</code><code>수리</code><code>구인</code></div></dd>
+        <dt>착지</dt><dd><code>/product/hw</code> → 쇼룸 예약. '가격·규격' 그룹은 <code>/pricing</code>을 A/B로 비교</dd>
+        <dt>입찰</dt><dd>클릭수 최대화 · CPC 상한 ₩2,500 (상단 입찰가 ₩604–₩3,064)</dd>
+        <dt>문구 규칙</dt><dd>가격 숫자는 쓰지 않습니다(브랜드 캐논: 가격 단정 금지 → 상담 연결).</dd>
+      </dl>
+    </article>
+
+    <article class="camp">
+      <div class="camp-h"><span class="name">G_SA_[SW]_학원운영</span><span class="pill p-warn">보류 · 11/6</span><span class="pill p-mute">일 ₩15,000</span>
+        <span class="why">화상 수업 도구나 학원 운영 시스템을 찾는 원장님. <code>/product/sw</code>에 있는 '일반 화상 도구 vs Classin' 비교표가 착지 페이지 역할을 합니다.</span></div>
+      <dl class="camp-b">
+        <dt>광고그룹</dt><dd><div class="ag">
+          <div class="ag-row"><b>온라인·화상 수업</b><div class="kw"><code>"온라인 수업 플랫폼"</code><code>"온라인 강의 플랫폼"</code><code>"화상 수업 프로그램"</code><code>"학원 줌 수업"</code><code>"학원 비대면 수업"</code></div></div>
+          <div class="ag-row"><b>학원 운영 시스템</b><div class="kw"><code>"학원 관리 프로그램"</code><code>"학원 관리 시스템"</code><code>"학원 lms"</code><code>"학습 관리 시스템"</code></div></div>
+          <div class="ag-row"><b>강사·수업 품질</b><div class="kw"><code>"강의평가"</code><code>"강사 관리"</code><code>"수업 녹화 복습"</code></div></div>
+        </div></dd>
+        <dt>제외어</dt><dd><div class="kw neg"><code>대학교</code><code>사이버대</code><code>수능 인강</code><code>인강 추천</code><code>과외</code><code>알바</code><code>구인</code><code>화상영어 추천</code><code>수납</code><code>문자 발송</code></div></dd>
+        <dt>착지</dt><dd><code>/product/sw</code>. '강사·수업 품질' 그룹은 <code>/resources/academy-system-checklist</code> (유튜브 'AI 강의평가' 소재와 같은 이야기)</dd>
+        <dt>입찰</dt><dd>클릭수 최대화 · CPC 상한 ₩3,000 (상단 입찰가 ₩808–₩3,971)</dd>
+        <dt>주의</dt><dd><span class="note">'학원 관리 프로그램' 검색자는 수납·출결용 ERP를 찾는 경우가 많습니다. 캐논상 "모든 학원 관리 대체" 표현은 금지이므로, 문구에 '수업 운영'을 분명히 쓰고 2주 뒤 유지 여부를 정합니다.</span></dd>
+      </dl>
+    </article>
+
+    <article class="camp">
+      <div class="camp-h"><span class="name">G_SA_CP_대체비교</span><span class="pill p-warn">보류 · 11/6</span><span class="pill p-mute">일 ₩5,000</span>
+        <span class="why">타사 전자칠판 검색은 키워드마다 월 10~100회로 작지만 상단 입찰가가 ₩97–₩2,564로 싸고 구매 단계에 가깝습니다.</span></div>
+      <dl class="camp-b">
+        <dt>광고그룹</dt><dd><div class="ag">
+          <div class="ag-row"><b>타사 전자칠판</b><div class="kw"><code>"삼성 플립 전자칠판"</code><code>"lg 전자칠판"</code><code>"제노스 전자칠판"</code><code>"현대아이티 전자칠판"</code></div></div>
+          <div class="ag-row"><b>화상회의 대체</b><div class="kw"><code>"줌 수업"</code><code>"줌 대체 프로그램"</code></div></div>
+        </div></dd>
+        <dt>규칙</dt><dd>광고 문구에 타사 이름을 쓰지 않습니다(캐논·상표 정책). 키워드 입찰 자체를 허용할지는 결정이 필요합니다.</dd>
+        <dt>입찰</dt><dd>CPC 상한 ₩1,500. '줌 수업'은 학생 검색이 섞이므로 ₩500 상한</dd>
+      </dl>
+    </article>
+
+    <article class="camp">
+      <div class="camp-h"><span class="name">G_VID_강의평가_원장</span><span class="pill p-ok">진행 중</span><span class="pill p-mute">총 ₩147,777 · 11/2–12/3</span>
+        <span class="why">기존 '유튜브 전반성장_1102'입니다. 소재('원장님들 좋아죽는 AI', AI 강의평가 36초)는 좋지만 대한민국 전체에 조회수 목표로 나가 원장님이 아닌 시청자에게 대부분 쓰일 수 있습니다.</span></div>
+      <dl class="camp-b">
+        <dt>보정</dt><dd>광고 검토 통과 후 이름 변경 + 아래 타깃 추가</dd>
+        <dt>맞춤 세그먼트</dt><dd><div class="kw"><code>학원 관리 프로그램</code><code>학원 전자칠판</code><code>학원 창업</code><code>학원 운영</code><code>학원 마케팅</code><code>퇴원율</code><code>고교학점제</code></div><span class="sub" style="color:var(--muted);font-size:12.5px">'이런 검색을 한 사람' 기준</span></dd>
+        <dt>인구통계</dt><dd>35–64세 + 알 수 없음<span class="sub" style="display:block;color:var(--muted);font-size:12.5px">11/4 제안: 25–64세 + 알 수 없음(실장·교무 포함). 맨 위 세그먼트 구조 참고</span></dd>
+        <dt>콘텐츠 제외</dt><dd>어린이용 콘텐츠, 삽입된 동영상, 라이브 스트리밍</dd>
+        <dt>다음</dt><dd>12월부터 전환 목표(쇼룸·상담)의 디맨드젠으로 옮겨 같은 소재를 씁니다.</dd>
+      </dl>
+    </article>
+
+    <article class="camp">
+      <div class="camp-h"><span class="name">G_DG_RMK_쇼룸</span><span class="pill p-mute">12/1</span><span class="pill p-mute">일 ₩10,000</span>
+        <span class="why">한 번 본 원장님을 다시 불러 쇼룸 예약으로 닫습니다. 도입 검토 기간이 평균 3개월이라 재접촉이 필요합니다.</span></div>
+      <dl class="camp-b">
+        <dt>오디언스</dt><dd>사이트 방문 30일 · <code>/product/hw</code>·<code>/pricing</code>·<code>/showroom</code> 방문 후 미전환 · 유튜브 시청자(자동 목록 4개 생성됨) · 자료 다운로드자</dd>
+        <dt>오퍼</dt><dd>목동 쇼룸 60분, 우리 학원 교안으로 시연 · 도입 전 22질문 · 운영 누수 진단표</dd>
+        <dt>제외</dt><dd>최근 30일 전환자</dd>
+        <dt>주의</dt><dd><span class="note">마케팅 동의자만 목록에 모입니다. 시작 전 목록 크기가 디스플레이 최소 기준(100명)을 넘는지 확인합니다.</span></dd>
+      </dl>
+    </article>
+  </div>
+
+  <p class="lede" style="font-size:13.5px"><b style="color:var(--fg)">실적 최대화(PMax)는 보류합니다.</b> 지금 전환에는 지원 문의가 섞여 있고 월 전환이 적어, 자동화가 질 낮은 리드를 학습할 위험이 큽니다. 기본 전환 월 30건 이상 + 오프라인 전환 연동 후 다시 봅니다.</p>
+</section>
+
+<!-- 4 -->
+<section id="keywords">
+  <div class="sec-head">
+    <span class="pill p-warn hold">보류 · 11/6</span>
+    <span class="eyebrow">4 · 키워드 수요</span>
+    <h2>키워드 플래너 실측</h2>
+    <p class="lede">대한민국 · 구글 검색 · 2025.10–2026.9. 계정에 검색 지출 이력이 없어 검색량은 구간으로만 나옵니다. 막대 1칸 = 10~100회, 2칸 = 100~1천, 3칸 = 1천~1만.</p>
+    <p class="note">11/5 갱신: 924 계정에서 월평균 값이 나왔습니다. 숫자와 키워드 판단은 <a href="#search-1105">검색 추이·경쟁 검색어 절</a>을 따릅니다.</p>
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>키워드</th><th>월 검색량</th><th>경쟁</th><th class="num">상단 입찰가</th><th>캠페인</th></tr></thead>
+    <tbody>
+      <tr class="group-row"><td colspan="5">HW · 전자칠판</td></tr>
+      <tr><td>전자칠판</td><td><span class="vol"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></span>1천–1만</td><td>높음</td><td class="num">₩671–₩1,617</td><td>HW</td></tr>
+      <tr><td>전자칠판 가격</td><td><span class="vol"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>100–1천</td><td>중간</td><td class="num">₩604–₩1,411</td><td>HW</td></tr>
+      <tr><td>인터랙티브 화이트보드</td><td><span class="vol"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>100–1천</td><td>낮음</td><td class="num">₩1,022–₩1,731</td><td>HW (후보)</td></tr>
+      <tr><td>학원 전자칠판</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>높음</td><td class="num">₩743–₩1,401</td><td>HW</td></tr>
+      <tr><td>전자칠판 추천</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>높음</td><td class="num">₩621–₩1,764</td><td>HW</td></tr>
+      <tr><td>전자칠판 렌탈</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>높음</td><td class="num">₩1,175–₩3,064</td><td>HW</td></tr>
+      <tr><td>전자칠판 설치</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>중간</td><td class="num">₩1,178–₩2,213</td><td>HW</td></tr>
+      <tr><td>전자칠판 86인치</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>높음</td><td class="num">₩605–₩1,499</td><td>HW</td></tr>
+      <tr><td>수업 녹화</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>낮음</td><td class="num">₩795–₩2,466</td><td>HW</td></tr>
+      <tr><td>강의 녹화 장비 · 강의 촬영 장비</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>낮음</td><td class="num">—</td><td>HW</td></tr>
+
+      <tr class="group-row"><td colspan="5">[SW] · 학원 운영</td></tr>
+      <tr><td>학원 관리 프로그램</td><td><span class="vol"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>100–1천</td><td>중간</td><td class="num">₩916–₩2,509</td><td>SW</td></tr>
+      <tr><td>온라인 강의 플랫폼</td><td><span class="vol"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>100–1천</td><td>높음</td><td class="num">₩1,144–₩3,922</td><td>SW</td></tr>
+      <tr><td>학습 관리 시스템</td><td><span class="vol"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>100–1천</td><td>낮음</td><td class="num">₩1,517–₩3,455</td><td>SW</td></tr>
+      <tr><td>강의평가</td><td><span class="vol"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>100–1천</td><td>낮음</td><td class="num">—</td><td>SW</td></tr>
+      <tr><td>온라인 수업 플랫폼</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>중간</td><td class="num">₩1,263–₩3,284</td><td>SW</td></tr>
+      <tr><td>학원 lms</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>높음</td><td class="num">₩1,794–₩3,971</td><td>SW</td></tr>
+      <tr><td>학원 관리 시스템</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>중간</td><td class="num">₩808–₩2,401</td><td>SW</td></tr>
+      <tr><td>강사 관리 · 화상 수업 프로그램</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>낮음</td><td class="num">—</td><td>SW</td></tr>
+
+      <tr class="group-row"><td colspan="5">브랜드 · 대체비교</td></tr>
+      <tr><td>클래스인 · classin</td><td><span class="vol"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>100–1천</td><td>낮음</td><td class="num">₩186–₩1,659</td><td>BR</td></tr>
+      <tr><td>클래스인 전자칠판</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>10–100</td><td>중간</td><td class="num">₩303–₩1,436</td><td>BR</td></tr>
+      <tr><td>lg 전자칠판</td><td><span class="vol"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>100–1천</td><td>높음</td><td class="num">₩636–₩2,091</td><td>CP</td></tr>
+      <tr><td>삼성 플립 전자칠판 · 제노스 · 현대아이티</td><td><span class="vol"><i class="on"></i><i></i><i></i><i></i><i></i></span>각 10–100</td><td>중간–높음</td><td class="num">₩97–₩2,564</td><td>CP</td></tr>
+      <tr><td>줌 수업</td><td><span class="vol"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>100–1천</td><td>낮음</td><td class="num">—</td><td>CP</td></tr>
+
+      <tr class="group-row"><td colspan="5">쓰지 않음</td></tr>
+      <tr><td>구글 클래스룸</td><td><span class="vol"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span>10만–100만</td><td>낮음</td><td class="num">₩521–₩1,146</td><td><span class="pill p-mute">제외</span> 학생·학교 교사 검색</td></tr>
+      <tr><td>에듀테크</td><td><span class="vol"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></span>1천–1만</td><td>낮음</td><td class="num">₩827–₩2,668</td><td><span class="pill p-mute">제외</span> 의도가 넓음</td></tr>
+      <tr><td>학원 창업 · 학원 운영 · 학원 마케팅</td><td><span class="vol"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span>10–1천</td><td>낮음</td><td class="num">₩1,026–₩5,541</td><td><span class="pill p-mute">유튜브 세그먼트로</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">한국 검색은 네이버 비중이 더 크므로, 같은 키워드 축을 네이버 검색광고에도 그대로 씁니다(연동 코드는 준비됨, 라이선스 대기). 구글 검색 예산은 수요가 상한이라 첫 2주 노출 점유율을 보고 남는 예산을 유튜브·리마케팅으로 옮깁니다.</p>
+</section>
+
+<!-- 5 -->
+<section id="budget">
+  <div class="sec-head">
+    <span class="eyebrow">5 · 예산과 입찰</span>
+    <h2>월 약 ₩200만 기본안, 3단계 입찰</h2>
+    <p class="lede">검색 4개 일 ₩50,000 + 리마케팅 일 ₩10,000 + 진행 중인 유튜브. 월 예산이 정해지면 같은 비율로 늘리거나 줄입니다.</p>
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>단계</th><th>들어가는 조건</th><th>입찰 전략</th><th>입찰이 보는 전환</th></tr></thead>
+    <tbody>
+      <tr><td><b>1 · 학습</b></td><td>런칭 ~ 캠페인 전환 15건/30일</td><td>클릭수 최대화 + CPC 상한</td><td>— (측정만)</td></tr>
+      <tr><td><b>2 · 자동화</b></td><td>캠페인 전환 15–30건/30일</td><td>전환수 최대화</td><td>쇼룸 예약 · 도입 상담</td></tr>
+      <tr><td><b>3 · 가치</b></td><td>오프라인 전환 2개월 이상 누적</td><td>타깃 CPA 또는 전환 가치 극대화</td><td>+ 데모완료 · 계약완료</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">구글 검색 볼륨으로는 2단계 진입이 늦을 수 있습니다. 그럴 때는 검색 캠페인을 포트폴리오 입찰로 묶어 전환을 합칩니다. 판단은 문서 권고대로 <b style="color:var(--fg)">4주 누적</b>으로 합니다.</p>
+
+  <h3>성과 기준</h3>
+  <div class="tbl"><table>
+    <tbody>
+      <tr><td>주 KPI</td><td>쇼룸 예약 + 도입 상담 건수, 건당 비용(CPL)</td></tr>
+      <tr><td>CPL 감 잡기</td><td>CPL = CPC ÷ 전환율. 예: ₩1,500 ÷ 3% = ₩50,000. 기준값은 첫 4주 실측으로 정합니다</td></tr>
+      <tr><td>보조 지표</td><td>검색 노출 점유율, CTR, 상담 → 데모 전환율(CRM), 유튜브 조회율</td></tr>
+      <tr><td>기존 목표와의 관계</td><td>ERP 문서의 CPL ≤ $10은 Meta 기준이라 검색광고에는 맞지 않습니다. 채널 목표 목록에도 구글이 없어 별도로 추가해야 합니다</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 6 -->
+<section id="copy">
+  <div class="sec-head">
+    <span class="pill p-warn hold">보류 · 11/6</span>
+    <span class="eyebrow">6 · 광고 문구 초안</span>
+    <h2>반응형 검색 광고 제목·설명</h2>
+    <p class="lede">구글은 한글 1자를 2자로 셉니다. 제목은 30, 설명은 90 이하입니다. 오른쪽 숫자가 실제 계산 길이입니다. 근거 없는 수치·가격·타사 이름은 넣지 않았습니다.</p>
+    <p class="note">11/6 사실 확인으로 7줄을 고치고 2줄('학부모 학습 리포트 자동 발송', '무료로 먼저 써보기')을 뺐습니다. 카메라는 선택 구성이고, 녹화는 켜야 시작합니다. 검색 광고는 <a href="#axes-1106">5개 축 광고그룹 문안</a>을 씁니다.</p>
+  </div>
+  <div class="ads">
+    <div class="ad">
+      <span class="eyebrow">HW · 전자칠판</span>
+      <ul>
+        <li>학원용 전자칠판 Classin Board<span class="w">29</span></li>
+        <li>판서·녹화·복습을 한 번에<span class="w">24</span></li>
+        <li>AI 추적 카메라 함께 구성 가능<span class="w">29</span></li>
+        <li>OPS 내장 PC 전자칠판<span class="w">20</span></li>
+        <li>수업 영상·판서가 코스에 남게<span class="w">28</span></li>
+        <li>목동 쇼룸에서 직접 시연<span class="w">23</span></li>
+        <li>우리 학원 교안으로 시연<span class="w">23</span></li>
+        <li>지우지 않고 50페이지 판서<span class="w">25</span></li>
+        <li>1개 교실 파일럿부터<span class="w">19</span></li>
+      </ul>
+      <ul class="desc">
+        <li>보드·카메라·소프트웨어를 하나의 수업 흐름으로. 목동 쇼룸 60분 상담을 예약하세요.<span class="w">80</span></li>
+        <li>보드 안 OPS 컴퓨터로 외장 PC 없이 수업합니다. 판서·녹화·복습이 한 흐름으로 이어집니다.<span class="w">86</span></li>
+      </ul>
+    </div>
+    <div class="ad">
+      <span class="eyebrow">[SW] · 학원 운영</span>
+      <ul>
+        <li>학원 수업 운영 플랫폼<span class="w">21</span></li>
+        <li>화상회의 말고 수업 전용 도구<span class="w">28</span></li>
+        <li>녹화부터 복습 배정까지<span class="w">22</span></li>
+        <li>강사 개인기를 학원 시스템으로<span class="w">29</span></li>
+        <li>AI 채점 보조·학습 보고서<span class="w">24</span></li>
+        <li>반별 수업 품질 표준화<span class="w">21</span></li>
+
+        <li>온라인 수업도 기록이 남게<span class="w">25</span></li>
+
+      </ul>
+      <ul class="desc">
+        <li>수업 전 준비부터 수업 후 채점·리포트까지 한 흐름으로. 학원 운영 반복 업무를 줄이세요.<span class="w">85</span></li>
+        <li>화상회의 도구가 아닌 수업 전용 플랫폼. 녹화·복습·과제를 한 코스에서 이어 갑니다.<span class="w">80</span></li>
+      </ul>
+    </div>
+    <div class="ad">
+      <span class="eyebrow">BR · 브랜드</span>
+      <ul>
+        <li>클래스인 코리아 공식 사이트<span class="w">27</span></li>
+        <li>수업 시스템 OS Classin<span class="w">22</span></li>
+        <li>Classin 학원 도입 상담<span class="w">22</span></li>
+        <li>목동 쇼룸 방문 예약<span class="w">19</span></li>
+      </ul>
+      <ul class="desc">
+        <li>학원 수업 운영을 하나로 잇는 Classin. 도입 상담, 쇼룸 예약, 요금 안내를 확인하세요.<span class="w">83</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 7 -->
+<section id="timeline">
+  <div class="sec-head">
+    <span class="eyebrow">7 · 일정</span>
+    <h2>11월 측정, 12월 확장, 1~2월 증액</h2>
+  </div>
+  <div class="tbl"><table>
+    <thead><tr><th>기간</th><th>할 일</th><th>끝났다는 기준</th></tr></thead>
+    <tbody>
+      <tr><td class="num">11/3–11/9</td><td>태그 계정 통일(PR #52 배포 · 924 일시중지 · 395 GA4 전환 보조로) · 전환 액션 분리(완료) · GA4 연결·정비(완료) · 자동 적용 추천 끄기</td><td>테스트 문의 1건이 운영 계정 '쇼룸/상담' 전환으로 기록됨</td></tr>
+      <tr><td class="num">11/10–11/16</td><td><span class="pill p-warn">보류 · 11/6</span> BR · HW · [SW] 검색 런칭, 애셋·통화 애셋 등록</td><td>3개 캠페인 게재 중, 비승인 광고 0</td></tr>
+      <tr><td class="num">11/17–11/30</td><td>검색어 보고서로 제외어 주 2회 정리 · 유튜브 타깃 보정 · 대체비교 캠페인 결정</td><td>무관 검색어 비용 비중 20% 이하</td></tr>
+      <tr><td class="num">12/1–12/31</td><td>디맨드젠 리마케팅 · 오프라인 전환 1차 업로드 · 조건 되는 캠페인 전환수 최대화로</td><td>CRM 단계가 계정에 들어옴</td></tr>
+      <tr><td class="num">2027 1–2월</td><td>4주 누적 CPL 기준으로 증액 · 지역 설명회 있으면 <code>MKT_설명회_</code> 캠페인</td><td>성과 좋은 축에 예산 재배분</td></tr>
+    </tbody>
+  </table></div>
+  <p class="lede" style="font-size:13.5px">11/10 이후 캠페인 런칭 일정은 '395 캠페인 계획'을 따릅니다(11/3 결정). 1~2월 증액은 "3월 신학기 전에 도입을 결정한다"는 가설에 기댑니다. 문서에 근거 자료가 없으므로 CRM의 월별 계약 시점으로 먼저 확인하면 좋습니다.</p>
+</section>
+
+<!-- 8 -->
+<section id="decisions">
+  <div class="sec-head">
+    <span class="eyebrow">8 · 결정 필요</span>
+    <h2>진행 전에 정할 것</h2>
+  </div>
+  <div class="decisions">
+    <div class="dec"><span class="pill p-ok">결정됨</span><span class="q">Google Ads는 395-174-3288 하나로 · 11/3 확정</span><span class="d">395에 '쇼룸 예약 완료'·'도입 상담 신청' 전환을 만들었고, 사이트 코드는 PR #52에서 AW-18551599540으로 바꿨습니다. Vercel 라벨 env 설정과 배포가 남았습니다.</span></div>
+    <div class="dec"><span class="pill p-ok">결정됨</span><span class="q">924 캠페인은 PR #52 배포 당일 일시중지 · 11/3</span><span class="d">배포 뒤에는 924로 전환이 가지 않아 학습 신호 없이 비용만 나갑니다. 그 전까지는 지금처럼 운영합니다. 11/6: #52가 운영(86ab9b9e)에 들어 있는 것을 확인했습니다. 아래 '지금 멈추기' 승인 대기.</span></div>
+    <div class="dec"><span class="pill p-ok">결정됨</span><span class="q">검색 캠페인 초안은 '395 캠페인 계획'에 맡김 · 11/3</span><span class="d">캠페인이 겹치지 않도록 집행 계획을 하나로 모읍니다. 아래 미결정 항목도 그 계획을 승인할 때 함께 정하면 됩니다.</span></div>
+    <div class="dec"><span class="pill p-ok">결정됨</span><span class="q">AI 강의분석 쇼츠 하루 ₩20,000 — 디맨드젠으로 · 11/4</span><span class="d">395에 켜진 상태로 만들었고 11/5 시작, 11/18 자동 종료입니다. 11/18 전후로 연장할지 정합니다.</span></div>
+    <div class="dec"><span class="pill p-ok">적용됨</span><span class="q">C1 보정 · 11/4</span><span class="d">S1+S2, 25–64세 + 알 수 없음, X1·X3 제외, 유튜브만(동영상 파트너 끔), 주 3회. 콘텐츠 제외는 계정 전체에 걸었습니다.</span></div>
+    <div class="dec"><span class="pill p-ok">결정됨</span><span class="q">새 디맨드젠과 C2 합치기 · 11/4</span><span class="d">AI강의분석은 11/18에 끝내고, C2가 쇼츠와 세그먼트를 이어받습니다. C2가 11/18 뒤에 켜지면 그 사이 하루 ₩10,000으로 이어 갈지 그때 정합니다.</span></div>
+    <div class="dec"><span class="pill p-ok">적용됨</span><span class="q">공용 세그먼트·목록 만들기 · 11/4</span><span class="d">S1·S2·R1·R1b·R2·X1·X2·X3 8개를 만들었습니다. R1b는 광고로 본 사람을 따로 모으려고 더했습니다.</span></div>
+    <div class="dec"><span class="pill p-ok">적용됨</span><span class="q">스튜디오 '회의용 툴…' 프로모션 일시중지 · 11/4</span><span class="d">₩7,688 쓴 상태에서 멈췄습니다. '원장님들 좋아죽는 AI'는 11/30까지 비교용으로 둡니다.</span></div>
+    <div class="dec"><span class="pill p-warn">결정 필요</span><span class="q">스튜디오 세 번째 프로모션 '수업 중에 아이들 이해 상태…' (11/4 시작)</span><span class="d">시청자층 성장 목표라 '회의용 툴'과 같은 이유로 학생 쪽으로 쏠립니다. 오늘 누군가 새로 켠 것이라 손대지 않았습니다.</span></div>
+    <div class="dec"><span class="pill p-ok">적용됨</span><span class="q">메타 맞춤 타겟 + 양식 제출자 제외 · 11/4</span><span class="d">M1(양식 열고 미제출)·M2(양식 제출자)를 만들고, 켜진 광고 세트 '상시(AI강의평가)_260825'에서 M2를 뺐습니다. M3(동영상 시청자)는 영상을 하나씩 골라야 해서 아직입니다.</span></div>
+    <div class="dec"><span class="pill p-mute">진행 중</span><span class="q">MKT 단계 신호를 메타로 보내기 (경로 B)</span><span class="d"><a href="https://github.com/classinkr-main/classinkr-web/pull/69">PR #69</a>가 꺼진 채로 열려 있습니다(게이트·테스트 통과). 켜는 순서: 법무 Q3 답 → 원장 마이그레이션 적용 → 메타 이벤트 관리자 테스트 → Vercel에 플래그 켜기.</span></div>
+    <div class="dec"><span class="pill p-warn">법무</span><span class="q">개인정보처리방침 개정안 검토</span><span class="d">초안 문서 <a href="https://claude.ai/artifact/3c4VP5C5zsEyv1wcLAs8Tu">개인정보처리방침 개정안 (법무 검토용)</a>. 가장 급한 것은 Q6, 이미 코드에 있는 메타 연락처 전송을 개정 전까지 끌지입니다.</span></div>
+    <div class="dec"><span class="pill p-ok">결정됨</span><span class="q">메타 예산 이동 안 함 · 11/4</span><span class="d">데모 비용이 좋아 보이던 '오프라인 HW/SW'는 지금 켜진 '상시(HW·SW)'와 같은 캠페인이었습니다. 30일 넘은 리드의 데모 비율은 13%로 같습니다.</span></div>
+    <div class="dec"><span class="pill p-mute">보류 · 11/6</span><span class="q">월 예산 · 검색(C4) 하루 얼마</span><span class="d"><b>11/6 보류.</b> 검색을 보류해 C4 금액은 정하지 않습니다. 검색에 잡았던 하루 ₩14,000은 C2·C3로 돌리는 안을 제안합니다(<a href="#focus-1106">맨 위</a>). 아래는 보류 전 내용입니다. 이 문서의 기본안은 월 약 ₩200만입니다. '395 캠페인 계획'은 크레딧에 맞춰 연말까지 총 ₩182.2만(11/23 이후 하루 ₩34,000)을 제안하고 승인을 기다립니다. 11/5 추정으로 구글 검색이 받아 줄 수 있는 돈은 하루 ₩9,000~19,000입니다. 권장: #52 배포 전 C4 ₩7,000(브랜드만), 배포 뒤 ₩12,000(브랜드 2,000·HW 9,000·SW 1,000), 2/15–3/31 ₩16,000.</span></div>
+    <div class="dec"><span class="pill p-mute">보류 · 11/6</span><span class="q">타사 전자칠판 키워드 입찰 허용 여부</span><span class="d">검색 재개 때 정합니다. 캐논은 브랜드명 노출을 금지합니다. 키워드 입찰만 하고 문구엔 쓰지 않는 방식을 허용할지 정합니다. 11/5: 대상은 5개, 월 약 860회로 좁혔습니다('삼성 플립' 단독·'줌 수업' 제외). 법무에 물을 것 3가지는 검색 절 CP 카드에 있습니다.</span></div>
+    <div class="dec"><span class="pill p-mute">우선순위</span><span class="q">HW와 SW 중 무엇을 먼저 키우나</span><span class="d">구글 수요는 HW가 크고, 실제 도입 레버는 EDB·녹화→LMS 흐름(SW)이라는 내부 판단이 있습니다. 11/5 제안: 구글 검색 예산은 HW, SW 주제(녹화·보강·AI 수업 분석)는 글·유튜브·메타로 받습니다.</span></div>
+    <div class="dec"><span class="pill p-mute">대상</span><span class="q">학교도 대상에 넣나</span><span class="d">학원 중심으로 설계했습니다. 학교 예산 지원 콘텐츠가 있으니 넣는다면 별도 캠페인으로 나눕니다. 11월·3월 '전자칠판' 정점의 일부는 학교 수요일 수 있어, 정하기 전까지 '나라장터'·'조달' 제외어는 보류합니다.</span></div>
+    <div class="dec"><span class="pill p-mute">보류 · 11/6</span><span class="q">'학원 관리 프로그램' 검색 광고 빼기 (11/5 제안)</span><span class="d">검색 재개 때 정합니다. 결과 화면이 출결·수납 무료 서비스 광고판이고, ClassIn에 없는 기능입니다. 권장: SW 캠페인의 '학원 운영 시스템' 광고그룹을 지우고 공존 글로 받습니다.</span></div>
+    <div class="dec"><span class="pill p-warn">결정 필요</span><span class="q">924 실적 최대화에 계정 제외어 넣기 (11/5 제안)</span><span class="d">#52 배포로 멈추기 전까지 에듀테크·일반 학습·AI 교육 검색어 9개를 막습니다. 계정 설정을 바꾸는 일이라 승인이 필요합니다.</span></div>
+    <div class="dec"><span class="pill p-mute">보류 · 11/6</span><span class="q">전자칠판 렌탈·할부 제공 여부 (영업팀)</span><span class="d">검색 재개 전에 확인하면 됩니다. '전자칠판 렌탈'은 월 50회, 경쟁사가 렌탈 광고를 합니다. 제공하지 않으면 렌탈·대여·임대를 제외어로 넣습니다.</span></div>
+    <div class="dec"><span class="pill p-warn">결정 필요</span><span class="q">924 실적 최대화·유튜브 지금 멈추기 + 395 GA4 generate_lead 보조로 (11/6)</span><span class="d">#52가 운영에 있어 924는 전환 신호 없이 하루 ₩10,000을 씁니다. 11/3 결정을 실행하는 일이지만 계정 설정을 바꾸므로 승인을 받고 합니다.</span></div>
+    <div class="dec"><span class="pill p-mute">보류 · 11/6</span><span class="q">ClassIn 소프트웨어를 다른 회사 전자칠판(윈도우)에 깔아 쓸 수 있나 (제품팀)</span><span class="d">검색 재개 전에 확인하면 됩니다. '전자칠판 프로그램'(월 720)을 찾는 사람 대부분이 이미 칠판을 가진 곳입니다. 된다면 A2를 '보유 전자칠판에도' 광고로 키웁니다.</span></div>
+    <div class="dec"><span class="pill p-mute">가치</span><span class="q">전환 가치 비율</span><span class="d">쇼룸 : 상담 : 자료 = 20 : 10 : 1은 예시입니다. 영업팀의 실제 성사율로 정합니다.</span></div>
+  </div>
+</section>
+
+<footer>
+  <span><b>확인한 자료</b> · Google Ads 395-174-3288 캠페인·전환·데이터 관리 화면, 145-679-4327 상태 (2026-11-02 조회) · 키워드 플래너(대한민국, 구글, 2025.10–2026.9) · classin.co.kr 실제 dataLayer(GTM-PJH3SWVL, AW-18252550128, G-6MWTJ8C0L2)</span>
+  <span><b>11/3 갱신 근거</b> · GA4 관리 화면과 924-032-2833 계정 점검, 사용자 결정(2026-11-03) · Google Ads 현황 기록 <code>docs/active/google-ads-accounts-2026-11-03.md</code> (PR #55)</span>
+  <span><b>11/4 추가 근거</b> · YouTube 스튜디오 영상 분석·Shorts 목록·프로모션 2개 화면, Google Ads 395 캠페인·결제 요약 화면 (2026-11-04 조회) · <code>app/product/ai-report/page.tsx</code></span>
+  <span><b>11/4 세그먼트 근거</b> · Google Ads 395 캠페인 목록·연령 보고서·잠재고객 보고서(기간 11/2–11/3)·잠재고객 관리자 (2026-11-04 조회) · 쿠키 동의 기본값 <code>app/layout.tsx</code>·<code>lib/consent/consent.ts</code> · 바이어 구조 <code>docs/active/brand-canon/what-is-classin.md</code></span>
+  <span><b>11/4 메타 리드 근거</b> · 운영 DB 읽기 전용 집계(개인정보 미추출): Compass <code>compass_leads_v</code> 중 platform ig·fb 827건의 단계·종료 사유·체험 계정·재유입, 어드민 <code>leads</code> source <code>meta_lead_ads</code> 615건 · 단계 라벨 <code>lib/compass/normalize.ts</code> · 메타 수신 <code>app/api/meta/webhook/route.ts</code> · 메타 리드 번호 연결 <code>crm.lead_refs</code>(system meta_leadgen) · 캠페인별 광고비 <code>compass_ads_v</code>(5/1 이후) · 개인정보처리방침 <code>app/privacy/page.tsx</code>(이용 목적 4항·처리 위탁 6항)</span>
+  <span><b>11/5 검색 근거</b> · 키워드 플래너 924-032-2833(대한민국, 2025.10–2026.9, 98개 + 아이디어) · 구글 트렌드 대한민국 5년·12개월(웹·유튜브) · 924 실적 최대화 검색어 보고서·검색어 통계(6/19–11/5) · 구글 검색 결과 화면 19개·광고 투명성 센터(11/5) · 운영 DB 읽기 전용 집계 <code>client_events</code>·<code>leads</code>(개인정보 미추출) · GA4 획득·방문 페이지 보고서(최근 90일) · 경쟁사 공개 페이지 · <code>docs/active/classin-korea-positioning-guidelines.md</code> · <code>seo-aeo-geo-plan-2026-11-03.md</code></span>
+  <span><b>11/6 5개 축 근거</b> · 구글 결과 화면 25개(대한민국·한국어, 로그인 상태 한 번씩) · 키워드 플래너 924, 11/5 초안의 키워드 아이디어 탭(새 초안 없음) · Google Ads API 키워드 계획은 Explorer 등급이라 막힘 · <code>lib/docs.ts</code>·<code>lib/public-faq.ts</code>·<code>lib/billing/hardware-catalog.ts</code>·<code>lib/billing/plans.ts</code>·<code>docs/active/classin-software-feature-inventory.md</code>·<code>app/product/{hw,sw,ai-report}</code> · PR #52 병합 커밋 acc62483 ⊂ 86ab9b9e</span>
+  <span><b>11/6 검색 보류</b> · 사용자 결정 "우선 검색은 홀딩, 계획으로 해두기, 지금은 영상-미디어 광고에 집중하기"(2026-11-06) · 메타 브랜드필름 교체 기록(11/6 다른 세션)</span>
+  <span><b>내부 문서</b> · <code>classin_home/docs/active/brand-canon/what-is-classin.md</code> · <code>classin-operating-canon-2026-07-02.md</code> · <code>ad-channel-google-naver-integration-2026-09-14.md</code> · <code>public-site-audit-motion-plan-2026-10-26.md</code> · <code>docs/superpowers/specs/2026-09-14-ad-hook-lead-magnet-recommendation-design.md</code> · <code>lib/analytics.ts</code></span>
+</footer>
+
+</div>

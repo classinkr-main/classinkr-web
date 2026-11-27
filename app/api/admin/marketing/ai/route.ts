@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { GoogleGenerativeAI } from "@google/generative-ai"
 import { verifyAdmin } from "@/lib/admin-auth"
+import { fetchMarketingGemini } from "@/lib/marketing/gemini-transport"
+import { resolveMarketingGenerationModel } from "@/lib/marketing/gemini-model"
 
 export const runtime = "nodejs"
 export const maxDuration = 60 // 1분으로 타임아웃 연장
@@ -77,7 +79,8 @@ export async function POST(req: NextRequest) {
   const authError = await verifyAdmin(req)
   if (authError) return authError
 
-  if (!process.env.GEMINI_API_KEY) {
+  const provider = process.env.ADMIN_MARKETING_GEMINI_PROVIDER?.trim() || "gemini"
+  if (provider === "gemini" && !process.env.GEMINI_API_KEY) {
     return NextResponse.json(
       { error: "GEMINI_API_KEY가 설정되지 않았습니다." },
       { status: 500 }
@@ -102,12 +105,21 @@ export async function POST(req: NextRequest) {
     ? buildBlockPrompt(body.promptOverride, body.recipient)
     : buildEmailPrompt(body.brief!, body.recipient)
 
-  const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
-  const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" })
-
   try {
-    const result = await model.generateContent(prompt)
-    const text   = result.response.text()
+    let text: string
+    if (provider === "gemini") {
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!)
+      const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" })
+      const result = await model.generateContent(prompt)
+      text = result.response.text()
+    } else {
+      const model = resolveMarketingGenerationModel("GEMINI_MODEL", "gemini-2.5-pro")
+      const data = await fetchMarketingGemini(model, {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+      }) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+      text = data.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("") || ""
+      if (!text) throw new Error("AI 응답이 비어 있습니다.")
+    }
 
     // AI 블록 모드: 텍스트 그대로 반환
     if (body.promptOverride) {

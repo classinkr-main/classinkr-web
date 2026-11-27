@@ -8,6 +8,7 @@ import { invalidateCrmRegionMapCache } from "@/lib/repositories/crm-region-map"
 import {
   notifyExternalCrmSyncOutcome,
   runExternalCrmSyncChain,
+  type ExternalCrmSyncMode,
 } from "@/lib/external-crm/sync-chain"
 import {
   getExternalCrmSyncHttpStatus,
@@ -30,6 +31,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const startedAt = Date.now()
+    let mode: ExternalCrmSyncMode = "full"
     let force = false
     let refreshSnapshotsOnly = false
     let recentSyncTtlMs = 60_000
@@ -59,6 +61,13 @@ export async function POST(req: NextRequest) {
       if (body.refreshSnapshotsOnly !== undefined && typeof body.refreshSnapshotsOnly !== "boolean") {
         return NextResponse.json({ ok: false, error: "refreshSnapshotsOnly는 boolean이어야 합니다." }, { status: 400 })
       }
+      if (body.mode !== undefined && body.mode !== "full" && body.mode !== "snapshots-only") {
+        return NextResponse.json({ ok: false, error: "mode는 full 또는 snapshots-only여야 합니다." }, { status: 400 })
+      }
+      if (body.refreshSnapshotsOnly === true && body.mode !== undefined) {
+        return NextResponse.json({ ok: false, error: "refreshSnapshotsOnly와 mode는 함께 지정할 수 없습니다." }, { status: 400 })
+      }
+      mode = body.mode === "snapshots-only" ? "snapshots-only" : "full"
       refreshSnapshotsOnly = body.refreshSnapshotsOnly === true
       force = body.force === true
       if (typeof body.recentSyncTtlMs === "number") {
@@ -85,10 +94,11 @@ export async function POST(req: NextRequest) {
       })
     }
 
-    const chain = await runExternalCrmSyncChain("manual", { force, recentSyncTtlMs })
+    const chain = await runExternalCrmSyncChain("manual", { force, recentSyncTtlMs, mode })
     const completedAt = new Date().toISOString()
     const result = {
       ...chain.sync,
+      mode,
       completedAt,
       durationMs: Date.now() - startedAt,
       neoCustomerSnapshots: chain.neoCustomerSnapshots ?? null,
@@ -105,7 +115,9 @@ export async function POST(req: NextRequest) {
       invalidateNeoCrmCustomersCache()
       invalidateCrmRegionMapCache()
     }
-    after(() => notifyExternalCrmSyncOutcome(chain, "manual"))
+    if (mode === "full") {
+      after(() => notifyExternalCrmSyncOutcome(chain, "manual"))
+    }
     return NextResponse.json(result, { status: getExternalCrmSyncHttpStatus(chain.sync) })
   } catch (error) {
     console.error("[POST /api/admin/crm/external-sync]", error)

@@ -22,6 +22,15 @@ function hasSupabaseServerEnv() {
   )
 }
 
+function hasVertexSettings() {
+  const has = (name: string) => Boolean(process.env[name]?.trim())
+  const mode = process.env.VERTEX_AUTH_MODE?.trim() || "adc"
+  if (!has("GOOGLE_CLOUD_PROJECT") || !has("GOOGLE_CLOUD_LOCATION")) return false
+  if (mode === "adc") return true
+  if (mode !== "vercel_oidc") return false
+  return ["GCP_PROJECT_NUMBER", "GCP_WORKLOAD_IDENTITY_POOL_ID", "GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID", "GCP_SERVICE_ACCOUNT_EMAIL"].every(has)
+}
+
 async function readCount(label: string, query: CountQuery, warnings: string[]) {
   const result = await query
   if (result.error) {
@@ -46,12 +55,18 @@ export async function GET(req: NextRequest) {
 
   const hasSupabaseEnv = hasSupabaseServerEnv()
   const hasGeminiApiKey = Boolean(process.env.GEMINI_API_KEY?.trim())
+  const generationSettings = {
+    chatbotGenerationProvider: process.env.CHATBOT_GENERATION_PROVIDER,
+    docDraftGenerationProvider: process.env.DOC_DRAFT_GENERATION_PROVIDER,
+    hasVertexSettings: hasVertexSettings(),
+  }
 
   if (!hasSupabaseEnv) {
     return NextResponse.json(
       buildChatbotAlphaReadiness({
         hasSupabaseEnv,
         hasGeminiApiKey,
+        ...generationSettings,
         docsArticleCount: 0,
         docsChunkCount: 0,
         embeddedChunkCount: 0,
@@ -110,6 +125,7 @@ export async function GET(req: NextRequest) {
       buildChatbotAlphaReadiness({
         hasSupabaseEnv,
         hasGeminiApiKey,
+        ...generationSettings,
         docsArticleCount,
         docsChunkCount,
         embeddedChunkCount,

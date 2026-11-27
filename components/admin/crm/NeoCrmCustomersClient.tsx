@@ -1,5 +1,8 @@
 "use client"
 
+import { SafeCrmSyncControl } from "@/components/admin/crm/SafeCrmSyncControl"
+import { CompassNeoSupplementPanel } from "@/components/admin/crm/CompassNeoSupplementPanel"
+
 import { matchesDataOwner } from "@/lib/crm/personal-owner"
 import { branchMemberOwnerAliases } from "@/lib/branch/member-names"
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react"
@@ -229,6 +232,9 @@ function CustomerDetailPanel({
 
   useEffect(() => {
     let cancelled = false
+    setDetail(null)
+    setLoading(true)
+    setError(null)
     adminFetchJsonCached<NeoCrmCustomerDetail>(`/api/admin/crm/customers-neo/${accountId}`, undefined, {
       ttlMs: 60_000,
     })
@@ -327,6 +333,7 @@ function CustomerDetailPanel({
       exit={{ opacity: 0 }}
       className="fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-xs"
       onClick={onClose}
+              aria-label="고객 상세 닫기"
     >
       <motion.aside
         initial={{ x: "100%" }}
@@ -348,16 +355,19 @@ function CustomerDetailPanel({
             <button
               type="button"
               onClick={onClose}
+              aria-label="고객 상세 닫기"
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#e8e8e4] text-[#111110] hover:bg-[#f5f5f2]"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
+          {!loading && detail ? <CompassNeoSupplementPanel value={detail.compassSupplement} /> : null}
+
           <div className="mt-3 grid grid-cols-3 gap-2">
-            <SummaryChip label="잔액" value={formatCNY(totalBalance)} tone="text-[#084734]" />
-            <SummaryChip label="오더" value={formatUSD(totalOrder)} />
-            <SummaryChip label="성과" value={formatCNY(totalPerformance)} tone="text-[#084734]" />
+            <SummaryChip label="잔액" value={loading ? "확인 중" : error || !detail ? "미확인" : formatCNY(totalBalance)} tone="text-[#084734]" />
+            <SummaryChip label="오더" value={loading ? "확인 중" : error || !detail ? "미확인" : formatUSD(totalOrder)} />
+            <SummaryChip label="성과" value={loading ? "확인 중" : error || !detail ? "미확인" : formatCNY(totalPerformance)} tone="text-[#084734]" />
           </div>
 
           <div className="mt-3 flex gap-1 rounded-lg bg-[#fafaf8] p-1">
@@ -730,6 +740,7 @@ export default function NeoCrmCustomersClient() {
         </div>
       </div>
 
+      <SafeCrmSyncControl onCompleted={() => load({force:true})} />
       {error ? <AdminErrorBanner message={error} className="mb-2" /> : null}
 
       {/* 콤팩트 알림 스트립 (15일 전 데이터 알림 슬림화) */}
@@ -818,6 +829,7 @@ export default function NeoCrmCustomersClient() {
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#A39E98]" />
             <input
               type="search"
+              aria-label="고객 원천 검색"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="학원명·UID·전화·담당자·리드"
@@ -860,6 +872,7 @@ export default function NeoCrmCustomersClient() {
 
           {/* 담당자 드롭다운 */}
           <select
+            aria-label="담당자 필터"
             value={ownerFilter === CURRENT_OWNER_VALUE ? CURRENT_OWNER_VALUE : ownerFilter}
             onChange={(e) => setOwnerFilter(e.target.value)}
             className="h-8.5 rounded-lg border border-[#e8e8e4] bg-white px-2 text-[12px] text-[#111110] outline-none focus:border-[#084734]"

@@ -16,6 +16,7 @@ import "server-only"
 
 import { normalizeTopicTags } from "@/lib/chatbot/topic-crosswalk"
 import { buildInternalCsCopilotContext } from "@/lib/internal-cs-chat/context"
+import { hasInternalCsGenerationProvider, internalCsGenerationRequest } from "@/lib/internal-cs-chat/generation-provider"
 import {
   generateInternalCsAnswer,
   type InternalCsChatTurn,
@@ -300,8 +301,7 @@ export async function judgeRegression(input: {
   reference: string
   regenerated: string
 }): Promise<RegressionJudgement | null> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim()
-  if (!apiKey) return null
+  if (!hasInternalCsGenerationProvider()) return null
 
   const body = {
     systemInstruction: { parts: [{ text: JUDGE_SYSTEM_INSTRUCTION }] },
@@ -336,13 +336,15 @@ export async function judgeRegression(input: {
   }
 
   try {
+    const signal = AbortSignal.timeout(JUDGE_TIMEOUT_MS)
+    const request = await internalCsGenerationRequest(JUDGE_MODEL, signal)
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${JUDGE_MODEL}:generateContent`,
+      request.url,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        headers: request.headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS),
+        signal,
       }
     )
     if (!response.ok) {

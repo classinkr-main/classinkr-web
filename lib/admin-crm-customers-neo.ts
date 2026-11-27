@@ -1,3 +1,4 @@
+import type { CompassNeoSupplement } from "@/lib/compass/neo-supplement"
 import "server-only"
 
 import { unstable_cache, revalidateTag } from "next/cache"
@@ -86,6 +87,7 @@ export interface NeoCrmCustomerMoneyItem {
 }
 
 export interface NeoCrmCustomerDetail {
+  compassSupplement?: CompassNeoSupplement | null
   ok: boolean
   error: string | null
   account: {

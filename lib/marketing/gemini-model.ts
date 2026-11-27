@@ -25,6 +25,18 @@ export function resolveGeminiModel(
   return configured
 }
 
+/** Vertex may require a different available model without changing Developer API callers. */
+export function resolveMarketingGenerationModel(
+  envName: "GEMINI_MODEL" | "GEMINI_FAST_MODEL",
+  fallback: string,
+): string {
+  if (process.env.ADMIN_MARKETING_GEMINI_PROVIDER?.trim() === "vertex") {
+    const model = process.env.ADMIN_MARKETING_VERTEX_MODEL?.trim()
+    if (model) return model
+  }
+  return resolveGeminiModel(envName, fallback)
+}
+
 /**
  * Gemini fetch 타임아웃. 플랫폼 상한(라우트 maxDuration=60)에만 기대면 안 되는 이유:
  * 한 호출이 60초에 근접하면 플랫폼이 함수를 통째로 죽여서 runner 의 stale 폴백 try/catch 가

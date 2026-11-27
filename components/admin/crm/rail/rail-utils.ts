@@ -73,8 +73,9 @@ export function rankRailTasks(rows: CrmTaskRecord[], now: Date, limit = 7): CrmT
       if (group !== 0) return group
       const priority = (PRIORITY_RANK[a.priority] ?? 2) - (PRIORITY_RANK[b.priority] ?? 2)
       if (priority !== 0) return priority
-      const due = dueMs(a) - dueMs(b)
-      if (due !== 0) return due
+      const aDue = dueMs(a)
+      const bDue = dueMs(b)
+      if (aDue !== bDue) return aDue - bDue
       return (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
     })
     .slice(0, Math.max(0, limit))
@@ -83,7 +84,7 @@ export function rankRailTasks(rows: CrmTaskRecord[], now: Date, limit = 7): CrmT
 function formatShort(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return "-"
-  return date.toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+  return date.toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
 }
 
 // 레일 태스크 행의 기한 캡션(기준 명시: KST 재개/마감).

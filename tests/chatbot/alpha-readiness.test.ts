@@ -3,6 +3,30 @@ import { describe, expect, it } from "vitest"
 import { buildChatbotAlphaReadiness } from "@/lib/chatbot/alpha-readiness"
 
 describe("chatbot alpha readiness", () => {
+  it("distinguishes Vertex generation configuration from Gemini embeddings", () => {
+    const report = buildChatbotAlphaReadiness({
+      hasSupabaseEnv: true, hasGeminiApiKey: false,
+      chatbotGenerationProvider: "vertex", docDraftGenerationProvider: "vertex", hasVertexSettings: true,
+      docsArticleCount: 1, docsChunkCount: 1, embeddedChunkCount: 1,
+      recommendedQuestionCount: 4, unresolvedGapCount: 0, zeroResultSearchCount: 0,
+    })
+    expect(report.checks.find((check) => check.key === "gemini_key")).toMatchObject({ status: "blocked", label: "Gemini 임베딩 API 키" })
+    expect(report.checks.find((check) => check.key === "chatbot_generation")).toMatchObject({ status: "warning", detail: expect.stringContaining("확인되지 않았습니다") })
+    expect(report.checks.find((check) => check.key === "doc_draft_generation")?.status).toBe("warning")
+  })
+
+  it("does not treat missing Vertex settings or an invalid provider as ready", () => {
+    const report = buildChatbotAlphaReadiness({
+      hasSupabaseEnv: true, hasGeminiApiKey: true,
+      chatbotGenerationProvider: "vertex", docDraftGenerationProvider: "typo", hasVertexSettings: false,
+      docsArticleCount: 1, docsChunkCount: 1, embeddedChunkCount: 1,
+      recommendedQuestionCount: 4, unresolvedGapCount: 0, zeroResultSearchCount: 0,
+    })
+    expect(report.checks.find((check) => check.key === "chatbot_generation")?.status).toBe("blocked")
+    expect(report.checks.find((check) => check.key === "doc_draft_generation")?.status).toBe("blocked")
+    expect(report.checks.find((check) => check.key === "gemini_key")?.status).toBe("ok")
+  })
+
   it("blocks alpha launch when runtime env and docs corpus are missing", () => {
     const report = buildChatbotAlphaReadiness({
       hasSupabaseEnv: false,

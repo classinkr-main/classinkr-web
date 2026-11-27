@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   Magnet,
   Megaphone,
+  MessageSquarePlus,
   PackageCheck,
   ReceiptText,
   Settings,
@@ -165,6 +166,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
   // 회원 관리는 Settings "회원" 탭(?tab=members)으로 흡수됨 — /admin/users는 그 탭으로 redirect 스텁.
   // ⌘K 검색어(회원·사용자·권한)를 Settings 항목 keywords에 병합해 검색성 보존.
   { href: "/admin/settings", label: "설정", icon: Settings, section: "system", category: "system", keywords: "설정 settings 환경 회원 사용자 users 권한 계정" },
+  { href: "/admin/requests", label: "요청", icon: MessageSquarePlus, section: "system", category: "system", keywords: "오류 버그 개선 문의 로그 캡처 테스트" },
   { href: "/admin/dev", label: "개발 도구", icon: Code2, section: "system", category: "system", keywords: "개발 dev 버그 패치노트" },
 ]
 

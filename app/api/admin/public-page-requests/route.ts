@@ -4,9 +4,6 @@ import { verifyAdmin } from "@/lib/admin-auth"
 import { getPublicPageRequests } from "@/lib/admin/public-page-requests"
 import { parseVisitorStatsRange } from "@/lib/admin-visitor-stats"
 
-// 운영 Vercel의 조회가 느려도 기존 동의 기반 방문자 통계는 지연시키지 않는다.
-export const maxDuration = 40
-
 export async function GET(req: NextRequest) {
   const err = await verifyAdmin(req)
   if (err) return err

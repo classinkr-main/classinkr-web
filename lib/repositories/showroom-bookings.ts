@@ -337,6 +337,8 @@ export async function claimShowroomConfirmationMessage(id: string): Promise<bool
     .from(TABLE)
     .update({ confirmation_sent_at: new Date().toISOString() })
     .eq("id", id)
+    // 호출자가 가진 확정 스냅샷 이후 취소된 예약에는 발송권을 주지 않는다.
+    .eq("status", "confirmed")
     .is("confirmation_sent_at", null)
     .select("id")
     .maybeSingle()

@@ -86,7 +86,7 @@
         found = true;
       }
       return found ? out : null;
-    } catch (error) {
+    } catch {
       // 귀속 수집이 폼 제출을 막으면 안 된다 — 리드를 잃는 것보다 귀속을 잃는 게 낫다.
       return null;
     }
@@ -98,52 +98,78 @@
       if (!raw) return {};
       var parsed = JSON.parse(raw);
       return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-    } catch (error) {
+    } catch {
       return {};
     }
   }
 
-  /**
-   * 이번 방문의 귀속을 저장된 값에 **병합**한다.
-   * 덮어쓰지 않고 병합하는 이유: 이 랜딩에 파라미터가 없다고 해서 이전 방문의 귀속을
-   * 지우면 안 된다(last-touch-wins 는 값이 실제로 있을 때만 적용한다 — React 쪽과 같은 규약).
-   */
+  // lib/marketing-attribution.ts attributionUrl과 동일한 URL 최소화/완전한 파라미터 규칙.
+  function attributionUrl(raw) {
+    if (!raw) return undefined;
+    try {
+      var url = new URL(raw);
+      if (!/^https?:$/.test(url.protocol)) return undefined;
+      var base = url.origin + url.pathname;
+      if (base.length > MAX) return base.slice(0, MAX);
+      var kept = new URLSearchParams();
+      var keys = ["gad_campaignid", "gclid", "gbraid", "wbraid", "fbclid", "msclkid", "ttclid",
+        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"].concat(NAVER_KEYS);
+      keys.forEach(function (key) {
+        var value = url.searchParams.get(key);
+        if (!value || /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(value)) return;
+        var candidate = new URLSearchParams(kept);
+        candidate.set(key, value);
+        if ((base + "?" + candidate).length <= MAX) kept.set(key, value);
+      });
+      return base + (kept.toString() ? "?" + kept : "");
+    } catch { return undefined; }
+  }
+  function cleanStoredUrls(value) {
+    return Object.assign({}, value, { landingPage: attributionUrl(value.landingPage),
+      currentPage: attributionUrl(value.currentPage), referrer: attributionUrl(value.referrer) });
+  }
+
+  /** React 수집기와 같은 원자적 last-touch 규칙. 최초 유입 메타는 따로 보존한다. */
   function persist() {
     try {
       var search = params();
-      var stored = readStored();
-      var next = {};
-      for (var key in stored) {
-        if (Object.prototype.hasOwnProperty.call(stored, key)) next[key] = stored[key];
+      var saved = readStored();
+      var firstTouch = saved.firstTouch;
+      var stored = {};
+      for (var key in saved) {
+        if (key !== "firstTouch" && Object.prototype.hasOwnProperty.call(saved, key)) stored[key] = saved[key];
       }
-
+      stored = cleanStoredUrls(stored);
+      var current = {};
       var touched = false;
       for (var param in PARAM_MAP) {
         if (!Object.prototype.hasOwnProperty.call(PARAM_MAP, param)) continue;
         var value = clean(search.get(param));
         if (value === undefined) continue;
-        next[PARAM_MAP[param]] = value;
+        current[PARAM_MAP[param]] = value;
         touched = true;
       }
-
       var naverAd = window.classinNaverAd();
       if (naverAd) {
-        next.naverAd = naverAd;
+        current.naverAd = naverAd;
         touched = true;
       }
+      ["gbraid", "wbraid", "gad_campaignid"].forEach(function (key) {
+        if (clean(search.get(key))) touched = true;
+      });
 
-      var href = clean(window.location.href);
-      // 첫 진입 경로는 한 번만 — React 쪽 `stored.landingPage ?? 현재 href` 와 같은 규칙.
-      if (!next.landingPage && href) next.landingPage = href;
-      if (href) next.currentPage = href;
-      var referrer = clean(document.referrer);
-      if (referrer) next.referrer = referrer;
+      var href = attributionUrl(window.location.href);
+      var referrer = attributionUrl(document.referrer);
+      var next = touched ? current : Object.assign({}, stored);
+      next.landingPage = touched ? href : (stored.landingPage || href);
+      next.currentPage = href;
+      next.referrer = touched ? referrer : (stored.referrer || referrer);
 
-      // 광고 파라미터가 하나도 없고 저장된 것도 없으면 굳이 쓰지 않는다(빈 레코드 방지).
-      if (!touched && !next.landingPage) return;
-
+      // 복사 후 메타를 붙인다 — 자기참조를 만들지 않고 폼 payload에는 메타를 전달하지 않는다.
+      var first = firstTouch || (stored.landingPage ? stored : next);
+      next.firstTouch = cleanStoredUrls(first);
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch (error) {
+    } catch {
       // 사생활 보호 모드·저장 차단 등에서 throw 한다. 랜딩 동작을 막지 않는다.
     }
   }

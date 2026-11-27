@@ -72,12 +72,12 @@ export async function GET(req: NextRequest) {
     // 버튼별 집계 (button null 제외)
     const buttonMap = new Map<
       string,
-      { event: string; count: number; lastSeen: string | null }
+      { event: string; button: string; count: number; lastSeen: string | null }
     >()
     for (const r of rows) {
       if (!r.button) continue
-      const key = `${r.event_name}::${r.button}`
-      const cur = buttonMap.get(key) ?? { event: r.event_name, count: 0, lastSeen: null }
+      const key = JSON.stringify([r.event_name, r.button])
+      const cur = buttonMap.get(key) ?? { event: r.event_name, button: r.button, count: 0, lastSeen: null }
       cur.count += 1
       if (!cur.lastSeen || r.created_at > cur.lastSeen) cur.lastSeen = r.created_at
       buttonMap.set(key, cur)
@@ -94,9 +94,9 @@ export async function GET(req: NextRequest) {
       .map(([event, v]) => ({ event, count: v.count, lastSeen: v.lastSeen }))
       .sort((a, b) => b.count - a.count)
 
-    const byButton = Array.from(buttonMap.entries())
-      .map(([key, v]) => ({
-        button: key.split("::")[1],
+    const byButton = Array.from(buttonMap.values())
+      .map((v) => ({
+        button: v.button,
         event: v.event,
         count: v.count,
         lastSeen: v.lastSeen,

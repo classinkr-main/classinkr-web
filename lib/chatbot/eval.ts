@@ -15,6 +15,7 @@ import "server-only"
 import fs from "node:fs"
 import path from "node:path"
 
+import { getVertexGenerateRequest } from "@/lib/server/vertex-ai"
 import { evaluateChatbotQuery, listChatbotRegressionEvalCases } from "./service"
 
 const ANSWER_MODES = new Set(["direct_answer", "doc_suggestion"])
@@ -127,6 +128,11 @@ function getGeminiApiKey() {
   return process.env.GEMINI_API_KEY?.trim() || null
 }
 
+function hasJudgeProvider() {
+  const provider = process.env.CHATBOT_EVAL_GENERATION_PROVIDER?.trim() || "gemini"
+  return provider !== "gemini" || Boolean(getGeminiApiKey())
+}
+
 function getJudgeModel() {
   return process.env.GEMINI_FAST_MODEL?.trim() || DEFAULT_JUDGE_MODEL
 }
@@ -223,8 +229,7 @@ async function judge(
   sources: { title: string; excerpt: string }[],
   deadline: number
 ): Promise<Judgement | null> {
-  const apiKey = getGeminiApiKey()
-  if (!apiKey) return null
+  if (!hasJudgeProvider()) return null
 
   const context = sources
     .map((source, index) => `[${index + 1}] ${source.title}: ${source.excerpt}`)
@@ -270,15 +275,27 @@ async function judge(
 
     const controller = new AbortController()
     const res = await withTimeoutValue(
-      fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${getJudgeModel()}:generateContent?key=${apiKey}`,
-        {
+      (async () => {
+        const provider = process.env.CHATBOT_EVAL_GENERATION_PROVIDER?.trim() || "gemini"
+        let request: { url: string; headers: Record<string, string> }
+        if (provider === "vertex") {
+          request = await getVertexGenerateRequest(getJudgeModel(), false, controller.signal)
+        } else if (provider === "gemini") {
+          request = {
+            url: `https://generativelanguage.googleapis.com/v1beta/models/${getJudgeModel()}:generateContent?key=${getGeminiApiKey()}`,
+            headers: { "Content-Type": "application/json" },
+          }
+        } else {
+          throw new Error("Unknown chatbot evaluation provider")
+        }
+        if (controller.signal.aborted) return null
+        return fetch(request.url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: request.headers,
           body: JSON.stringify(body),
           signal: controller.signal,
-        }
-      ),
+        })
+      })(),
       Math.min(getJudgeTimeoutMs(), remainingMs),
       () => null,
       () => controller.abort()
@@ -442,7 +459,7 @@ export async function runGoldenEval(
 ): Promise<GoldenEvalReport> {
   const startedAt = Date.now()
   const deadline = startedAt + getEvalTimeoutMs()
-  const useJudge = options.judge !== false && Boolean(getGeminiApiKey())
+  const useJudge = options.judge !== false && hasJudgeProvider()
   const allCases = loadGoldenCases()
   let regressionCasesTimedOut = false
   const dbCases = await withTimeoutValue(

@@ -162,6 +162,20 @@ async function runCompassLeadReconcileJob(dryRun: boolean): Promise<JobRunResult
   }
 }
 
+async function runPublicPageRequestRefresh(dryRun: boolean) {
+  if (dryRun || process.env.VERCEL_ENV !== "production") {
+    return { status: "skipped", reason: dryRun ? "dry_run" : "non_production" } as const
+  }
+
+  try {
+    const { refreshPublicPageRequests } = await import("@/lib/admin/public-page-requests")
+    return await refreshPublicPageRequests()
+  } catch (error) {
+    console.error("[cron/dispatch] public page request refresh failed:", error instanceof Error ? error.name : "Error")
+    return { status: "failed", error: "Public page request refresh failed." } as const
+  }
+}
+
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ slot: string }> }
@@ -191,6 +205,18 @@ export async function GET(
 
   const dryRun = request.nextUrl.searchParams.get("dryRun") === "true"
   // 매 슬롯 잡 — 알림 설정과 무관하게 맨 앞에서 돈다(설정 실패·503 경로에도 결과를 싣는다).
+  // 외부 트래픽 조회는 기존 잡들과 나란히 실행해 각 잡의 시간 예산을 지킨다.
+  const trafficRefresh = runPublicPageRequestRefresh(dryRun)
+  const captureCleanup = slot === 3 && !dryRun && process.env.VERCEL_ENV === "production"
+    ? import("@/lib/repositories/admin-requests")
+        .then(({ purgeExpiredRequestCaptures }) => purgeExpiredRequestCaptures())
+        .then((purged) => ({ status: "ok", purged } as const))
+        .catch((cause: unknown) => {
+          const code = typeof cause === "object" && cause && "code" in cause ? cause.code : undefined
+          console.error("[request capture cleanup] Failed", code)
+          return { status: "failed" } as const
+        })
+    : undefined
   const compassLeadReconcile = await runCompassLeadReconcileJob(dryRun)
   const compassFailed = compassLeadReconcile.status === "failed"
 
@@ -209,7 +235,7 @@ export async function GET(
   }
   if (!notificationSchedule && !runsFixedJobs) {
     return NextResponse.json(
-      { ok: false, error: SETTINGS_UNAVAILABLE_ERROR, compassLeadReconcile },
+      { ok: false, error: SETTINGS_UNAVAILABLE_ERROR, compassLeadReconcile, publicPageRequests: await trafficRefresh, requestCaptureCleanup: await captureCleanup },
       { status: 503 }
     )
   }
@@ -230,7 +256,7 @@ export async function GET(
       }
     }
     if (previewError && !runsFixedJobs) {
-      return NextResponse.json({ ok: false, error: previewError, compassLeadReconcile }, { status: 503 })
+      return NextResponse.json({ ok: false, error: previewError, compassLeadReconcile, publicPageRequests: await trafficRefresh }, { status: 503 })
     }
     // 세그먼트 자동 태그 미리보기(쓰기 0) — 서로 막지 않는다: 알림 미리보기가 실패해도 싣고, 세그먼트 미리보기
     // 실패는 잡 결과에 failed 로만.
@@ -248,6 +274,7 @@ export async function GET(
         ...(segmentsPreview ? { segmentsPreview } : {}),
         ...(hardwareAlertsPreview ? { hardwareAlertsPreview } : {}),
         compassLeadReconcile,
+        publicPageRequests: await trafficRefresh,
         ran: [],
       },
       { status: previewError ? 503 : compassFailed ? 500 : 200 }
@@ -269,7 +296,10 @@ export async function GET(
   if (runsSegments) ran.push(await runCrmSegmentsDailyJob(false, requestStartedAt))
   if (runsHardwareAlerts) ran.push(await runHardwareProcessAlertsJob(false))
 
-  const ok = ran.every((result) => result.status !== "failed") && !compassFailed
+  const publicPageRequests = await trafficRefresh
+  const requestCaptureCleanup = await captureCleanup
+  const ok = ran.every((result) => result.status !== "failed") && !compassFailed && publicPageRequests.status !== "failed" &&
+    requestCaptureCleanup?.status !== "failed"
 
-  return NextResponse.json({ ok, slot, kstHour, ran, compassLeadReconcile }, { status: ok ? 200 : 500 })
+  return NextResponse.json({ ok, slot, kstHour, ran, compassLeadReconcile, publicPageRequests, requestCaptureCleanup }, { status: ok ? 200 : 500 })
 }

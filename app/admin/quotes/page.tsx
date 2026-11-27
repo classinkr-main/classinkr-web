@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { use, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   ChevronDown,
   ClipboardList,
@@ -144,11 +144,6 @@ function quickActionFromParams(params: Pick<URLSearchParams, "get" | "toString">
   }
 }
 
-function quickActionFromSearch() {
-  if (typeof window === "undefined") return null
-  return quickActionFromParams(new URLSearchParams(window.location.search))
-}
-
 function prefillFromParams(params: Pick<URLSearchParams, "get">): QuickQuotePrefill | null {
   const dealId = params.get("dealId") ?? params.get("deal")
   const customerId = params.get("customerId") ?? params.get("customer")
@@ -160,11 +155,6 @@ function prefillFromParams(params: Pick<URLSearchParams, "get">): QuickQuotePref
     customerId: customerId || null,
     customerName: customerName || null,
   }
-}
-
-function prefillFromSearch() {
-  if (typeof window === "undefined") return null
-  return prefillFromParams(new URLSearchParams(window.location.search))
 }
 
 function QuoteCreateButtons({
@@ -263,15 +253,27 @@ function QuoteCreateButtons({
   )
 }
 
-export default function QuotesPage() {
+export default function QuotesPage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>
+} = {}) {
+  const params = searchParams ? use(searchParams) : undefined
+  const initialSearch = new URLSearchParams(!searchParams && typeof window !== "undefined" ? window.location.search : undefined)
+  for (const [name, values] of Object.entries(params ?? {})) {
+    for (const value of Array.isArray(values) ? values : [values]) {
+      if (typeof value === "string") initialSearch.append(name, value)
+    }
+  }
+
   const quickActionSequenceRef = useRef(0)
-  const [activeTab, setActiveTab] = useState<DocumentTab>(() => tabFromSearch())
-  const [prefill] = useState<QuickQuotePrefill | null>(() => prefillFromSearch())
+  const [activeTab, setActiveTab] = useState<DocumentTab>(() => tabFromParams(initialSearch))
+  const [prefill] = useState<QuickQuotePrefill | null>(() => prefillFromParams(initialSearch))
   const [hardwareQuickAction, setHardwareQuickAction] = useState<HardwareQuoteQuickActionRequest>(() => {
-    const fromSearch = quickActionFromSearch()
+    const fromSearch = quickActionFromParams(initialSearch)
     if (fromSearch) return fromSearch
     // 딜/고객 프리필로 진입하면 작성기를 자동으로 연다(action 파라미터가 없어도).
-    if (prefillFromSearch()) return { action: "new", key: "prefill-open" }
+    if (prefill) return { action: "new", key: "prefill-open" }
     return null
   })
 

@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     const draft = await generateDocDraft(question)
     if (!draft) {
       return NextResponse.json(
-        { error: "초안을 생성하지 못했습니다. GEMINI_API_KEY 설정을 확인하세요." },
+        { error: "초안을 생성하지 못했습니다. AI 연결 상태와 모델 설정을 확인한 뒤 다시 시도하세요." },
         { status: 502 }
       )
     }

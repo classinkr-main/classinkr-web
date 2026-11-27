@@ -14,6 +14,7 @@
 
 import "server-only"
 
+import { hasInternalCsGenerationProvider, internalCsGenerationRequest } from "@/lib/internal-cs-chat/generation-provider"
 import { redactInternalCsText } from "@/lib/internal-cs-chat/privacy"
 
 export type InternalCsModelMode = "fast" | "deep"
@@ -44,6 +45,9 @@ export interface GenerateInternalCsAnswerInput {
   riskLevel?: InternalCsRiskLevel
   /** 서로 다른 사양/정책/본사 답변을 대조해야 하는 요청. */
   requiresEvidenceReview?: boolean
+  /** Server-selected admin text path only; never read from an API request body. */
+  useVertexDeepModel?: boolean
+  signal?: AbortSignal
   /** API 실패 시 그대로 반환할, 코드에서 만든 검증 가능한 안전 초안. */
   deterministicFallback?: string
 }
@@ -72,12 +76,16 @@ export interface InternalCsGeminiModels {
 
 // 2026-10-15 models.list 재확인: 기존 CS 기본·폴백 모델만 사용한다.
 const DEFAULT_FAST_MODEL = "gemini-3.5-flash"
+const DEFAULT_VERTEX_FAST_MODEL = "gemini-3.8-flash"
 const DEFAULT_DEEP_MODEL = "gemini-3.1-pro-preview"
 const DEFAULT_BACKUP_MODEL = "gemini-3.1-flash-lite"
 
 const DEFAULT_TOTAL_TIMEOUT_MS = 8_000
 const DEFAULT_ATTEMPT_TIMEOUT_MS = 3_500
 const MIN_REMAINING_ATTEMPT_MS = 500
+// Only the explicitly enabled, deduplicated admin deep-text route uses this budget.
+const VERTEX_DEEP_ADMIN_TIMEOUT_MS = 40_000
+const VERTEX_DEEP_ADMIN_MAX_OUTPUT_TOKENS = 4096
 
 const MAX_QUESTION_LENGTH = 12_000
 const MAX_CONTEXT_LENGTH = 48_000
@@ -109,10 +117,12 @@ const ALLOWED_CONFIGURED_MODELS = new Set([
   DEFAULT_DEEP_MODEL,
   DEFAULT_BACKUP_MODEL,
   "gemini-3.5-flash",
+  "gemini-3.8-flash",
   "gemini-3.1-pro-preview",
   "gemini-3.1-flash-lite",
   "gemini-2.5-flash",
   "gemini-2.5-pro",
+  "gemini-4-argon",
 ])
 
 const DEEP_KEYWORDS = [
@@ -177,7 +187,7 @@ function resolveConfiguredModel(envValue: string | undefined, fallback: string) 
 
 export function getInternalCsGeminiModels(): InternalCsGeminiModels {
   return {
-    fast: resolveConfiguredModel(process.env.INTERNAL_CS_GEMINI_FAST_MODEL, DEFAULT_FAST_MODEL),
+    fast: resolveConfiguredModel(process.env.INTERNAL_CS_GEMINI_FAST_MODEL, process.env.INTERNAL_CS_GENERATION_PROVIDER?.trim() === "vertex" ? DEFAULT_VERTEX_FAST_MODEL : DEFAULT_FAST_MODEL),
     deep: resolveConfiguredModel(process.env.INTERNAL_CS_GEMINI_DEEP_MODEL, DEFAULT_DEEP_MODEL),
     backup: resolveConfiguredModel(
       process.env.INTERNAL_CS_GEMINI_BACKUP_MODEL,
@@ -209,8 +219,14 @@ export function selectInternalCsModelMode({
   return requiresEvidenceReview ? "deep" : "fast"
 }
 
-export function getInternalCsModelChain(mode: InternalCsModelMode) {
+export function getInternalCsModelChain(mode: InternalCsModelMode, useVertexDeepModel = false) {
+  if (useVertexDeepModel && mode === "deep" && process.env.INTERNAL_CS_GENERATION_PROVIDER?.trim() === "vertex") {
+    const vertexModel = process.env.INTERNAL_CS_VERTEX_DEEP_MODEL?.trim()
+    if (vertexModel) return isSafeGeminiModelId(vertexModel) ? [vertexModel] : []
+  }
   const models = getInternalCsGeminiModels()
+  // A Vertex fast request must not silently change the selected model.
+  if (mode === "fast" && process.env.INTERNAL_CS_GENERATION_PROVIDER?.trim() === "vertex") return [models.fast]
   const candidates = mode === "deep"
     ? [models.deep, "gemini-3.1-pro-preview", models.fast, "gemini-3.5-flash", models.backup]
     : [models.fast, "gemini-3.5-flash", models.backup, "gemini-3.1-flash-lite"]
@@ -266,11 +282,13 @@ function buildContents(input: GenerateInternalCsAnswerInput) {
   return [...history, { role: "user" as const, parts: [{ text: prompt }] }]
 }
 
-function buildGenerationConfig(model: string, mode: InternalCsModelMode) {
+function buildGenerationConfig(model: string, mode: InternalCsModelMode, boundedDeepVertex = false) {
   const generationConfig: Record<string, unknown> = {}
 
+  if (boundedDeepVertex) generationConfig.maxOutputTokens = VERTEX_DEEP_ADMIN_MAX_OUTPUT_TOKENS
+
   // Gemini 4.x and 3.x support thinkingConfig. Flash supports low/high and Pro supports high.
-  if (model.startsWith("gemini-4") || model.startsWith("gemini-3.5-flash")) {
+  if (model.startsWith("gemini-4") || model.startsWith("gemini-3.5-flash") || model.startsWith("gemini-3.8-flash")) {
     generationConfig.thinkingConfig = { thinkingLevel: mode === "deep" ? "high" : "low" }
   } else if (model.startsWith("gemini-3.1-pro")) {
     generationConfig.thinkingConfig = { thinkingLevel: "high" }
@@ -279,11 +297,14 @@ function buildGenerationConfig(model: string, mode: InternalCsModelMode) {
   return generationConfig
 }
 
-function readCandidateText(data: unknown) {
+function readCandidateText(data: unknown, requireComplete = false) {
   const response = data as {
-    candidates?: { content?: { parts?: { text?: unknown }[] } }[]
+    candidates?: { finishReason?: string; content?: { parts?: { text?: unknown; thought?: boolean }[] } }[]
   }
-  const answer = response.candidates?.[0]?.content?.parts
+  const candidate = response.candidates?.[0]
+  if (requireComplete && candidate?.finishReason !== "STOP") return null
+  const answer = candidate?.content?.parts
+    ?.filter((part) => !requireComplete || part.thought !== true)
     ?.map((part) => (typeof part.text === "string" ? part.text : ""))
     .join("")
     .trim()
@@ -324,20 +345,22 @@ export async function generateInternalCsAnswer(
 ): Promise<InternalCsAnswerResult> {
   const mode = selectInternalCsModelMode(input)
   const citations = normalizeSourceRefs(input.sourceRefs)
-  const apiKey = process.env.GEMINI_API_KEY?.trim()
   const attemptedModels: string[] = []
 
-  if (!apiKey || !trimTo(input.question, MAX_QUESTION_LENGTH)) {
+  if (!hasInternalCsGenerationProvider() || !trimTo(input.question, MAX_QUESTION_LENGTH)) {
     return deterministicResult({ input, mode, attemptedModels, citations })
   }
 
-  const totalTimeoutMs = readBoundedInt(
+  const useDeepVertex = input.useVertexDeepModel === true && mode === "deep" &&
+    process.env.INTERNAL_CS_GENERATION_PROVIDER?.trim() === "vertex" &&
+    Boolean(process.env.INTERNAL_CS_VERTEX_DEEP_MODEL?.trim())
+  const totalTimeoutMs = useDeepVertex ? VERTEX_DEEP_ADMIN_TIMEOUT_MS : readBoundedInt(
     process.env.INTERNAL_CS_GEMINI_TOTAL_TIMEOUT_MS,
     DEFAULT_TOTAL_TIMEOUT_MS,
     2_000,
     15_000
   )
-  const attemptTimeoutMs = readBoundedInt(
+  const attemptTimeoutMs = useDeepVertex ? VERTEX_DEEP_ADMIN_TIMEOUT_MS : readBoundedInt(
     process.env.INTERNAL_CS_GEMINI_ATTEMPT_TIMEOUT_MS,
     DEFAULT_ATTEMPT_TIMEOUT_MS,
     1_000,
@@ -345,39 +368,41 @@ export async function generateInternalCsAnswer(
   )
   const deadline = Date.now() + totalTimeoutMs
   const contents = buildContents(input)
-  const modelChain = getInternalCsModelChain(mode)
+  const modelChain = getInternalCsModelChain(mode, input.useVertexDeepModel === true)
 
   for (const model of modelChain) {
+    if (input.signal?.aborted) break
     const remainingMs = deadline - Date.now()
     if (remainingMs < MIN_REMAINING_ATTEMPT_MS) break
 
     attemptedModels.push(model)
     const controller = new AbortController()
+    const abortFromCaller = () => controller.abort()
+    input.signal?.addEventListener("abort", abortFromCaller, { once: true })
+    if (input.signal?.aborted) controller.abort()
     const timeout = setTimeout(
       () => controller.abort(),
       Math.min(attemptTimeoutMs, remainingMs)
     )
 
     try {
+      const request = await internalCsGenerationRequest(model, controller.signal)
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        request.url,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
+          headers: request.headers,
           signal: controller.signal,
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
             contents,
-            generationConfig: buildGenerationConfig(model, mode),
+            generationConfig: buildGenerationConfig(model, mode, useDeepVertex),
           }),
         }
       )
 
       if (!response.ok) continue
-      const answer = readCandidateText(await response.json())
+      const answer = readCandidateText(await response.json(), useDeepVertex)
       if (!answer) continue
 
       return {
@@ -395,6 +420,7 @@ export async function generateInternalCsAnswer(
       // Network, timeout and malformed JSON all move to the next configured safe model.
     } finally {
       clearTimeout(timeout)
+      input.signal?.removeEventListener("abort", abortFromCaller)
     }
   }
 

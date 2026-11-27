@@ -4,7 +4,7 @@
 // movementType "adjust" 한 줄을 저장한다. 창고 출발·도착은 서버가 adjustDirection 으로 정한다(§7-3).
 // 검증·전송 형식은 stock-admin-model.ts 가 맡는다.
 
-import { useEffect, useId, useMemo, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { Scale, X } from "lucide-react"
 
 import { adminFetchJson } from "@/lib/admin-client"
@@ -56,6 +56,7 @@ export default function AdjustmentSheet({ initialItemId, items, stock, owner, on
   const [lots, setLots] = useState<{ itemId: string; snapshot: HardwareLotsSnapshot | null } | null>(null)
   const [attempted, setAttempted] = useState(false)
   const [saving, setSaving] = useState(false)
+  const saveInFlight = useRef(false)
   const [error, setError] = useState<string | null>(null)
 
   const item = useMemo(() => items.find((candidate) => candidate.id === draft.itemId) ?? null, [draft.itemId, items])
@@ -102,12 +103,13 @@ export default function AdjustmentSheet({ initialItemId, items, stock, owner, on
   }
 
   const save = async () => {
-    if (saving) return
+    if (saving || saveInFlight.current) return
     setAttempted(true)
     setError(null)
     if (!item || !adjustmentDraftIsValid(validation)) return
     const payload = buildAdjustmentPayload(draft, item)
     if (!payload) return
+    saveInFlight.current = true
     setSaving(true)
     try {
       await submitAdjustment(adminFetchJson, payload)
@@ -120,6 +122,7 @@ export default function AdjustmentSheet({ initialItemId, items, stock, owner, on
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : "재고 조정을 저장하지 못했습니다.")
     } finally {
+      saveInFlight.current = false
       setSaving(false)
     }
   }

@@ -183,6 +183,7 @@ export function AdConversionCard({ period, refreshNonce }: { period: PerfPeriodK
           {data?.unattributedLeads ? ` · 광고 id 없는 리드 ${COUNT.format(data.unattributedLeads)}건 제외` : ""}
         </p>
       )}
+      {error && <p role="status" className="mb-2 text-[11px] text-[#1a1a1a]/45">최신 값을 다시 받지 못했습니다 — {error}</p>}
       {list.length === 0 ? (
         <EmptyState
           title="기간 안에 광고로 들어온 CRM 리드가 없습니다"
@@ -207,7 +208,6 @@ export function AdConversionCard({ period, refreshNonce }: { period: PerfPeriodK
                 <Row key={r.key} label={r.label} sub={r.sub} c={r.c} />
               ))}
             </div>
-            {error && <p className="mt-2 text-[11px] text-[#1a1a1a]/45">최신 값을 다시 받지 못했습니다 — {error}</p>}
             {list.length > DEFAULT_VISIBLE && (
               <button
                 type="button"

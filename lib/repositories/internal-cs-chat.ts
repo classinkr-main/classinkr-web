@@ -6,6 +6,7 @@ import {
   type InternalCsAssetMimeType,
 } from "@/lib/storage/internal-cs-assets"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
+import type { DeepGenerationLease } from "@/lib/internal-cs-chat/deep-generation-lease"
 
 export const INTERNAL_CS_STATUSES = ["queue", "active", "waiting_review", "resolved", "archived"] as const
 export const INTERNAL_CS_PRIORITIES = ["low", "normal", "high", "urgent"] as const
@@ -294,6 +295,21 @@ export function isInternalCsChatNotReadyError(error: unknown): error is Error {
   return error instanceof Error && error.message === NOT_READY_MESSAGE
 }
 
+/** The message insert committed, but updating the conversation summary failed. */
+export class InternalCsMessagePartialSaveError extends Error {
+  readonly savedMessage!: InternalCsMessageRow
+
+  constructor(savedMessage: InternalCsMessageRow) {
+    super("Message saved but conversation state could not be updated")
+    this.name = "InternalCsMessagePartialSaveError"
+    Object.defineProperty(this, "savedMessage", { value: savedMessage, enumerable: false })
+  }
+}
+
+export function isInternalCsMessagePartialSaveError(error: unknown): error is InternalCsMessagePartialSaveError {
+  return error instanceof InternalCsMessagePartialSaveError
+}
+
 export function buildInternalCsConversationInsert(input: CreateInternalCsConversationInput) {
   return {
     title: trimOrNull(input.title) ?? "새 내부 CS 상담",
@@ -503,11 +519,29 @@ export async function createInternalCsConversation(input: CreateInternalCsConver
   return data as InternalCsConversationRow
 }
 
-export async function createInternalCsMessage(input: CreateInternalCsMessageInput) {
+export async function createInternalCsMessage(input: CreateInternalCsMessageInput, options: { signal?: AbortSignal; fence?: DeepGenerationLease & { deadlineAt: string } } = {}) {
   const insert = buildInternalCsMessageInsert(input)
   if (!insert.content) throw new Error("Message content is required.")
+  options.signal?.throwIfAborted()
   const supabase = createSupabaseAdminClient()
-  const { data, error } = await supabase.from("internal_cs_messages").insert(insert).select("*").single()
+  if (options.fence) {
+    if (input.role !== "user" && input.role !== "assistant") throw new Error("Invalid fenced message stage")
+    let query = supabase.rpc("store_internal_cs_deep_message", {
+      target_conversation_id: input.conversationId,
+      target_request_id: options.fence.requestId,
+      lease_holder: options.fence.holder,
+      request_deadline: options.fence.deadlineAt,
+      stage: input.role,
+      message_data: insert,
+    })
+    if (options.signal) query = query.abortSignal(options.signal)
+    const { data, error } = await query.single()
+    if (error) throw databaseError("failed to store fenced message", error)
+    return data as InternalCsMessageRow
+  }
+  let insertQuery = supabase.from("internal_cs_messages").insert(insert).select("*")
+  if (options.signal) insertQuery = insertQuery.abortSignal(options.signal)
+  const { data, error } = await insertQuery.single()
   if (error) throw databaseError("failed to create message", error)
 
   const now = (data as InternalCsMessageRow).created_at
@@ -516,11 +550,18 @@ export async function createInternalCsMessage(input: CreateInternalCsMessageInpu
     updated_by: input.actor,
     ...(input.role === "assistant" ? { status: "waiting_review" } : {}),
   }
-  const { error: updateError } = await supabase
-    .from("internal_cs_conversations")
-    .update(conversationPatch)
-    .eq("id", input.conversationId)
-  if (updateError) throw databaseError("message saved but conversation state update failed", updateError)
+  try {
+    options.signal?.throwIfAborted()
+    let updateQuery = supabase
+      .from("internal_cs_conversations")
+      .update(conversationPatch)
+      .eq("id", input.conversationId)
+    if (options.signal) updateQuery = updateQuery.abortSignal(options.signal)
+    const { error: updateError } = await updateQuery
+    if (updateError) throw new Error("Conversation state update failed")
+  } catch {
+    throw new InternalCsMessagePartialSaveError(data as InternalCsMessageRow)
+  }
   return data as InternalCsMessageRow
 }
 

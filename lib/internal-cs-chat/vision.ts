@@ -1,5 +1,6 @@
 import "server-only"
 
+import { hasInternalCsGenerationProvider, internalCsGenerationRequest } from "@/lib/internal-cs-chat/generation-provider"
 import {
   getInternalCsModelChain,
   type InternalCsModelMode,
@@ -21,6 +22,7 @@ export interface AnalyzeInternalCsImageInput {
   fileName?: string
   instruction?: string
   requestedMode?: InternalCsRequestedMode
+  signal?: AbortSignal
 }
 
 export interface InternalCsImageAnalysis {
@@ -136,7 +138,7 @@ function generationConfig(model: string, mode: InternalCsModelMode) {
     maxOutputTokens: mode === "deep" ? 2_048 : 1_024,
     responseMimeType: "application/json",
   }
-  if (model.startsWith("gemini-4") || model.startsWith("gemini-3.5-flash")) {
+  if (model.startsWith("gemini-4") || model.startsWith("gemini-3.5-flash") || model.startsWith("gemini-3.8-flash")) {
     config.thinkingConfig = { thinkingLevel: mode === "deep" ? "high" : "low" }
   } else if (model.startsWith("gemini-3.1-pro")) {
     config.thinkingConfig = { thinkingLevel: "high" }
@@ -165,8 +167,7 @@ export async function analyzeInternalCsImage(
 ): Promise<InternalCsImageAnalysis> {
   const mode = selectMode(input)
   const attemptedModels: string[] = []
-  const apiKey = process.env.GEMINI_API_KEY?.trim()
-  if (!apiKey || input.bytes.byteLength === 0 || input.bytes.byteLength > MAX_IMAGE_BYTES) {
+  if (!hasInternalCsGenerationProvider() || input.bytes.byteLength === 0 || input.bytes.byteLength > MAX_IMAGE_BYTES) {
     return deterministicAnalysis(mode, attemptedModels)
   }
 
@@ -198,21 +199,23 @@ export async function analyzeInternalCsImage(
   }
 
   for (const model of getInternalCsModelChain(mode)) {
+    if (input.signal?.aborted) break
     const remainingMs = deadline - Date.now()
     if (remainingMs < MIN_REMAINING_ATTEMPT_MS) break
     attemptedModels.push(model)
 
     const controller = new AbortController()
+    const abortFromCaller = () => controller.abort()
+    input.signal?.addEventListener("abort", abortFromCaller, { once: true })
+    if (input.signal?.aborted) controller.abort()
     const timeout = setTimeout(() => controller.abort(), Math.min(attemptTimeoutMs, remainingMs))
     try {
+      const request = await internalCsGenerationRequest(model, controller.signal)
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        request.url,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-          },
+          headers: request.headers,
           signal: controller.signal,
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
@@ -240,6 +243,7 @@ export async function analyzeInternalCsImage(
       // Timeouts, network errors and malformed responses continue through the safe model chain.
     } finally {
       clearTimeout(timeout)
+      input.signal?.removeEventListener("abort", abortFromCaller)
     }
   }
 

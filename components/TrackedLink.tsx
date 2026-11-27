@@ -26,12 +26,16 @@ export function TrackedLink({
   ...props
 }: TrackedLinkProps) {
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    trackEvent("click_cta", {
-      button: ctaId,
-      destination: href,
-      page: window.location.pathname,
-      ...tracking,
-    })
+    try {
+      trackEvent("click_cta", {
+        button: ctaId,
+        destination: href,
+        page: window.location.pathname,
+        ...tracking,
+      })
+    } catch {
+      console.warn("[tracked-link] Click analytics unavailable")
+    }
     onClick?.(event)
   }
 

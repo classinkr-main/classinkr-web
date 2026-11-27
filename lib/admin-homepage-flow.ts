@@ -329,15 +329,18 @@ async function fetchAdminHomepageFlow(
 ): Promise<HomepageFlowPayload> {
   const sinceIso = getHomepageFlowSinceIso(rangeDays)
   const supabase = createSupabaseAdminClient()
-  const { data, error } = await supabase
+  const { data, error, count } = await supabase
     .from("client_events")
-    .select("event_name, page, params, anonymous_id, created_at")
+    .select("event_name, page, params, anonymous_id, created_at", { count: "exact" })
     .in("event_name", ["page_view", "download_materials", "page_exit"])
     .gte("created_at", sinceIso)
     .order("created_at", { ascending: false })
     .limit(100000)
 
   if (error) throw error
+  if (count == null || count !== (data ?? []).length) {
+    throw new Error("Homepage flow statistics incomplete")
+  }
   return buildHomepageFlowFromRows((data ?? []) as ClientEventRow[], rangeDays)
 }
 

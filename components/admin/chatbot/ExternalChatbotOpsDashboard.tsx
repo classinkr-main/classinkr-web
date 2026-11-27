@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 
 import { adminFetchJsonCached } from "@/lib/admin-client"
+import { chatbotStatsAvailable, chatbotStatsRangeLabel } from "@/lib/admin/chatbot-stats-presentation"
 
 // 공개 챗봇 운영 대시보드 — CS 콘솔 외부 축의 첫 화면(/admin/chatbot).
 // 정본: docs/active/cs-admin-console-ia-2026-07-27.md §2 · §7.
@@ -28,6 +29,7 @@ import { adminFetchJsonCached } from "@/lib/admin-client"
 //    미해결 큐(/admin/docs?tab=gaps)에만 있다 — §7의 "진입점 단일화"를 유지한다.
 
 interface ChatbotStatsSummary {
+  range?: { from: string; to: string | null }
   totals: {
     questionCount: number
     unresolvedCount: number
@@ -37,6 +39,7 @@ interface ChatbotStatsSummary {
     avgMs: number | null
   }
   avgConfidence: number | null
+  channelHandoffsUnavailable?: boolean
   channelHandoffs: {
     total: number
     sent: number
@@ -180,17 +183,17 @@ export default function ExternalChatbotOpsDashboard() {
   const questionCount = totals.questionCount || 0
   const unresolvedRate = questionCount === 0 ? 0 : totals.unresolvedCount / questionCount
   const handoffRate = questionCount === 0 ? 0 : totals.handoffCount / questionCount
-  const statsReady = statsState === "loaded"
+  const statsReady = chatbotStatsAvailable(stats, statsState)
 
   // href = 그 숫자를 만든 화면. hint는 카드에 상시 노출한다 — hover에만 보이면
   // "카드가 이동인지"를 발견할 수 없어 가시성 개선이 되지 않는다.
   const metricCards = [
-    { key: "questions", icon: MessageSquare, label: "질문량", value: `${totals.questionCount}건`, href: "/admin/docs?tab=gaps&sub=patterns", hint: "질문 패턴" },
+    { key: "questions", icon: MessageSquare, label: "질문 이벤트", value: `${totals.questionCount}건`, href: "/admin/docs?tab=gaps&sub=patterns", hint: "질문 패턴" },
     { key: "unresolved", icon: AlertTriangle, label: "미해결률", value: `${totals.unresolvedCount}건 · ${pct(unresolvedRate)}`, href: "/admin/docs?tab=gaps&source=chatbot", hint: "미해결 큐" },
     { key: "handoff", icon: Headset, label: "상담 이관", value: `${totals.handoffCount}건 · ${pct(handoffRate)}`, href: "/admin/channel-talk", hint: "상담 Inbox" },
     { key: "latency", icon: Clock3, label: "응답 속도", value: ms(stats?.latency.avgMs), href: "/admin/docs?tab=quality", hint: "AI 품질 검수" },
     { key: "confidence", icon: Gauge, label: "평균 신뢰도", value: pct(stats?.avgConfidence), href: "/admin/docs?tab=quality", hint: "AI 품질 검수" },
-    { key: "channel", icon: Send, label: "채널톡 전송", value: `${stats?.channelHandoffs?.sent ?? 0}/${stats?.channelHandoffs?.total ?? 0}`, href: "/admin/channel-talk", hint: "상담 Inbox" },
+    { key: "channel", icon: Send, label: "채널톡 전송", value: (!stats || stats.warning || stats.channelHandoffsUnavailable !== false) ? "확인 필요" : `${stats.channelHandoffs.sent}/${stats.channelHandoffs.total}`, href: "/admin/channel-talk", hint: "상담 Inbox" },
   ]
 
   // 폭·거터를 CsConsoleNav의 기본 컨테이너(DEFAULT_CONTENT_CLASS)와 문자 그대로 맞춘다 —
@@ -207,7 +210,7 @@ export default function ExternalChatbotOpsDashboard() {
         <section className="mt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold">운영 지표</h2>
-            {statsState === "failed" ? (
+            {statsState !== "loading" && !statsReady ? (
               <button
                 type="button"
                 onClick={() => void retryStats()}
@@ -218,6 +221,12 @@ export default function ExternalChatbotOpsDashboard() {
               </button>
             ) : null}
           </div>
+          <p className="mt-2 text-[12px] leading-5 text-[#615D59]">
+            {chatbotStatsRangeLabel(stats?.range)}. 공개 챗봇 질문 횟수이며 방문자·대화방·CRM 문의 수와 다릅니다. Overview의 최근 7일과 기간을 맞춰 비교하세요.
+          </p>
+          <p className="mt-1 text-[12px] leading-5 text-[#615D59]">
+            응답 속도·신뢰도는 해당 기간 최근 최대 1,000개 응답 표본 기준입니다. 상담 이관은 답변 모드, 채널톡 전송은 별도 전송 기록입니다.
+          </p>
           {stats?.warning ? (
             <p className="mt-2 rounded-[12px] border border-[#B85C33]/20 bg-[#FBEAE2] px-3 py-2 text-[12px] text-[#B85C33]">
               {stats.warning}
@@ -243,7 +252,7 @@ export default function ExternalChatbotOpsDashboard() {
                     /* 로딩은 값 자리 스켈레톤, 실패만 "—" — 못 불러온 것을 0/빈값처럼 위장하지 않는다. */
                     <div className="mt-2.5 h-6 w-16 animate-pulse rounded-md bg-black/[0.06]" aria-hidden />
                   ) : (
-                    <p className="mt-2 text-lg font-bold tabular-nums text-[#615D59]">—</p>
+                    <p className="mt-2 text-lg font-bold tabular-nums text-[#615D59]">확인 필요</p>
                   )}
                   <p className="mt-1.5 flex items-center gap-0.5 text-[11px] text-[#1a1a1a]/35 transition-colors group-hover:text-[#084734]">
                     {card.hint}

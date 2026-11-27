@@ -152,6 +152,7 @@ export default function CrmActionRail({
   const [recentLoading, setRecentLoading] = useState(true)
   const [recentError, setRecentError] = useState<string | null>(null)
 
+  const taskActionInFlightRef = useRef(false)
   const taskSeq = useRef(0)
   const recentSeq = useRef(0)
 
@@ -215,6 +216,8 @@ export default function CrmActionRail({
   // 상태 전이는 명시 액션 API만 사용한다(complete/snooze) — 임의 상태 PATCH 금지.
   const runTaskAction = useCallback(
     async (task: CrmTaskRecord, action: "complete" | "snooze") => {
+      if (taskActionInFlightRef.current) return
+      taskActionInFlightRef.current = true
       setPendingTaskId(task.id)
       try {
         const response = await adminFetch(`${TASKS_URL}/${encodeURIComponent(task.id)}`, {
@@ -229,6 +232,7 @@ export default function CrmActionRail({
       } catch (error) {
         setTasksError(error instanceof Error ? error.message : "할 일 처리에 실패했습니다.")
       } finally {
+        taskActionInFlightRef.current = false
         setPendingTaskId(null)
       }
     },

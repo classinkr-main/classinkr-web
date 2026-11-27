@@ -7,6 +7,7 @@ import { getDocSitemapImages } from "@/lib/docs-structured-data"
 import { PRIVACY_EFFECTIVE } from "@/lib/legal/privacy-dates"
 import { getPublishedPostsForStaticSitemap } from "@/lib/repositories/blog"
 import { listCachedPublicEvents } from "@/lib/repositories/public-events"
+import { getPublishedLeadMagnets } from "@/lib/repositories/lead-magnets"
 import { getPublishedSeminars } from "@/lib/seminars/catalog"
 import { INTRO_CASES, getIntroCasePath } from "@/lib/introduction/content"
 import { SITE_URL } from "@/lib/seo"
@@ -99,10 +100,11 @@ function dedupeByUrl(entries: MetadataRoute.Sitemap): MetadataRoute.Sitemap {
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [publishedPosts, docsContent, publicEvents] = await Promise.all([
+  const [publishedPosts, docsContent, publicEvents, publishedMagnets] = await Promise.all([
     getPublishedPostsForStaticSitemap().catch(fallbackOnlyDuringBuild("published posts", [])),
     getDocsContent().catch(fallbackOnlyDuringBuild("docs content", null)),
     listCachedPublicEvents().catch(fallbackOnlyDuringBuild("public events", [])),
+    getPublishedLeadMagnets().catch(fallbackOnlyDuringBuild("published lead magnets", [])),
   ])
 
   const listedDocs = docsContent ? listListedDocsFromContent(docsContent) : []
@@ -167,8 +169,22 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.5,
   }))
 
+  // 원장용 수업 운영 진단표·체크리스트 등 리드 마그넷 자료 상세 페이지
+  const resourceEntries: MetadataRoute.Sitemap = publishedMagnets.map((magnet) => ({
+    url: toAbsoluteUrl(`/resources/${magnet.slug}`),
+    changeFrequency: "weekly",
+    priority: 0.8,
+  }))
+
   if (!docsContent) {
-    return dedupeByUrl([...staticEntries, ...blogEntries, ...eventEntries, ...seminarEntries, ...introCaseEntries])
+    return dedupeByUrl([
+      ...staticEntries,
+      ...blogEntries,
+      ...eventEntries,
+      ...seminarEntries,
+      ...introCaseEntries,
+      ...resourceEntries,
+    ])
   }
 
   // 공개 문서가 없는 주제 허브는 빈 페이지라 싣지 않는다(허브 쪽도 noindex — app/docs/[category]/page.tsx).
@@ -204,6 +220,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...eventEntries,
     ...seminarEntries,
     ...introCaseEntries,
+    ...resourceEntries,
     ...docsCategoryEntries,
     ...docsArticleEntries,
   ])

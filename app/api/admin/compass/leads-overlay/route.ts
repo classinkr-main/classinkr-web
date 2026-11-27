@@ -17,6 +17,8 @@ import { buildCompassOverlayByLeadId, buildCompassOverlayMap, type CompassOverla
 
 /** in(...) 목록이 길어지면 PostgREST URL이 터진다 — 나눠 던지고 합친다. */
 const KEY_CHUNK = 300
+// 전화 키 하나에 여러 리드가 붙을 수 있다. sync 서비스와 같은 보수적 상한 판정.
+const COMPASS_ROW_CAP = 1000
 /** 한 요청이 다룰 수 있는 키 상한. 실제 리드 규모(수천)를 덮으면서 폭주는 막는다. */
 const MAX_KEYS = 5_000
 
@@ -84,7 +86,7 @@ export async function POST(req: NextRequest) {
 
   // 한 덩어리라도 실패하면 전체를 down으로 본다 — 반쪽 오버레이를 "매칭 없음"처럼 그리면
   // 이미 콜이 돌고 있는 리드를 미접촉으로 오인한다.
-  const down = results.some((result) => result.down) || linkResult.down || linkedRows.down
+  const down = results.some((result) => result.down || result.rows.length >= COMPASS_ROW_CAP) || linkResult.down || linkedRows.down
   const rows: CompassLeadRow[] = down ? [] : results.flatMap((result) => result.rows)
   const overlay = buildCompassOverlayMap(rows)
   const byLeadId: CompassOverlayMap = down ? {} : buildCompassOverlayByLeadId(linkResult.links, linkedRows.rows)

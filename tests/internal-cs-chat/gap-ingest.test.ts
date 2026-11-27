@@ -34,6 +34,7 @@ vi.mock("@/lib/admin-auth", () => ({
 vi.mock("@/lib/repositories/internal-cs-chat", () => ({
   INTERNAL_CS_REGRESSION_OUTCOMES: ["not_evaluated", "pass", "needs_fix", "promoted", "excluded"],
   isInternalCsChatNotReadyError: vi.fn(() => false),
+  isInternalCsMessagePartialSaveError: vi.fn(() => false),
   reviewInternalCsMessage: mocks.reviewInternalCsMessage,
   getInternalCsConversation: mocks.getInternalCsConversation,
   createInternalCsMessage: mocks.createInternalCsMessage,
@@ -46,6 +47,7 @@ vi.mock("@/lib/internal-cs-chat/context", () => ({
 
 vi.mock("@/lib/internal-cs-chat/gemini", () => ({
   generateInternalCsAnswer: mocks.generateInternalCsAnswer,
+  selectInternalCsModelMode: () => "fast",
 }))
 
 import { ingestInternalCsGap } from "@/lib/internal-cs-chat/gap-ingest"

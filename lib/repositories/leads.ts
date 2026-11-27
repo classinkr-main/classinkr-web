@@ -1323,6 +1323,7 @@ export async function applyCompassLeadStatusSync(
     { ids: input.closedIds, to: "closed", from: "contacted" },
   ];
 
+  let syncError: CompassLeadStatusSyncError | undefined;
   try {
     steps: for (const step of steps) {
       for (const chunk of chunksOf(step.ids)) {
@@ -1334,10 +1335,20 @@ export async function applyCompassLeadStatusSync(
       }
     }
   } catch (error) {
-    throw new CompassLeadStatusSyncError(error instanceof Error ? error.message : String(error), result);
+    syncError = new CompassLeadStatusSyncError(error instanceof Error ? error.message : String(error), result);
+    throw syncError;
   } finally {
     // 중간에 실패·중단해도 이미 바뀐 행이 있으면 다음 읽기가 옛 상태를 보지 않게 한다.
-    if (result.contacted.length > 0 || result.closed.length > 0) invalidateLeadReadCaches();
+    if (result.contacted.length > 0 || result.closed.length > 0) {
+      try {
+        invalidateLeadReadCaches();
+      } catch {
+        // 캐시 예외가 이미 반영된 행과 앞선 쓰기 오류를 지우면 감사·보고가 누락된다.
+        // 원문 캐시 오류는 노출하지 않고 기존 partial 계약으로 보존한다.
+        if (syncError) syncError.message += "; 캐시 갱신 실패";
+        else throw new CompassLeadStatusSyncError("캐시 갱신 실패", result);
+      }
+    }
   }
   return result;
 }
@@ -1391,6 +1402,7 @@ export async function applyCompassLeadOwnerSync(
     else byOwner.set(owner, [leadId]);
   }
 
+  let syncError: CompassLeadOwnerSyncError | undefined;
   try {
     owners: for (const [to, ids] of byOwner) {
       for (let index = 0; index < ids.length; index += LEAD_ID_UPDATE_CHUNK) {
@@ -1410,9 +1422,19 @@ export async function applyCompassLeadOwnerSync(
       }
     }
   } catch (error) {
-    throw new CompassLeadOwnerSyncError(error instanceof Error ? error.message : String(error), result);
+    syncError = new CompassLeadOwnerSyncError(error instanceof Error ? error.message : String(error), result);
+    throw syncError;
   } finally {
-    if (result.assigned.length > 0) invalidateLeadReadCaches();
+    if (result.assigned.length > 0) {
+      try {
+        invalidateLeadReadCaches();
+      } catch {
+        // 캐시 예외가 이미 반영된 행과 앞선 쓰기 오류를 지우면 감사·보고가 누락된다.
+        // 원문 캐시 오류는 노출하지 않고 기존 partial 계약으로 보존한다.
+        if (syncError) syncError.message += "; 캐시 갱신 실패";
+        else throw new CompassLeadOwnerSyncError("캐시 갱신 실패", result);
+      }
+    }
   }
   return result;
 }

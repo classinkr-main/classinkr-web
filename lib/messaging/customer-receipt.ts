@@ -202,3 +202,65 @@ export async function sendCheckoutRequestReceipt(
     context: { source: "checkout_request", refId: receipt.requestId },
   })
 }
+
+export interface ContactInquiryReceipt {
+  leadId: string
+  phone: string
+  name?: string
+  topic?: string
+}
+
+/** 문의/상담/데모 신청 접수 확인 안내 (문자 / 알림톡). */
+export async function sendContactInquiryReceipt(
+  receipt: ContactInquiryReceipt
+): Promise<SendResult> {
+  const topic = receipt.topic?.trim() || "도입 및 견적 상담"
+  const namePart = receipt.name?.trim() ? `${receipt.name} 원장님/선생님, ` : ""
+
+  return sendReceipt({
+    templateEnvKey: "SOLAPI_TEMPLATE_CONTACT_INQUIRY",
+    to: receipt.phone,
+    smsText: [
+      "[클래스인] 상담 신청이 정상 접수되었습니다.",
+      `${namePart}신청해주신 '${topic}' 문의를 확인했습니다.`,
+      "담당자가 내용을 검토한 후 1영업일 이내에 연락드리겠습니다.",
+      "· 문의: 02-6958-8566 (목동 쇼룸)",
+    ].join("\n"),
+    variables: {
+      "#{이름}": receipt.name?.trim() || "고객",
+      "#{문의유형}": topic,
+    },
+    context: { source: "contact_inquiry", refId: receipt.leadId },
+  })
+}
+
+export interface ResourceDownloadReceipt {
+  leadId: string
+  phone: string
+  resourceTitle: string
+  resourceSlug: string
+}
+
+/** 자료(체크리스트/진단표) 신청 접수 확인 및 모바일 바로보기 링크 전달. */
+export async function sendResourceDownloadReceipt(
+  receipt: ResourceDownloadReceipt
+): Promise<SendResult> {
+  const viewUrl = `https://classin.co.kr/resources/${receipt.resourceSlug}`
+
+  return sendReceipt({
+    templateEnvKey: "SOLAPI_TEMPLATE_RESOURCE_DOWNLOAD",
+    to: receipt.phone,
+    smsText: [
+      "[클래스인] 요청하신 자료가 도착했습니다.",
+      `자료명: ${receipt.resourceTitle}`,
+      "모바일에서도 편하게 보실 수 있도록 바로보기 링크를 보내드립니다.",
+      `자료 바로보기: ${viewUrl}`,
+      "· 쇼룸 시연 및 파일럿 문의: 02-6958-8566",
+    ].join("\n"),
+    variables: {
+      "#{자료명}": receipt.resourceTitle,
+      "#{링크}": viewUrl,
+    },
+    context: { source: "resource_download", refId: receipt.leadId },
+  })
+}

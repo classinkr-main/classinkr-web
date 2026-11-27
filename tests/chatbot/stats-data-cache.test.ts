@@ -54,7 +54,7 @@ describe("getChatbotStats cache wiring", () => {
     // unstable_cache 가 하나라도 들어오면(2026-09-10 알림 라우트 승격이 실제로 그랬다)
     // 배선이 멀쩡한데도 깨졌다 — 남의 캐시 추가를 이 파일의 회귀로 오진하게 만드는 계약이다.
     const chatbotStats = unstableCacheCalls.filter((call) =>
-      call.keyParts.includes("chatbot-stats-v1")
+      call.keyParts.includes("chatbot-stats-v2-availability")
     )
     expect(chatbotStats).toHaveLength(1)
     expect(chatbotStats[0].options).toEqual({ revalidate: 60, tags: ["chatbot-stats"] })

@@ -31,6 +31,10 @@ export interface InternalCsKnowledgeSelection {
   recommendedTags: string[]
 }
 
+export function requiresInternalCsKnowledgeReview(entry: InternalCsCuratedKnowledgeEntry) {
+  return !entry.alwaysInclude && (entry.status === "conflicting_sources" || entry.status === "hq_confirmation_required")
+}
+
 const SOURCE_PRECEDENCE: InternalCsCuratedKnowledgeEntry = {
   id: "source-precedence",
   title: "정본 우선순위와 ZIP 반영 경계",

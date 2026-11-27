@@ -148,6 +148,7 @@ interface ChatbotStats {
   }
   answerModes: ChatbotDistributionItem[]
   categories: ChatbotDistributionItem[]
+  channelHandoffsUnavailable?: boolean
   channelHandoffs: {
     total: number
     sent: number
@@ -879,9 +880,9 @@ function QuestionPatternPanel({
         <Metric label="평균 신뢰도" value={pct(stats?.avgConfidence)} />
         <Metric
           label="채널톡 전송"
-          value={`${stats?.channelHandoffs?.sent ?? 0}/${stats?.channelHandoffs?.total ?? 0}`}
+          value={(!stats || stats.warning || stats.channelHandoffsUnavailable !== false) ? "확인 필요" : `${stats.channelHandoffs.sent}/${stats.channelHandoffs.total}`}
         />
-        <Metric label="전송 실패" value={`${stats?.channelHandoffs?.failed ?? 0}건`} />
+        <Metric label="전송 실패" value={(!stats || stats.warning || stats.channelHandoffsUnavailable !== false) ? "확인 필요" : `${stats.channelHandoffs.failed}건`} />
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">

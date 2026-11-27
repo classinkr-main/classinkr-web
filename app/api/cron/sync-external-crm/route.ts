@@ -3,6 +3,8 @@ import { after, NextRequest, NextResponse } from "next/server"
 import { checkCronAuth } from "@/lib/server/cron-auth"
 
 import { ADMIN_CRM_REVENUE_CACHE_TAG } from "@/lib/admin-crm-revenue"
+import { invalidateNeoCrmCustomersCache } from "@/lib/admin-crm-customers-neo"
+import { invalidateCrmRegionMapCache } from "@/lib/repositories/crm-region-map"
 import {
   notifyExternalCrmSyncOutcome,
   runExternalCrmSyncChain,
@@ -34,6 +36,11 @@ export async function GET(req: NextRequest) {
   }
   if (hasFreshExternalCrmSyncData(chain.sync)) {
     revalidateTag(ADMIN_CRM_REVENUE_CACHE_TAG, "max")
+  }
+  // Derived snapshots may refresh even when the raw sync was reused from cache.
+  if (chain.neoCustomerSnapshots) {
+    invalidateNeoCrmCustomersCache()
+    invalidateCrmRegionMapCache()
   }
   after(() => notifyExternalCrmSyncOutcome(chain, "cron"))
   return NextResponse.json(result, { status: getExternalCrmSyncHttpStatus(chain.sync) })

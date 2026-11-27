@@ -56,6 +56,8 @@ interface TrafficConversionPanelProps {
   }
   /** 리드 조회 실패로 전환 수치가 0으로 보이는 상태. 0건과 "모름"을 구분해 말한다. */
   leadConversionsUnavailable?: boolean
+  eventsUnavailable?: boolean
+  rangeDays?: number
   eventTotal: number
   eventRows: EventCountRow[]
   buttonRows: ButtonCountRow[]
@@ -119,6 +121,8 @@ export function TrafficConversionPanel({
   loading,
   metrics,
   leadConversionsUnavailable = false,
+  eventsUnavailable = false,
+  rangeDays,
   eventTotal,
   eventRows,
   buttonRows,
@@ -136,10 +140,10 @@ export function TrafficConversionPanel({
               전환 성과 / 계측 진단
             </h2>
             <p className="mt-1 text-[12px] leading-5 text-[#615D59]">
-              성과 지표를 먼저 보고, 원시 이벤트와 픽셀 상태는 필요할 때 점검합니다.
+              {rangeDays ? `집계 시각부터 직전 ${rangeDays}×24시간 기준입니다. 위 방문자 지표의 KST 날짜 구간과 다릅니다.` : "선택 기간의 행동과 저장된 리드를 구분해서 봅니다."}
             </p>
           </div>
-          <p className="text-[12px] font-medium tabular-nums text-[#615D59]">수집 이벤트 {eventTotal.toLocaleString("ko-KR")}건</p>
+          <p className="text-[12px] font-medium tabular-nums text-[#615D59]">수집 이벤트 {loading ? "집계 중" : eventsUnavailable ? "확인 필요" : `${eventTotal.toLocaleString("ko-KR")}건`}</p>
         </div>
 
         <div className="mt-4 flex gap-1" role="tablist" aria-label="전환 상세 보기">
@@ -195,12 +199,12 @@ export function TrafficConversionPanel({
                 <Metric
                   icon={<MousePointerClick aria-hidden="true" className="h-4 w-4" />}
                   label="CTA 클릭"
-                  value={`${metrics.cta.toLocaleString("ko-KR")}회`}
+                  value={eventsUnavailable ? "확인 필요" : `${metrics.cta.toLocaleString("ko-KR")}회`}
                   detail="click_cta 이벤트 · 분석 동의한 방문자만"
                 />
                 <Metric
                   icon={<Users aria-hidden="true" className="h-4 w-4" />}
-                  label="홈페이지 상담 신청"
+                  label="홈페이지 신규 리드"
                   value={
                     leadConversionsUnavailable
                       ? "—"
@@ -209,14 +213,14 @@ export function TrafficConversionPanel({
                   detail={
                     leadConversionsUnavailable
                       ? "리드 조회 실패 — 수치를 신뢰할 수 없음"
-                      : `저장된 리드 기준 · 뉴스레터 ${metrics.newsletter.toLocaleString("ko-KR")}건`
+                      : `신규 저장 기준 · 재문의·Compass 합산 아님 · 뉴스레터 ${metrics.newsletter.toLocaleString("ko-KR")}건`
                   }
                 />
                 <Metric
                   icon={<Download aria-hidden="true" className="h-4 w-4" />}
                   label="자료 다운로드"
-                  value={`${metrics.download.toLocaleString("ko-KR")}회`}
-                  detail="download_materials 이벤트 · 분석 동의한 방문자만"
+                  value={eventsUnavailable ? "확인 필요" : `${metrics.download.toLocaleString("ko-KR")}회`}
+                  detail="다운로드 클릭 이벤트 · 실제 파일 수신 완료·자료 신청 수와 다름 · 분석 동의 기준"
                 />
               </div>
 
@@ -255,7 +259,7 @@ export function TrafficConversionPanel({
                   </ol>
                 ) : (
                   <p className="rounded-xl bg-[#FAFAF8] px-4 py-8 text-center text-[13px] text-[#615D59]">
-                    아직 CTA 버튼 데이터가 없습니다.
+                    {eventsUnavailable ? "CTA 집계를 불러오지 못했습니다." : "아직 CTA 버튼 데이터가 없습니다."}
                   </p>
                 )}
               </div>
@@ -287,7 +291,7 @@ export function TrafficConversionPanel({
               </div>
             ) : (
               <p className="rounded-xl bg-[#FAFAF8] px-4 py-8 text-center text-[13px] text-[#615D59]">
-                수집된 이벤트가 없습니다.
+                {loading ? "이벤트 집계 중입니다." : eventsUnavailable ? "이벤트 집계를 불러오지 못했습니다." : "수집된 이벤트가 없습니다."}
               </p>
             )}
           </div>

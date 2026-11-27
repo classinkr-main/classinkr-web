@@ -128,9 +128,8 @@ const NAV_PRESET_KEYS: readonly NavPresetKey[] = [
  * 상시(10): Overview · 캘린더 · KR Team · 매출 장부 · CRM · 견적·문서 · 하드웨어 재고 · CS 콘솔 · 마케팅 · 콘텐츠.
  *   시안 스위치(NEXT_PUBLIC_ADMIN_AI_PREVIEW=1, lib/admin-ai/preview.ts)를 켜면 Overview 바로 아래
  *   AI 올인원이 더해져 11 — 꺼져 있으면(기본, 기획 D13) ADMIN_NAV 에도 이 목록에도 없다.
- * 기타(6 자리): 마케팅·분석 3(캠페인 관리 · 자료 퍼널 · Analytics) + 시스템 3
- *          (운영 상태 · 설정 · 개발 도구). 이 중 운영 상태 1개는 기본 숨김(DEFAULT_HIDDEN_HREFS)이라
- *          처음 보이는 기타는 5개다. (마케팅 프로젝트는 2026-10 캠페인 관리의 탭이 되며 자리에서 빠졌다.)
+ * 기타: 마케팅·분석(캠페인 관리 · 자료 퍼널 · Analytics) + 시스템(운영 상태 · 설정 · 요청 · 개발 도구).
+ * 운영 상태는 기본 숨김(DEFAULT_HIDDEN_HREFS)이다.
  *
  * 견적·문서와 CS 콘솔을 상시에 남긴 이유 — 견적은 하드웨어 재고와 한 흐름(견적 산출물 →
  * 재고 검증)이라 떼면 둘 다 나빠지고, CS 콘솔은 가이드 문서·내부 CS 를 품은 **유일한 CS

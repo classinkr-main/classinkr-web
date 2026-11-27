@@ -209,6 +209,8 @@ export interface GenerateResponse {
   result: {
     mode: "fast" | "deep"
     model: string | null
+    origin: "model" | "deterministic"
+    retrievalMode?: "keyword_only" | "standard"
     fallbackUsed: boolean
     userMessageSaved: boolean
     assistantMessageSaved: boolean

@@ -165,6 +165,11 @@ export default function CrmCustomerPicker({ label, linkedId, onPick, onFreeText,
 
   const onInputKey = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.nativeEvent.isComposing) {
+        // Candidate navigation/confirmation belongs to the IME, not customer selection.
+        if (["Enter", "Escape", "ArrowDown", "ArrowUp"].includes(event.key)) event.stopPropagation()
+        return
+      }
       if (event.key === "ArrowDown") {
         event.preventDefault()
         if (!open) {

@@ -9,6 +9,8 @@ import {
   ExternalLink,
 } from "lucide-react"
 import { TrackedLink } from "@/components/TrackedLink"
+import { JsonLd } from "@/components/seo/JsonLd"
+import { createBreadcrumbJsonLd, createPublicMetadata, createWebPageJsonLd, SITE_URL } from "@/lib/seo"
 import {
   getLeadMagnetCategoryLabel,
   getLeadMagnetItemCount,
@@ -60,11 +62,19 @@ export async function generateMetadata({ params }: ResourcePageProps): Promise<M
   if (!magnet || !magnet.published) {
     return { title: "자료를 찾을 수 없습니다", robots: { index: false, follow: false } }
   }
-  return {
-    title: `${magnet.title} | Classin 자료`,
+  return createPublicMetadata({
+    title: magnet.title,
     description: magnet.summary,
-    robots: { index: false, follow: false },
-  }
+    path: `/resources/${magnet.slug}`,
+    keywords: [
+      magnet.title,
+      getLeadMagnetCategoryLabel(magnet.category),
+      "학원 전자칠판",
+      "학원 수업 운영",
+      "클래스인",
+      "Classin 자료",
+    ],
+  })
 }
 
 export default async function ResourcePage({ params }: ResourcePageProps) {
@@ -495,6 +505,36 @@ export default async function ResourcePage({ params }: ResourcePageProps) {
 
   return (
     <div className="min-h-screen bg-[#FAFAF8] text-[#111110]">
+      <JsonLd
+        data={[
+          createWebPageJsonLd({
+            path: `/resources/${magnet.slug}`,
+            name: `${magnet.title} | Classin 자료`,
+            description: magnet.summary,
+          }),
+          createBreadcrumbJsonLd([
+            { name: "홈", path: "/" },
+            { name: "자료실", path: "/resources" },
+            { name: magnet.title, path: `/resources/${magnet.slug}` },
+          ]),
+          {
+            "@context": "https://schema.org",
+            "@type": "Article",
+            headline: magnet.title,
+            description: magnet.summary,
+            inLanguage: "ko-KR",
+            mainEntityOfPage: {
+              "@type": "WebPage",
+              "@id": `${SITE_URL}/resources/${magnet.slug}`,
+            },
+            publisher: {
+              "@type": "Organization",
+              name: "Classin",
+              url: SITE_URL,
+            },
+          },
+        ]}
+      />
       <ResourceViewTracker leadMagnet={magnet} />
 
       {/* ── HERO (warm) ─────────────────────────────────── */}

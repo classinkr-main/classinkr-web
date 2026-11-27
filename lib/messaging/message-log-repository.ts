@@ -53,11 +53,15 @@ export async function insertMessageLogs(
     context: r.context ?? {},
   }))
 
-  const { data, error } = await sb().from("message_logs").insert(payload).select("id")
-  if (error) {
-    return { inserted: 0, error: error.message }
+  try {
+    const { data, error } = await sb().from("message_logs").insert(payload).select("id")
+    if (error) {
+      return { inserted: 0, error: error.message }
+    }
+    return { inserted: data?.length ?? 0 }
+  } catch (err) {
+    return { inserted: 0, error: err instanceof Error ? err.message : String(err) }
   }
-  return { inserted: data?.length ?? 0 }
 }
 
 export interface ListMessageLogsParams {

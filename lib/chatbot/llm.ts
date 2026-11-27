@@ -9,6 +9,7 @@
 
 import "server-only"
 
+import { getVertexGenerateRequest } from "@/lib/server/vertex-ai"
 import {
   CLASSIN_POSITIONING,
   getClassinChatbotReferenceContext,
@@ -72,6 +73,12 @@ function resolveModel(tier: ChatbotModelTier = "basic") {
 // 티어별 프라이머리 + 에러 폴백 모델 체인. 프라이머리 호출이 실패하면 안정 모델로 자동 폴백한다.
 // 기본값과 fallback이 같으면 한 번만 호출한다.
 function resolveModelChain(tier: ChatbotModelTier): string[] {
+  // An explicit Vertex model is isolated from the shared Developer API settings
+  // and is not silently replaced with a different model after a failure.
+  if ((process.env.CHATBOT_GENERATION_PROVIDER?.trim() || "gemini") === "vertex") {
+    const vertexModel = process.env.CHATBOT_VERTEX_MODEL?.trim()
+    if (vertexModel) return [vertexModel]
+  }
   const primary = resolveModel(tier)
   const fallback = tier === "reasoning" || tier === "advanced" ? DEEP_FALLBACK_MODEL : FAST_FALLBACK_MODEL
   return Array.from(new Set([primary, fallback]))
@@ -79,6 +86,27 @@ function resolveModelChain(tier: ChatbotModelTier): string[] {
 
 function getGeminiApiKey() {
   return process.env.GEMINI_API_KEY?.trim() || null
+}
+
+// Generation may use Vertex independently; RAG embeddings stay on their existing provider.
+function hasGenerationProvider() {
+  const provider = process.env.CHATBOT_GENERATION_PROVIDER?.trim() || "gemini"
+  return provider !== "gemini" || Boolean(getGeminiApiKey())
+}
+
+async function generationRequest(model: string, streaming: boolean, signal: AbortSignal) {
+  const provider = process.env.CHATBOT_GENERATION_PROVIDER?.trim() || "gemini"
+  if (provider === "vertex") {
+    return getVertexGenerateRequest(model, streaming, signal)
+  }
+  if (provider !== "gemini") throw new Error("Unknown chatbot generation provider")
+  const apiKey = getGeminiApiKey()
+  if (!apiKey) throw new Error("Gemini API key not configured")
+  const method = streaming ? "streamGenerateContent?alt=sse&" : "generateContent?"
+  return {
+    url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:${method}key=${apiKey}`,
+    headers: { "Content-Type": "application/json" },
+  }
 }
 
 const BASE_SYSTEM_INSTRUCTION = [
@@ -259,7 +287,7 @@ function buildGenerationConfig(model: string, temperature: number) {
 
   if (lowerModel.startsWith("gemini-4") || lowerModel.startsWith("gemini-3")) {
     generationConfig.thinkingConfig = {
-      thinkingLevel: lowerModel.includes("pro") ? "low" : "minimal",
+      thinkingLevel: lowerModel.startsWith("gemini-4") || lowerModel.startsWith("gemini-3.8") || lowerModel.startsWith("gemini-3.7") || lowerModel.includes("pro") ? "low" : "minimal",
     }
   } else if (lowerModel.startsWith("gemini-2.5-flash")) {
     generationConfig.thinkingConfig = { thinkingBudget: 0 }
@@ -294,8 +322,7 @@ async function requestGeminiContent({
   tier: ChatbotModelTier
   temperature: number
 }) {
-  const apiKey = getGeminiApiKey()
-  if (!apiKey) return null
+  if (!hasGenerationProvider()) return null
 
   const models = resolveModelChain(tier)
 
@@ -305,11 +332,12 @@ async function requestGeminiContent({
     const timeout = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS)
 
     try {
+      const request = await generationRequest(model, false, controller.signal)
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        request.url,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: request.headers,
           signal: controller.signal,
           body: buildGeminiBody(model, systemInstruction, contents, temperature),
         }
@@ -366,7 +394,7 @@ export async function generateGeminiAnswer({
   tier = "basic",
   history,
 }: GenerateArgs): Promise<string | null> {
-  if (!getGeminiApiKey() || sources.length === 0 || !question.trim()) {
+  if (!hasGenerationProvider() || sources.length === 0 || !question.trim()) {
     return null
   }
 
@@ -397,7 +425,7 @@ export async function generateGeminiFinalAnswer({
   tier = "basic",
   history,
 }: FinalGenerateArgs): Promise<string | null> {
-  if (!getGeminiApiKey() || !question.trim()) return null
+  if (!hasGenerationProvider() || !question.trim()) return null
 
   const context = formatInternalContext(sources)
   const prompt = [
@@ -452,8 +480,7 @@ async function* streamGeminiContent({
   tier: ChatbotModelTier
   temperature: number
 }): AsyncGenerator<string> {
-  const apiKey = getGeminiApiKey()
-  if (!apiKey) return
+  if (!hasGenerationProvider()) return
 
   for (const model of resolveModelChain(tier)) {
     const controller = new AbortController()
@@ -461,11 +488,12 @@ async function* streamGeminiContent({
     let emittedAny = false
 
     try {
+      const request = await generationRequest(model, true, controller.signal)
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${apiKey}`,
+        request.url,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: request.headers,
           signal: controller.signal,
           body: buildGeminiBody(model, systemInstruction, contents, temperature),
         }
@@ -541,7 +569,7 @@ export async function* streamGeminiFinalAnswer({
   tier = "basic",
   history,
 }: FinalGenerateArgs): AsyncGenerator<string> {
-  if (!getGeminiApiKey() || !question.trim()) return
+  if (!hasGenerationProvider() || !question.trim()) return
 
   const context = formatInternalContext(sources)
   const prompt = [
@@ -585,7 +613,7 @@ export async function generateGeminiInferredAnswer({
   tier = "basic",
   history,
 }: InferredGenerateArgs): Promise<string | null> {
-  if (!getGeminiApiKey() || !question.trim()) return null
+  if (!hasGenerationProvider() || !question.trim()) return null
 
   const prompt = [
     `분류: ${category}`,

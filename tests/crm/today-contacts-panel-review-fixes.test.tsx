@@ -204,11 +204,13 @@ describe("강등 응답(Home 필수 원천 일부 실패)은 요청 캐시에 �
     expect(panel).toContain("dropDegradedTodayContacts(url, getCachedAdminJson<CrmTodayContacts>(url, { cacheKey: url }))")
     expect(panel).toContain("dropDegradedTodayContacts(url, fresh)")
     // 최신 요청이 아니어도(캐시 쓰기는 이미 일어났다) 지운다 — isLatest 확인보다 앞
-    const fetchAt = panel.indexOf("const next = await adminFetchJsonCached<CrmTodayContacts>(")
+    const fetchAt = panel.indexOf("const result = await adminFetchJsonCachedWithMeta<CrmTodayContacts>(")
+    const dataAt = panel.indexOf("const next = result.data", fetchAt)
     const dropNext = panel.indexOf("dropDegradedTodayContacts(url, next)")
     const latestCheck = panel.indexOf("if (!isLatest()) return", fetchAt)
     expect(fetchAt).toBeGreaterThan(-1)
-    expect(dropNext).toBeGreaterThan(fetchAt)
+    expect(dataAt).toBeGreaterThan(fetchAt)
+    expect(dropNext).toBeGreaterThan(dataAt)
     expect(dropNext).toBeLessThan(latestCheck)
     // 캐시 키는 조회 URL(force 쿼리 없는 값) — adminFetchJsonCached 의 cacheKey 와 같다
     expect(panel).toContain("cacheKey: url,")

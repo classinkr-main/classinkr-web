@@ -25,9 +25,9 @@ export function contactCopyFeedback(state: ContactCopyState) {
   }
   if (state === "failed") {
     return {
-      title: "복사 실패 — 번호를 선택했습니다. 직접 복사하세요",
+      title: "복사 실패 — 번호를 선택해 직접 복사하세요",
       inline: "복사 실패",
-      announce: "연락처 복사에 실패했습니다. 번호를 선택했으니 직접 복사하세요.",
+      announce: "연락처 복사에 실패했습니다. 번호를 선택해 직접 복사하세요.",
     }
   }
   return { title: "클릭하여 복사", inline: null, announce: "" }

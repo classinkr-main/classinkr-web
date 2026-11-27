@@ -70,10 +70,10 @@ async function embedConsultationQuery(question: string): Promise<number[] | null
 
   try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${EMBED_MODEL}:embedContent?key=${apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${EMBED_MODEL}:embedContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         signal: controller.signal,
         body: JSON.stringify({
           model: `models/${EMBED_MODEL}`,
@@ -91,12 +91,9 @@ async function embedConsultationQuery(question: string): Promise<number[] | null
     const data = (await res.json()) as { embedding?: { values?: number[] } }
     const values = data.embedding?.values
     return Array.isArray(values) && values.length > 0 ? values : null
-  } catch (error) {
+  } catch {
     // 네트워크 예외와 2초 abort 모두 여기로 온다. 키/입력 부재(위 조기 return)는 조용히 둔다.
-    console.warn(
-      "[internal-cs] consultation search embed error:",
-      error instanceof Error ? error.message : error
-    )
+    console.warn("[internal-cs] consultation search embed error")
     return null
   } finally {
     clearTimeout(timeout)
@@ -133,7 +130,7 @@ async function runSearch(question: string, limit: number): Promise<ConsultationE
   })
 
   if (error) {
-    console.warn("[internal-cs] consultation search failed:", error.message)
+    console.warn("[internal-cs] consultation search failed")
     return []
   }
 
@@ -170,12 +167,9 @@ export async function searchConsultationEvidence(
       }, SEARCH_TIMEOUT_MS)
     })
     return await Promise.race([
-      runSearch(question, limit).catch((error) => {
+      runSearch(question, limit).catch(() => {
         // 삼키기 전에 남긴다(never-throw 계약은 유지).
-        console.warn(
-          "[internal-cs] consultation search error:",
-          error instanceof Error ? error.message : error
-        )
+        console.warn("[internal-cs] consultation search error")
         return [] as ConsultationEvidence[]
       }),
       timeout,

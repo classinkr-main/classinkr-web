@@ -1,0 +1,18 @@
+import {readFileSync} from 'node:fs'
+import {runInNewContext} from 'node:vm'
+import ts from 'typescript'
+import {describe,it,expect,vi} from 'vitest'
+const path='app/contact/page.tsx',source=ts.createSourceFile(path,readFileSync(path,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let code='',filterCode='';(function walk(n:ts.Node){if(ts.isVariableDeclaration(n)&&n.name.getText(source)==='handleSubmit'&&n.initializer)code=ts.transpileModule(`(${n.initializer.getText(source)})`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;if(ts.isVariableDeclaration(n)&&n.name.getText(source)==='availableEvents'&&n.initializer&&ts.isCallExpression(n.initializer))filterCode=ts.transpileModule(`(${n.initializer.arguments[0].getText(source)})`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;ts.forEachChild(n,walk)})(source)
+function harness(slug:string,events:unknown[],available:unknown[]){const actualAvailable=runInNewContext(filterCode,{events,eventPickerCategory:slug==='wrong-category'?'웨비나':null})();expect(actualAvailable).toEqual(available);const send=vi.fn().mockResolvedValue({stored:true}),error=vi.fn(),noop=()=>{};const ctx={setLoading:noop,setError:error,setNotice:noop,setPhoneError:noop,setErrorField:noop,FormData:class{get(){return '행사 신청'}},topic:'행사 신청',EVENT_CONTACT_TOPICS:new Set(['행사 신청']),events,eventSlug:slug,eventsLoaded:true,eventsError:'',availableEvents:actualAvailable,focusField:noop,submitLead:send,getPhoneValidationMessage:()=>'',phone:'synthetic',privacyConsent:true,adConsent:{},isAdConsentGiven:()=>false,leadMagnet:'',trackLeadSubmitted:vi.fn(),toast:{success:vi.fn()},setSubmitted:vi.fn()};return{send,error,ctx,run:()=>runInNewContext(code,ctx)({preventDefault:noop,currentTarget:{}})}}
+describe('contact event selection eligibility',()=>{
+ it.each(['closed','unknown','wrong-category'])('does not submit ineligible prefilled %s slug',async(slug)=>{const h=harness(slug,slug==='unknown'?[]:[{slug,title:'Not selectable',status:slug==='closed'?'마감':'예정',category:'오프라인 행사'}],[]);await h.run();expect(h.send).not.toHaveBeenCalled();expect(h.error).toHaveBeenLastCalledWith(expect.stringContaining('다시'))})
+ it('keeps generic inquiry with no slug when valid catalog is empty',async()=>{const h=harness('',[],[]);await h.run();expect(h.send).toHaveBeenCalledTimes(1);expect(h.send.mock.calls[0][0].eventSlug).toBeUndefined()})
+ it('preserves selectable event identity',async()=>{const row={slug:'valid',title:'Valid',status:'예정'};const h=harness('valid',[row],[row]);await h.run();expect(h.send.mock.calls[0][0].eventSlug).toBe('valid')})
+})
+
+describe('contact acknowledgment boundary',()=>{
+ it.each(['tracking','toast'])('retains existing success state after %s failure',async(kind)=>{const h=harness('',[],[]);const error=Error('synthetic postprocessing');if(kind==='tracking')h.ctx.trackLeadSubmitted.mockImplementation(()=>{throw error});else h.ctx.toast.success.mockImplementation(()=>{throw error});await h.run();expect(h.ctx.setSubmitted).toHaveBeenLastCalledWith(true);expect(h.error).not.toHaveBeenCalledWith(error.message)})
+ it('does not claim acceptance when submitLead rejects',async()=>{const h=harness('',[],[]);h.send.mockRejectedValue(Error('synthetic rejection'));await h.run();expect(h.ctx.setSubmitted).not.toHaveBeenCalledWith(true)})
+})
+
+it('preserves stored:false feedback semantics without claiming a new stored record',async()=>{const h=harness('',[],[]);h.send.mockResolvedValue({stored:false});await h.run();expect(h.ctx.setSubmitted).toHaveBeenLastCalledWith(true);expect(h.ctx.trackLeadSubmitted).toHaveBeenCalledWith(expect.objectContaining({stored:false}))})

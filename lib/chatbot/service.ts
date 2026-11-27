@@ -7,6 +7,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { CHATBOT_STATS_CACHE_TAG, DOC_GAP_BACKLOG_CACHE_TAG } from "@/lib/chatbot/cache-tags"
 import { getDocPath, listDocs, type DocArticle } from "@/lib/docs"
 import { getDocsContent } from "@/lib/docs-content"
+import { embedVertexDocsQuery } from "@/lib/chatbot/vertex-docs-embedding"
 import { CLASSIN_POSITIONING } from "@/lib/classin-positioning"
 import {
   classifyChatbotQuestion,
@@ -68,7 +69,7 @@ const DEFAULT_FINAL_ANSWER_TIMEOUT_MS = 6_000
 const DEFAULT_FINAL_ANSWER_STREAM_TIMEOUT_MS = 8_000
 const RETRIEVAL_CACHE_TTL_MS = 5 * 60 * 1000
 const RETRIEVAL_CACHE_MAX = 200
-const RETRIEVAL_CACHE_VERSION = "rag-rerank-20260629-v5"
+const RETRIEVAL_CACHE_VERSION = "rag-rerank-20260629-v6"
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const CHAT_SESSION_CHANNELS = new Set(["web", "admin_preview", "partner_portal", "manual_import"])
 const PROGRESSIVE_MODEL_TIERS: ChatbotModelTier[] = ["basic", "reasoning", "advanced"]
@@ -260,15 +261,23 @@ function buildRetrievalQueryText(question: NormalizedQuestion) {
 // 캐시 키에 scope 로 반영해 internal 결과가 공개 캐시로 절대 새지 않게 격리한다.
 export interface RetrievalOptions {
   includeInternalDocs?: boolean
+  keywordOnly?: boolean
 }
 
 function retrievalScope(options: RetrievalOptions | undefined) {
   return options?.includeInternalDocs ? "internal" : "public"
 }
 
+function docsRetrievalProvider() {
+  const configured = process.env.CHATBOT_DOCS_EMBEDDING_PROVIDER?.trim() || "gemini"
+  return configured === "gemini" || configured === "vertex" || configured === "disabled"
+    ? configured
+    : "invalid"
+}
+
 function getRetrievalCacheKey(question: NormalizedQuestion, options?: RetrievalOptions) {
   const backend = hasSupabaseServerEnv() ? "supabase" : "static"
-  return `${RETRIEVAL_CACHE_VERSION}:${backend}:${retrievalScope(options)}:${buildRetrievalQueryText(question).toLowerCase()}`
+  return `${RETRIEVAL_CACHE_VERSION}:${backend}:${retrievalScope(options)}:${options?.keywordOnly ? "disabled" : docsRetrievalProvider()}:${buildRetrievalQueryText(question).toLowerCase()}`
 }
 
 function getCachedRetrieval(
@@ -319,14 +328,14 @@ interface CachedAnswerEntry {
   warning?: string
 }
 
-const ANSWER_CACHE_VERSION = "answer-20260629-v6"
+const ANSWER_CACHE_VERSION = "answer-20260629-v7"
 const ANSWER_CACHE_TTL_MS = 5 * 60 * 1000
 const ANSWER_CACHE_MAX = 200
 const answerCache = new Map<string, { expiresAt: number; value: CachedAnswerEntry }>()
 
 function getAnswerCacheKey(question: NormalizedQuestion, options?: RetrievalOptions) {
   const backend = hasSupabaseServerEnv() ? "supabase" : "static"
-  return `${ANSWER_CACHE_VERSION}:${backend}:${retrievalScope(options)}:${buildRetrievalQueryText(question).toLowerCase()}`
+  return `${ANSWER_CACHE_VERSION}:${backend}:${retrievalScope(options)}:${options?.keywordOnly ? "disabled" : docsRetrievalProvider()}:${buildRetrievalQueryText(question).toLowerCase()}`
 }
 
 function cloneCachedAnswer(value: CachedAnswerEntry): CachedAnswerEntry {
@@ -1958,6 +1967,8 @@ async function keywordSearchSupabaseSources(
           ? row.docs_articles[0]
           : row.docs_articles
         if (!article) return null
+        const visibility = resolveMatchChunkVisibility({ metadata: row.metadata, category_id: article.category_id })
+        if (!options?.includeInternalDocs && visibility === "internal") return null
 
         const source: Omit<ChatbotSource, "score"> = {
           articleId: article.id,
@@ -1967,6 +1978,7 @@ async function keywordSearchSupabaseSources(
           urlPath: article.canonical_path ?? `/docs/${article.category_id}/${article.slug}`,
           category: getSourceCategoryFromDocCategory(article.category_id),
           excerpt: compactText(row.content),
+          ...(visibility ? { visibility } : {}),
         }
 
         return {
@@ -2029,18 +2041,19 @@ export function resolveMatchChunkVisibility(
 async function vectorSearchSupabaseSources(
   question: NormalizedQuestion,
   embedding: number[],
-  options?: RetrievalOptions
+  options?: RetrievalOptions,
+  provider: "gemini" | "vertex" = "gemini",
 ): Promise<ChatbotSource[]> {
   if (!hasSupabaseServerEnv()) return []
 
   try {
     const supabase = createSupabaseAdminClient()
-    const { data, error } = await supabase.rpc("match_docs_ai_chunks", {
+    const { data, error } = await supabase.rpc(provider === "vertex" ? "match_docs_vertex_chunks" : "match_docs_ai_chunks", {
       // pgvector 컬럼/인자는 "[..]" 문자열로 넘긴다 (배열 직접 전달 시 Postgres 배열로 직렬화돼 거부됨).
       query_embedding: JSON.stringify(embedding),
       match_count: VECTOR_MATCH_COUNT,
       // 공개 경로는 include_internal 을 아예 넘기지 않는다(RPC 기본 false = 기존과 동일). 내부 코파일럿만 true.
-      ...(options?.includeInternalDocs ? { include_internal: true } : {}),
+      ...(provider === "gemini" && options?.includeInternalDocs ? { include_internal: true } : {}),
     })
 
     if (error) {
@@ -2050,6 +2063,7 @@ async function vectorSearchSupabaseSources(
 
     const sources = ((data ?? []) as MatchChunkRow[])
       .filter((row) => row.similarity >= VECTOR_SIMILARITY_FLOOR)
+      .filter((row) => options?.includeInternalDocs || resolveMatchChunkVisibility(row) !== "internal")
       .map((row) => {
         const visibility = resolveMatchChunkVisibility(row)
         return {
@@ -2088,7 +2102,7 @@ async function clientVectorSearchSupabaseSources(embedding: number[]): Promise<C
     const { data, error } = await supabase
       .from("docs_ai_chunks")
       .select(
-        "id, article_id, heading, content, embedding, docs_articles!inner(id, category_id, slug, title, description, canonical_path, status, visibility, noindex)"
+        "id, article_id, heading, content, embedding, metadata, docs_articles!inner(id, category_id, slug, title, description, canonical_path, status, visibility, noindex)"
       )
       .eq("docs_articles.status", "published")
       .in("docs_articles.visibility", ["public", "unlisted"])
@@ -2101,9 +2115,15 @@ async function clientVectorSearchSupabaseSources(embedding: number[]): Promise<C
       return []
     }
 
+    const publicRows = ((data ?? []) as Array<VectorFallbackChunkRow & { metadata: Record<string, unknown> | null }>)
+      .filter((row) => {
+        const article = Array.isArray(row.docs_articles) ? row.docs_articles[0] : row.docs_articles
+        return article && resolveMatchChunkVisibility({ metadata: row.metadata, category_id: article.category_id }) !== "internal"
+      })
+
     return buildClientVectorSources(
       embedding,
-      (data ?? []) as VectorFallbackChunkRow[],
+      publicRows,
       {
         maxSources: MAX_RETRIEVAL_CANDIDATES,
         similarityFloor: CLIENT_VECTOR_SIMILARITY_FLOOR,
@@ -2125,9 +2145,16 @@ async function searchSupabaseSources(
   options?: RetrievalOptions
 ): Promise<ChatbotSource[]> {
   const keywordPromise = keywordSearchSupabaseSources(question, options)
-  const embedding = await embedText(buildRetrievalQueryText(question), "RETRIEVAL_QUERY")
+  const provider = options?.keywordOnly ? "disabled" : docsRetrievalProvider()
+  // Disabled or invalid configuration uses keyword search only. The Vertex index
+  // is public only, so internal retrieval never sends an internal query to it.
+  const embedding = provider === "gemini"
+    ? await embedText(buildRetrievalQueryText(question), "RETRIEVAL_QUERY")
+    : provider === "vertex" && !options?.includeInternalDocs && hasSupabaseServerEnv()
+      ? await embedVertexDocsQuery(buildRetrievalQueryText(question))
+      : null
   const vectorSources = embedding
-    ? await vectorSearchSupabaseSources(question, embedding, options)
+    ? await vectorSearchSupabaseSources(question, embedding, options, provider === "vertex" ? "vertex" : "gemini")
     : []
   const keywordSources = await keywordPromise
   const combined = selectDiverseSources(
@@ -2136,7 +2163,7 @@ async function searchSupabaseSources(
 
   if (combined.length > 0) return combined
 
-  if (!embedding) return []
+  if (!embedding || provider !== "gemini") return []
 
   return selectDiverseSources(
     rerankSources(question, await clientVectorSearchSupabaseSources(embedding))
@@ -3579,6 +3606,7 @@ interface BuildChatbotCoreOptions {
   generateAnswer?: boolean
   // 내부 CS 코파일럿 전용(계약 6). 공개 경로는 절대 true 를 넘기지 않는다 — 검색/답변 캐시가 scope 로 격리된다.
   includeInternalDocs?: boolean
+  keywordOnly?: boolean
 }
 
 function determineModelTier(): ChatbotModelTier {
@@ -4740,12 +4768,13 @@ export async function handleChatbotQuery(
  */
 export async function evaluateChatbotQuery(
   message: string,
-  options: { generateAnswer?: boolean; includeInternalDocs?: boolean } = {}
+  options: { generateAnswer?: boolean; includeInternalDocs?: boolean; keywordOnly?: boolean } = {}
 ): Promise<ChatbotQueryResponse & { detectedCategory: string; detectedIntent: ChatbotIntent }> {
   const core = await buildChatbotCore(message, {
     generateAnswer: options.generateAnswer,
     // 내부 CS 코파일럿(context.ts, T2)만 true 를 넘긴다 — 공개 챗봇 경로는 이 옵션을 쓰지 않는다(계약 6).
     includeInternalDocs: options.includeInternalDocs,
+    keywordOnly: options.keywordOnly,
   })
   return {
     ...core.response,
@@ -5261,6 +5290,7 @@ async function computeChatbotStats(from: string, to: string | undefined) {
       answerModes: [],
       categories: [],
       channelHandoffs: summarizeChannelHandoffs([]),
+      channelHandoffsUnavailable: true,
       avgConfidence: null,
       warning: "Supabase 환경변수가 없어 챗봇 통계를 조회하지 않았습니다.",
     }
@@ -5305,6 +5335,7 @@ async function computeChatbotStats(from: string, to: string | undefined) {
   const rows = (dailyRows ?? []) as DailyStatsRow[]
   const answerEventRows = (answerRows ?? []) as AnswerEventStatsRow[]
   let handoffRows: ChannelHandoffStatsRow[] = []
+  let channelHandoffsUnavailable = false
 
   try {
     let handoffQuery = supabase
@@ -5320,6 +5351,7 @@ async function computeChatbotStats(from: string, to: string | undefined) {
     if (error) throw new Error(error.message)
     handoffRows = (data ?? []) as ChannelHandoffStatsRow[]
   } catch (error) {
+    channelHandoffsUnavailable = true
     console.warn(
       "[chatbot] failed to load channel handoff stats:",
       error instanceof Error ? error.message : error
@@ -5389,6 +5421,7 @@ async function computeChatbotStats(from: string, to: string | undefined) {
       answerEventRows.map((row) => row.detected_category ?? "uncategorized")
     ),
     channelHandoffs: summarizeChannelHandoffs(handoffRows),
+    channelHandoffsUnavailable,
     avgConfidence: averageRatio(confidences),
   }
 }
@@ -5396,7 +5429,7 @@ async function computeChatbotStats(from: string, to: string | undefined) {
 const getCachedChatbotStats = unstable_cache(
   async (from: string, to: string | undefined) =>
     assertJsonSafeInDev("chatbot-stats", await computeChatbotStats(from, to)),
-  ["chatbot-stats-v1"],
+  ["chatbot-stats-v2-availability"],
   { revalidate: 60, tags: [CHATBOT_STATS_CACHE_TAG] }
 )
 

@@ -62,10 +62,16 @@ const API_KEY_STATUS_ROWS: Array<{
   envKeys: string[]
 }> = [
   {
-    label: "Gemini / Google AI",
-    description: "블로그 AI, 마케팅 AI, 챗봇/문서 보강, 지점 인사이트에 사용됩니다.",
+    label: "Gemini Developer API 키",
+    description: "기존 RAG 임베딩과 일부 생성 기능에 사용됩니다. Vertex 생성 설정은 별도로 표시합니다.",
     statusKeys: ["gemini"],
     envKeys: ["GEMINI_API_KEY"],
+  },
+  {
+    label: "Vertex AI 생성",
+    description: "선택형 생성 기능의 설정 여부입니다. 인증, 모델 접근과 크레딧 적용은 별도로 확인해야 합니다.",
+    statusKeys: ["vertex_ai"],
+    envKeys: ["GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "VERTEX_AUTH_MODE"],
   },
   {
     label: "Channel Talk Open API",
@@ -131,11 +137,11 @@ const CONNECTOR_FEATURE_ROWS: Array<{
   },
   {
     key: "gemini",
-    title: "Gemini AI",
-    description: "문서 보강, 마케팅 초안, 지점 인사이트 생성 기능을 묶어 봅니다.",
+    title: "Gemini Developer API",
+    description: "Gemini API 키에 의존하는 기존 기능과 RAG 임베딩 상태입니다.",
     statusKeys: ["gemini"],
     href: "/admin/docs",
-    features: ["문서 보강", "마케팅 AI", "지점 인사이트"],
+    features: ["RAG 임베딩", "기존 생성 기능", "지점 인사이트"],
   },
   {
     key: "neo_crm",

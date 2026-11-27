@@ -79,7 +79,11 @@ export function ShareActions({ title, url, source, label = "공유하기", class
   }, [])
 
   const track = (channel: ShareChannel) => {
-    trackEvent("click_cta", { button: `${source}_share_${channel}`, source, page: url })
+    try {
+      trackEvent("click_cta", { button: `${source}_share_${channel}`, source, page: url })
+    } catch {
+      console.warn("[share-actions] Click analytics unavailable")
+    }
   }
 
   const markDone = (channel: ShareChannel) => {

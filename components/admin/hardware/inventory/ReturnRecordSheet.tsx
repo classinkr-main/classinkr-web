@@ -57,6 +57,7 @@ function ReturnRecordSheetBody({ onClose, onSaved, reduceMotion, initialQuery }:
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const requestSeq = useRef(0)
+  const savePhase = useRef<"idle" | "saving" | "saved">("idle")
 
   useEffect(() => {
     const seq = ++requestSeq.current
@@ -81,7 +82,7 @@ function ReturnRecordSheetBody({ onClose, onSaved, reduceMotion, initialQuery }:
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || saving) return
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || saving) return
       event.preventDefault()
       onClose()
     }
@@ -92,28 +93,39 @@ function ReturnRecordSheetBody({ onClose, onSaved, reduceMotion, initialQuery }:
   const selected = useMemo(() => candidates.find((candidate) => candidate.id === form.candidateId) ?? null, [candidates, form.candidateId])
   // 검색어가 바뀌어 목록에서 빠져도 고른 건은 유지한다.
   const [pinned, setPinned] = useState<ReturnCandidate | null>(null)
+  const [saved, setSaved] = useState(false)
   const candidate = selected ?? (pinned?.id === form.candidateId ? pinned : null)
 
   const pick = (row: ReturnCandidate) => {
+    if (savePhase.current !== "idle") return
     setPinned(row)
     setError(null)
     setForm((current) => ({ ...current, candidateId: row.id, quantity: defaultReturnQuantity(row) }))
   }
 
   const submit = async () => {
+    if (savePhase.current !== "idle") return
     const message = validateReturnForm(candidate, form)
     if (message || !candidate) {
       setError(message)
       return
     }
+    savePhase.current = "saving"
     setSaving(true)
     setError(null)
     try {
       await adminFetchJson("/api/admin/hardware/movements", { method: "POST", body: JSON.stringify(buildReturnPayload(candidate, form)) })
+      savePhase.current = "saved"
+      setSaved(true)
       await onSaved(`${candidate.productName} ${formatNumber(Number(form.quantity))}대 회수를 기록했습니다(${candidate.toLocation ?? "고객"} → ${form.toLocation}).`)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (savePhase.current === "saved") {
+        setError("회수 기록은 저장되었습니다. 목록 새로고침에 실패했습니다. 이 창을 닫고 목록을 새로고침해 주세요.")
+      } else {
+        savePhase.current = "idle"
+        setError(err instanceof Error ? err.message : String(err))
+      }
     } finally {
       setSaving(false)
     }
@@ -160,7 +172,7 @@ function ReturnRecordSheetBody({ onClose, onSaved, reduceMotion, initialQuery }:
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 p-5">
+        <fieldset disabled={saving || saved} className="min-w-0 flex-1 space-y-4 border-0 p-5">
           {error ? (
             <div role="alert" className="rounded-lg border border-[#F2B8B8] bg-[#FCE9E9] px-3 py-2 text-[12px] font-semibold text-[#8F2C2C]">
               {error}
@@ -297,7 +309,7 @@ function ReturnRecordSheetBody({ onClose, onSaved, reduceMotion, initialQuery }:
               </label>
             </div>
           ) : null}
-        </div>
+        </fieldset>
 
         <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-[rgba(0,0,0,0.08)] bg-white px-5 py-3">
           <button
@@ -311,7 +323,7 @@ function ReturnRecordSheetBody({ onClose, onSaved, reduceMotion, initialQuery }:
           <button
             type="button"
             onClick={() => void submit()}
-            disabled={saving || !candidate}
+            disabled={saving || saved || !candidate}
             className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md bg-[#084734] px-4 text-[13px] font-bold text-white transition hover:bg-[#065c41] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#084734]/40 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}

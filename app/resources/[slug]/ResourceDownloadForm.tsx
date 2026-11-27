@@ -76,9 +76,9 @@ class LeadRequestError extends Error {}
 function ShowroomNextStep({ slug }: { slug: string }) {
   return (
     <div className="mt-6 border-t border-black/[0.08] pt-5 text-left">
-      <p className="text-caption font-bold text-fg-ink">체크 결과, 직접 보면서 확인해 보세요</p>
+      <p className="text-caption font-bold text-fg-ink">체크 결과, 실제 수업 화면으로 확인해 보세요</p>
       <p className="mt-1 text-caption leading-6 text-fg-muted">
-        목동 쇼룸에서 우리 학원 수업 그대로 Classin을 시연해 드립니다.
+        우리 학원 교재와 수업 방식 그대로, 목동 쇼룸에서 1:1 시연 및 파일럿 상담을 도와드립니다.
       </p>
       <Button asChild size="md" className="mt-3 w-full">
         <a
@@ -92,7 +92,7 @@ function ShowroomNextStep({ slug }: { slug: string }) {
             })
           }
         >
-          쇼룸 방문 예약하기
+          목동 쇼룸 1:1 시연 신청하기
           <ArrowRight className="h-4 w-4" />
         </a>
       </Button>
@@ -417,7 +417,7 @@ export function ResourceDownloadForm({ resource }: ResourceDownloadFormProps) {
           </div>
           <h2 className="mt-5 text-xl font-bold text-fg-ink">PDF 다운로드를 시작했습니다.</h2>
           <p className="mt-3 text-caption leading-6 text-fg-muted">
-            브라우저의 다운로드 폴더를 확인해 주세요. 받지 못했다면 다시 받기를 누르면 됩니다.
+            브라우저의 다운로드 폴더를 확인해 주세요. 입력하신 휴대전화 번호로도 모바일 확인 링크가 함께 발송되었습니다.
             {isLoginGate ? null : " 이 기기에서는 다음에도 정보 입력 없이 바로 받을 수 있습니다."}
           </p>
           {error ? <p className="mt-4 text-caption leading-6 text-fg-danger">{error}</p> : null}

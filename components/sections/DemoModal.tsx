@@ -58,7 +58,11 @@ export function DemoModal({ children, trackingButton }: { children: React.ReactN
             resetTimerRef.current = null
         }
         if (nextOpen && trackingButton) {
-            trackEvent("click_cta", { button: trackingButton })
+            try {
+                trackEvent("click_cta", { button: trackingButton })
+            } catch {
+                console.warn("[demo-modal] Opening analytics unavailable")
+            }
         }
         if (!nextOpen) {
             resetTimerRef.current = setTimeout(() => {
@@ -106,27 +110,31 @@ export function DemoModal({ children, trackingButton }: { children: React.ReactN
                     ? "상담 요청은 접수되었지만 일부 알림 연동이 지연 중입니다. 내부 기록은 저장되었고 담당자가 확인합니다."
                     : ""
             )
-            // stored:false(허니팟·60초 중복)는 보내지 않고, 같은 접수는 탭 안에서 1회만 센다.
-            trackLeadSubmitted({
-                formType: "demo",
-                source: "demo_modal",
-                stored: data.stored,
-                dedupeKey: data.conversionEventId ?? data.leadId,
-                eventId: data.conversionEventId,
-                transactionId: data.leadId,
-                adConsent: isAdConsentGiven(adConsent),
-                userData: {
-                    email: formData.get("email") as string,
-                    phone: formData.get("phone") as string,
-                },
-                params: {
-                    lead_id: data.leadId,
-                    stored: data.stored,
-                    academy_size: formData.get("size") as string,
-                },
-            })
-            toast.success("상담 요청이 접수되었어요")
             setSubmitted(true)
+            try {
+                // stored:false(허니팟·60초 중복)는 보내지 않고, 같은 접수는 탭 안에서 1회만 센다.
+                trackLeadSubmitted({
+                    formType: "demo",
+                    source: "demo_modal",
+                    stored: data.stored,
+                    dedupeKey: data.conversionEventId ?? data.leadId,
+                    eventId: data.conversionEventId,
+                    transactionId: data.leadId,
+                    adConsent: isAdConsentGiven(adConsent),
+                    userData: {
+                        email: formData.get("email") as string,
+                        phone: formData.get("phone") as string,
+                    },
+                    params: {
+                        lead_id: data.leadId,
+                        stored: data.stored,
+                        academy_size: formData.get("size") as string,
+                    },
+                })
+                toast.success("상담 요청이 접수되었어요")
+            } catch {
+                console.warn("[demo-modal] Post-submission feedback unavailable")
+            }
         } catch (err) {
             const msg = err instanceof Error ? err.message : "상담 요청을 제출하지 못했습니다. 잠시 후 다시 시도해 주세요."
             setError(msg)

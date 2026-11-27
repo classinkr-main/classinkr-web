@@ -82,6 +82,8 @@ describe("searchConsultationEvidence", () => {
 
     // 임베딩은 RETRIEVAL_QUERY, 768차원으로 요청한다.
     const embedInit = fetchMock.mock.calls[0]?.[1]
+    expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("gemini-key")
+    expect(embedInit?.headers).toMatchObject({ "x-goog-api-key": "gemini-key" })
     const embedBody = JSON.parse(String(embedInit?.body))
     expect(embedBody.taskType).toBe("RETRIEVAL_QUERY")
     expect(embedBody.outputDimensionality).toBe(768)
@@ -186,17 +188,15 @@ describe("searchConsultationEvidence", () => {
   it("returns [] and logs when the embedding fetch throws", async () => {
     enableEnv()
     vi.stubGlobal("fetch", vi.fn(async () => {
-      throw new Error("network fail")
+      throw new Error("network fail https://example.invalid/?key=gemini-key")
     }))
     const rpc = rpcClient({ data: [row()], error: null })
     const warn = spyWarn()
 
     expect(await searchConsultationEvidence("질문")).toEqual([])
     expect(rpc).not.toHaveBeenCalled()
-    expect(warn).toHaveBeenCalledWith(
-      "[internal-cs] consultation search embed error:",
-      "network fail"
-    )
+    expect(warn).toHaveBeenCalledWith("[internal-cs] consultation search embed error")
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("gemini-key")
   })
 
   it("returns [] when the RPC reports an error (never throws)", async () => {
@@ -206,10 +206,7 @@ describe("searchConsultationEvidence", () => {
     const warn = spyWarn()
 
     expect(await searchConsultationEvidence("질문")).toEqual([])
-    expect(warn).toHaveBeenCalledWith(
-      "[internal-cs] consultation search failed:",
-      "relation does not exist"
-    )
+    expect(warn).toHaveBeenCalledWith("[internal-cs] consultation search failed")
   })
 
   it("returns [] and logs when the RPC throws (never throws)", async () => {
@@ -220,10 +217,7 @@ describe("searchConsultationEvidence", () => {
     const warn = spyWarn()
 
     expect(await searchConsultationEvidence("질문")).toEqual([])
-    expect(warn).toHaveBeenCalledWith(
-      "[internal-cs] consultation search error:",
-      "network down"
-    )
+    expect(warn).toHaveBeenCalledWith("[internal-cs] consultation search error")
   })
 
   it("stays silent when Supabase/Gemini env is absent (config state, not failure)", async () => {

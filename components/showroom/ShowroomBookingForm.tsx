@@ -272,6 +272,7 @@ export function ShowroomBookingForm({ interests }: Props) {
   const submitLock = useRef(false)
   const formStartTrackedRef = useRef(false)
   const abortRef = useRef<AbortController | null>(null)
+  const availabilityRequest = useRef(0)
   /** 날짜 선택 직후 한 번만 시간 블록으로 옮긴다. */
   const pendingTimeFocus = useRef(false)
   const timeSectionRef = useRef<HTMLDivElement | null>(null)
@@ -284,9 +285,10 @@ export function ShowroomBookingForm({ interests }: Props) {
    * 가용성을 모르는 채 접수를 받으면 확정된 방문 위에 덧예약이 난다.
    */
   const reloadAvailability = useCallback(async (signal?: AbortSignal) => {
+    const request = ++availabilityRequest.current
     setAvailabilityStatus("loading")
     const next = await fetchAvailability(signal)
-    if (signal?.aborted) return
+    if (signal?.aborted || request !== availabilityRequest.current) return
     if (!next) {
       setAvailabilityStatus("error")
       return
@@ -298,7 +300,10 @@ export function ShowroomBookingForm({ interests }: Props) {
   useEffect(() => {
     const controller = new AbortController()
     void reloadAvailability(controller.signal)
-    return () => controller.abort()
+    return () => {
+      availabilityRequest.current += 1
+      controller.abort()
+    }
   }, [reloadAvailability])
 
   useEffect(() => {
@@ -407,11 +412,8 @@ export function ShowroomBookingForm({ interests }: Props) {
     setFormError(null)
     setFormNotice(SLOT_TAKEN_MESSAGE)
 
-    const next = await fetchAvailability()
-    if (next) {
-      setAvailability(next)
-      setAvailabilityStatus("ready")
-    }
+    // A failed conflict refresh must not leave the old calendar marked ready.
+    await reloadAvailability()
   }
 
   async function handleSubmit() {

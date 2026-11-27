@@ -211,14 +211,18 @@ export async function getAdminVisitorStats(rangeDays: VisitorStatsRangeDays) {
     return normalizeVisitorStatsPayload(agg.data, rangeDays)
   }
 
-  const { data, error } = await supabase
+  const { data, error, count } = await supabase
     .from("client_events")
-    .select("page, anonymous_id, created_at")
+    .select("page, anonymous_id, created_at", { count: "exact" })
     .eq("event_name", "page_view")
     .gte("created_at", sinceIso)
     .order("created_at", { ascending: false })
     .limit(100000)
 
   if (error) throw error
+  // PostgREST may cap rows below our requested limit. Never publish a partial total.
+  if (count == null || count !== (data ?? []).length) {
+    throw new Error("Visitor statistics incomplete")
+  }
   return buildVisitorStatsFromRows((data ?? []) as VisitorEventRow[], rangeDays)
 }

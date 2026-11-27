@@ -249,7 +249,7 @@ export function scoreUrgency(lead: LeadRecord, nowMs: number, todayKey: string):
     else score = Math.max(score, 52)
   }
 
-  if (lead.follow_up_at) {
+  if (lead.follow_up_at && parseTimeMs(lead.follow_up_at) != null) {
     const followUpKey = toLocalDateKey(lead.follow_up_at)
     if (followUpKey < todayKey) {
       const overdueDays = Math.max(
@@ -369,7 +369,7 @@ function buildPriorityReasons(
   // 왜 아래에 깔렸는지 한 눈에 보이게 — 진짜 리드가 실수로 걸린 거면 바로 알아챌 수 있다.
   if (isTestLead(lead)) return ["테스트 리드"]
 
-  if (active && lead.follow_up_at && toLocalDateKey(lead.follow_up_at) === todayKey) {
+  if (active && lead.follow_up_at && parseTimeMs(lead.follow_up_at) != null && toLocalDateKey(lead.follow_up_at) === todayKey) {
     reasons.push("오늘 팔로업")
   }
 
@@ -407,7 +407,7 @@ function buildPriorityReasons(
 
   // ─ 방치 신호: 여기서부터는 "늦었다"는 말이라 뒤에 붙인다.
   if (active) {
-    if (lead.follow_up_at) {
+    if (lead.follow_up_at && parseTimeMs(lead.follow_up_at) != null) {
       const followUpKey = toLocalDateKey(lead.follow_up_at)
       if (followUpKey < todayKey) {
         const overdueDays = Math.max(
@@ -523,16 +523,23 @@ export function sortLeads(
       return sorted.sort(fallbackNewest)
     case "oldest":
       return sorted.sort((a, b) => (parseTimeMs(a.timestamp) ?? 0) - (parseTimeMs(b.timestamp) ?? 0))
-    case "followup":
+    case "followup": {
+      // Cache only within this synchronous sort; object identity preserves duplicate IDs.
+      const followUpTimes = new Map<LeadRecord, number | null>()
+      const followUpTime = (lead: LeadRecord) => {
+        if (!followUpTimes.has(lead)) followUpTimes.set(lead, parseTimeMs(lead.follow_up_at))
+        return followUpTimes.get(lead) ?? null
+      }
       // 예정일이 있는 리드가 먼저(빠른 날짜순), 없는 리드는 뒤로 밀고 최신 유입순.
       return sorted.sort((a, b) => {
-        const aTime = parseTimeMs(a.follow_up_at)
-        const bTime = parseTimeMs(b.follow_up_at)
+        const aTime = followUpTime(a)
+        const bTime = followUpTime(b)
         if (aTime == null && bTime == null) return fallbackNewest(a, b)
         if (aTime == null) return 1
         if (bTime == null) return -1
         return aTime - bTime || fallbackNewest(a, b)
       })
+    }
     case "name":
       return sorted.sort(
         (a, b) =>

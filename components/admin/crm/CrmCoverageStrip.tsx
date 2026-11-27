@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { ArrowRight, ShieldCheck } from "lucide-react"
 
-import { adminFetchJsonCached } from "@/lib/admin-client"
+import { adminFetchJsonCachedWithMeta } from "@/lib/admin-client"
 import { CRM_CACHE_SWR_MS } from "@/lib/crm/client-cache"
 import { coverageTone, COVERAGE_TONE_CLASS } from "@/lib/crm/coverage"
 import { formatCNY } from "@/lib/crm/money-format"
@@ -77,21 +77,31 @@ export default function CrmCoverageStrip() {
 
   useEffect(() => {
     let alive = true
-    adminFetchJsonCached<Coverage>("/api/admin/crm/coverage", undefined, {
+    let revalidated: "success" | "error" | null = null
+    adminFetchJsonCachedWithMeta<Coverage>("/api/admin/crm/coverage", undefined, {
       cacheKey: "/api/admin/crm/coverage",
       ttlMs: 90_000,
       staleWhileRevalidateMs: CRM_CACHE_SWR_MS,
-      onRevalidated: ({ data: fresh }) => {
-        if (!alive || !fresh) return
+      onRevalidated: ({ data: fresh, error }) => {
+        if (!alive) return
+        if (error !== undefined) {
+          revalidated = "error"
+          setFailed(true)
+          setLoading(false)
+          return
+        }
+        if (!fresh) return
+        revalidated = "success"
         setData(fresh)
         setFailed(false)
+        setLoading(false)
       },
     })
-      .then((d: Coverage | null) => {
+      .then((result) => {
         if (!alive) return
-        setData(d)
-        setFailed(false)
-        setLoading(false)
+        if (revalidated !== "success") setData(result.data)
+        setFailed(revalidated === "error" || (revalidated === null && result.staleReason === "error"))
+        setLoading(revalidated === null && result.staleReason === "revalidate")
       })
       .catch(() => {
         if (!alive) return
@@ -136,7 +146,7 @@ export default function CrmCoverageStrip() {
         </span>
         <span className="text-[13px] font-semibold text-[#111110]">링크 정합성</span>
         <span className={`rounded-full bg-[#f0f0ec] px-2 py-0.5 text-[11px] font-medium ${SECONDARY_TEXT_CLASS}`}>
-          {data?.health?.label ?? copy.label}
+          {failed && data ? "최신 확인 실패" : loading && data ? "최신 확인 중" : data?.health?.label ?? copy.label}
         </span>
 
         {showMetrics ? (
@@ -152,8 +162,14 @@ export default function CrmCoverageStrip() {
           <span className={`text-[12px] ${SECONDARY_TEXT_CLASS}`}>{copy.detail}</span>
         )}
 
+        {failed && data ? (
+          <span role="status" className={`text-[12px] ${SECONDARY_TEXT_CLASS}`}>
+            최신 데이터를 확인하지 못해 이전 조회 값을 표시합니다. 기준 시각은 확인할 수 없습니다.
+          </span>
+        ) : null}
+
         {/* 실패는 새로고침 강요 없이 스트립 자체에서 복구 — 매칭 인박스 칩과 동일 스타일. */}
-        {state === "failed" ? (
+        {failed ? (
           <button
             type="button"
             onClick={retry}

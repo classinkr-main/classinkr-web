@@ -442,7 +442,7 @@ export default function NewLeadsTab({ leads, loading, error, embedded = false }:
               const contacted = isContactedLead(lead)
               const adLabel = adLabelOf(lead)
               const contact = lead.phone?.trim() || lead.email?.trim() || null
-              const compassEntry = compass.lookup(lead)
+              const compassEntry = compass.down ? undefined : compass.lookup(lead)
               const reinflowKind = newLeadReinflowKind(row, reinflowIndex)
               const firstInflowDay = kstDateKey(lead.timestamp)
 

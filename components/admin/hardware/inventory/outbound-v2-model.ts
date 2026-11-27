@@ -1,3 +1,4 @@
+import { isHardwareCalendarDate } from "@/lib/hardware/calendar-date"
 // 출고 등록 v2 — 화면 검증·전송 칸을 한 곳에서 정한다(정의서 §출고, 결정 D4·D6).
 // 서버(W1)가 같은 규칙으로 막는다. 여기서는 저장 전에 같은 문구로 먼저 보여 준다.
 // 계약: docs/active/hardware-inventory-process-gap-2026-10-28.md §7-3. 순수 함수만 둔다.
@@ -73,10 +74,8 @@ export interface OutboundV2Input {
   lot: LotRequirement
 }
 
-const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/
-
 function isDateKey(value: string | null | undefined): value is string {
-  return typeof value === "string" && DATE_KEY.test(value.trim())
+  return isHardwareCalendarDate(value)
 }
 
 /** 출고 등록 규칙 위반 목록 — 비어 있으면 저장해도 된다. 출고가 아니면 늘 빈 배열이다. */

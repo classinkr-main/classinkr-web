@@ -34,10 +34,6 @@ function resolveOwner(name: string, owners: CrmOwnerOption[]): CrmOwnerOption | 
   return owners.find((owner) => owner.displayName === name || owner.ownerAliases.includes(name)) ?? null
 }
 
-function resolveOwnerDisplayName(name: string, owners: CrmOwnerOption[]): string {
-  return resolveOwner(name, owners)?.displayName ?? name
-}
-
 export default function DrawerTasksSection({
   data,
   actingId,
@@ -107,29 +103,17 @@ export default function DrawerTasksSection({
     }
   }
 
-  const parsed = useMemo(
-    () => parseQuickTask(rawTitle, { memberNames, today }),
-    [rawTitle, memberNames, today]
-  )
-
-  // 미리보기 한 줄: "담당 OO · 기한 M/D · 유형 라벨". 파싱 결과가 전부 없으면 빈 문자열 —
-  // 컨테이너는 고정 높이라 레이아웃은 그대로 유지된다.
+  // 파싱 후보가 아니라 부모가 실제 제출하는 값을 보여준다. 수동 변경과 단일 담당자
+  // 배정 정책을 반영하며, 원문의 기간 시작일은 제출되지 않으므로 확정 표시하지 않는다.
   const previewText = useMemo(() => {
-    const segments: string[] = []
-    if (parsed.ownerNames.length > 0) {
-      segments.push(`담당 ${parsed.ownerNames.map((name) => resolveOwnerDisplayName(name, owners)).join(", ")}`)
-    }
-    if (parsed.start && parsed.due && parsed.start !== parsed.due) {
-      segments.push(`기간 ${toMonthDay(parsed.start)}~${toMonthDay(parsed.due)}`)
-    } else if (parsed.due) {
-      segments.push(`기한 ${toMonthDay(parsed.due)}`)
-    }
-    const typeLabel = parsed.taskType
-      ? TASK_TYPE_OPTIONS.find((option) => option.value === parsed.taskType)?.label
-      : null
+    const segments = [
+      `담당 ${taskOwner?.displayName ?? "나"}`,
+      taskDue ? `기한 ${toMonthDay(taskDue)}` : "기한 없음",
+    ]
+    const typeLabel = TASK_TYPE_OPTIONS.find((option) => option.value === taskType)?.label
     if (typeLabel) segments.push(`유형 ${typeLabel}`)
     return segments.join(" · ")
-  }, [parsed, owners])
+  }, [taskOwner, taskDue, taskType])
 
   function handleTitleInputChange(value: string) {
     setRawTitle(value)
@@ -250,7 +234,7 @@ export default function DrawerTasksSection({
                 className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-lg bg-[#111110] px-3 text-[12px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40"
               >
                 <Plus className="h-3.5 w-3.5" />
-                내 할 일로 추가
+                {taskOwner ? `${taskOwner.displayName}에게 할 일 추가` : "내 할 일로 추가"}
               </button>
               <button
                 type="button"

@@ -15,7 +15,10 @@ import {
   refreshCrmNeoCustomerSnapshotsFromExternalRecords,
 } from "@/lib/repositories/crm-neo-customer-snapshots"
 
+export type ExternalCrmSyncMode = "full" | "snapshots-only"
+
 export interface ExternalCrmSyncChainResult {
+  mode?: ExternalCrmSyncMode
   sync: ExternalCrmSyncResult
   neoCustomerSnapshots?: RefreshCrmNeoCustomerSnapshotsResult
   neoCustomerSnapshotsError?: string
@@ -29,6 +32,8 @@ export async function notifyExternalCrmSyncOutcome(
   result: ExternalCrmSyncChainResult,
   trigger: "manual" | "cron"
 ) {
+  // Defense in depth: snapshot-only runs never emit even failure notifications.
+  if (result.mode === "snapshots-only") return
   const { sync, candidates } = result
 
   try {
@@ -79,17 +84,23 @@ export async function notifyExternalCrmSyncOutcome(
   }
 }
 
-// Sync → candidate generation → auto-confirm → admin notification, as one
-// unit so manual button and cron behave identically.
+// Existing full mode keeps matching/alerts for manual and cron callers.
+// Explicit snapshots-only mode still writes raw/derived data, but never matches
+// links or sends notifications. It is not a dry run.
 export async function runExternalCrmSyncChain(
   trigger: "manual" | "cron",
-  options: { force?: boolean; recentSyncTtlMs?: number } = {}
+  options: { force?: boolean; recentSyncTtlMs?: number; mode?: ExternalCrmSyncMode } = {}
 ): Promise<ExternalCrmSyncChainResult> {
-  const sync = await syncXiaoshouyiSnapshots(trigger, options)
-  const result: ExternalCrmSyncChainResult = { sync }
+  const { mode = "full", ...syncOptions } = options
+  const sync = await syncXiaoshouyiSnapshots(trigger, syncOptions)
+  const result: ExternalCrmSyncChainResult = { sync, mode }
 
-  const shouldRefreshSnapshots = sync.ok && !sync.skipped
-  const shouldGenerateCandidates = sync.ok && !sync.skipped && !sync.cached
+  const safeSourceComplete = sync.complete === true && sync.objects.every((object) => object.status === "success" && !object.truncated)
+  const shouldRefreshSnapshots = sync.ok && !sync.skipped && (mode === "full" || safeSourceComplete)
+  if (mode === "snapshots-only" && sync.ok && !sync.skipped && !safeSourceComplete) {
+    result.neoCustomerSnapshotsError = "원천 수집의 완전성이 확인되지 않아 파생 갱신을 보류했습니다."
+  }
+  const shouldGenerateCandidates = mode === "full" && sync.ok && !sync.skipped && !sync.cached
   const [snapshotOutcome, candidateOutcome] = await Promise.all([
     shouldRefreshSnapshots
       ? refreshCrmNeoCustomerSnapshotsFromExternalRecords()
@@ -124,7 +135,7 @@ export async function runExternalCrmSyncChain(
   // 재연락 알림은 스냅샷이 갱신된 뒤에만 낸다.
   // 묵은 잔액·만료로 알림을 쏘면 이미 연장한 고객에게 "연장하세요"가 가고,
   // 정작 소진된 고객은 조용하다. 순서가 곧 정확성이다.
-  if (result.neoCustomerSnapshots) {
+  if (mode === "full" && result.neoCustomerSnapshots) {
     try {
       result.renewalAlerts = await dispatchRenewalAlerts()
     } catch (alertError) {

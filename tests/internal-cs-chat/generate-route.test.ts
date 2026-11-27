@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   isInternalCsChatNotReadyError: vi.fn(() => false),
   buildInternalCsCopilotContext: vi.fn(),
   generateInternalCsAnswer: vi.fn(),
+  claimDeepGeneration: vi.fn(),
+  finishDeepGeneration: vi.fn(),
 }))
 
 vi.mock("@/lib/admin-auth", () => ({
@@ -21,6 +23,7 @@ vi.mock("@/lib/repositories/internal-cs-chat", () => ({
   getInternalCsConversation: mocks.getInternalCsConversation,
   createInternalCsMessage: mocks.createInternalCsMessage,
   isInternalCsChatNotReadyError: mocks.isInternalCsChatNotReadyError,
+  isInternalCsMessagePartialSaveError: (error: unknown) => error instanceof Error && error.name === "InternalCsMessagePartialSaveError",
 }))
 
 vi.mock("@/lib/internal-cs-chat/context", () => ({
@@ -29,6 +32,12 @@ vi.mock("@/lib/internal-cs-chat/context", () => ({
 
 vi.mock("@/lib/internal-cs-chat/gemini", () => ({
   generateInternalCsAnswer: mocks.generateInternalCsAnswer,
+  selectInternalCsModelMode: ({ requestedMode, riskLevel, requiresEvidenceReview }: { requestedMode?: string; riskLevel?: string; requiresEvidenceReview?: boolean }) => requestedMode === "fast" ? "fast" : requestedMode === "deep" || riskLevel === "high" || requiresEvidenceReview ? "deep" : "fast",
+}))
+
+vi.mock("@/lib/internal-cs-chat/deep-generation-lease", () => ({
+  claimDeepGeneration: mocks.claimDeepGeneration,
+  finishDeepGeneration: mocks.finishDeepGeneration,
 }))
 
 import {
@@ -178,6 +187,7 @@ function setSuccessfulDefaults() {
 afterEach(() => {
   vi.clearAllMocks()
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 describe("internal CS attachment evidence", () => {
@@ -240,6 +250,133 @@ describe("internal CS attachment evidence", () => {
 })
 
 describe("POST /api/admin/cs-chat/conversations/[id]/generate", () => {
+  it("keeps fast mode independent of the optional deep lease and model configuration", async () => {
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_ENABLED", "1")
+    vi.stubEnv("INTERNAL_CS_GENERATION_PROVIDER", "vertex")
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_MODEL", "")
+    setSuccessfulDefaults()
+    const response = await POST(request({ question: "문의", requestedMode: "fast" }), routeContext())
+    expect(response.status).toBe(201)
+    expect(mocks.claimDeepGeneration).not.toHaveBeenCalled()
+    expect(mocks.buildInternalCsCopilotContext).toHaveBeenCalledWith("문의", { queueTags: conversation.tags, includeInternalDocs: true })
+    expect(mocks.generateInternalCsAnswer).toHaveBeenCalledWith(expect.objectContaining({ useVertexDeepModel: false }))
+    expect(mocks.createInternalCsMessage).toHaveBeenCalledTimes(2)
+    expect(mocks.createInternalCsMessage.mock.calls[0][1]).not.toHaveProperty("fence")
+  })
+
+  it.each([["busy", 409], ["duplicate", 409], ["unavailable", 503]] as const)("fails closed before database writes on %s lease", async (status, expected) => {
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_ENABLED", "1")
+    vi.stubEnv("INTERNAL_CS_GENERATION_PROVIDER", "vertex")
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_MODEL", "gemini-4-argon")
+    setSuccessfulDefaults()
+    mocks.claimDeepGeneration.mockResolvedValue({ status })
+    const response = await POST(request({ question: "문의", requestedMode: "deep", requestId: "c9254041-d0f0-4a2a-a980-fb072ea45fa0" }), routeContext())
+    expect(response.status).toBe(expected)
+    expect(mocks.getInternalCsConversation).toHaveBeenCalledOnce()
+    expect(mocks.buildInternalCsCopilotContext).not.toHaveBeenCalled()
+    expect(mocks.createInternalCsMessage).not.toHaveBeenCalled()
+    expect(mocks.generateInternalCsAnswer).not.toHaveBeenCalled()
+  })
+
+  it("releases an acquired lease after a successful admin request", async () => {
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_ENABLED", "1")
+    vi.stubEnv("INTERNAL_CS_GENERATION_PROVIDER", "vertex")
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_MODEL", "gemini-4-argon")
+    setSuccessfulDefaults()
+    const lease = { conversationId: "conversation-1", requestId: "c9254041-d0f0-4a2a-a980-fb072ea45fa0", holder: "holder" }
+    mocks.claimDeepGeneration.mockResolvedValue({ status: "claimed", lease })
+    mocks.finishDeepGeneration.mockResolvedValue(true)
+    const response = await POST(request({ question: "문의", requestedMode: "deep", requestId: lease.requestId }), routeContext())
+    expect(response.status).toBe(201)
+    expect(mocks.generateInternalCsAnswer).toHaveBeenCalledWith(expect.objectContaining({ useVertexDeepModel: true }))
+    expect(mocks.buildInternalCsCopilotContext).toHaveBeenCalledWith("문의", expect.objectContaining({ includeInternalDocs: true, keywordOnly: true }))
+    expect(mocks.claimDeepGeneration.mock.invocationCallOrder[0]).toBeLessThan(mocks.buildInternalCsCopilotContext.mock.invocationCallOrder[0])
+    expect((await response.json()).result.retrievalMode).toBe("keyword_only")
+    expect(mocks.finishDeepGeneration).toHaveBeenCalledWith(lease)
+  })
+
+  it("releases the lease even if the admin generation pipeline fails", async () => {
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_ENABLED", "1")
+    vi.stubEnv("INTERNAL_CS_GENERATION_PROVIDER", "vertex")
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_MODEL", "gemini-4-argon")
+    setSuccessfulDefaults()
+    const lease = { conversationId: "conversation-1", requestId: "c9254041-d0f0-4a2a-a980-fb072ea45fa0", holder: "holder" }
+    mocks.claimDeepGeneration.mockResolvedValue({ status: "claimed", lease })
+    mocks.finishDeepGeneration.mockResolvedValue(true)
+    mocks.generateInternalCsAnswer.mockRejectedValue(new Error("unavailable"))
+    const response = await POST(request({ question: "문의", requestedMode: "deep", requestId: lease.requestId }), routeContext())
+    expect(response.status).toBe(500)
+    expect(mocks.finishDeepGeneration).toHaveBeenCalledWith(lease)
+    expect(mocks.generateInternalCsAnswer).toHaveBeenCalledOnce()
+  })
+
+  it("requires a valid request id before claiming the paid deep path", async () => {
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_ENABLED", "1")
+    vi.stubEnv("INTERNAL_CS_GENERATION_PROVIDER", "vertex")
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_MODEL", "gemini-4-argon")
+    mocks.requireVerifiedAdminContext.mockResolvedValue({ role: "ADMIN", name: "CS" })
+    setSuccessfulDefaults()
+    const response = await POST(request({ question: "문의", requestedMode: "deep", requestId: "invalid" }), routeContext())
+    expect(response.status).toBe(400)
+    expect(mocks.claimDeepGeneration).not.toHaveBeenCalled()
+  })
+
+  it("rejects attachments before saving or calling the deep model", async () => {
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_ENABLED", "1")
+    vi.stubEnv("INTERNAL_CS_GENERATION_PROVIDER", "vertex")
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_MODEL", "gemini-4-argon")
+    setSuccessfulDefaults()
+    mocks.getInternalCsConversation.mockResolvedValue({ conversation, messages: previousMessages, assets: [{ id: "image" }] })
+    const lease = { conversationId: "conversation-1", requestId: "c9254041-d0f0-4a2a-a980-fb072ea45fa0", holder: "holder" }
+    mocks.claimDeepGeneration.mockResolvedValue({ status: "claimed", lease })
+    mocks.finishDeepGeneration.mockResolvedValue(true)
+    const response = await POST(request({ question: "문의", requestedMode: "deep", requestId: lease.requestId }), routeContext())
+    expect(response.status).toBe(400)
+    expect(mocks.createInternalCsMessage).not.toHaveBeenCalled()
+    expect(mocks.generateInternalCsAnswer).not.toHaveBeenCalled()
+    expect(mocks.claimDeepGeneration).not.toHaveBeenCalled()
+    expect(mocks.finishDeepGeneration).not.toHaveBeenCalled()
+  })
+
+  it("also blocks attachments when automatic routing escalates to deep mode", async () => {
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_ENABLED", "1")
+    vi.stubEnv("INTERNAL_CS_GENERATION_PROVIDER", "vertex")
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_MODEL", "gemini-4-argon")
+    setSuccessfulDefaults()
+    mocks.getInternalCsConversation.mockResolvedValue({ conversation, messages: previousMessages, assets: [{ id: "image" }] })
+    const response = await POST(request({ question: "문의", requestedMode: "auto", requiresEvidenceReview: true, requestId: "c9254041-d0f0-4a2a-a980-fb072ea45fa0" }), routeContext())
+    expect(response.status).toBe(400)
+    expect(mocks.claimDeepGeneration).not.toHaveBeenCalled()
+    expect(mocks.createInternalCsMessage).not.toHaveBeenCalled()
+    expect(mocks.generateInternalCsAnswer).not.toHaveBeenCalled()
+  })
+
+  it("stops after an uncertain timed-out insert, retains the lease, and starts no later writes", async () => {
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_ENABLED", "1")
+    vi.stubEnv("INTERNAL_CS_GENERATION_PROVIDER", "vertex")
+    vi.stubEnv("INTERNAL_CS_VERTEX_DEEP_MODEL", "gemini-4-argon")
+    setSuccessfulDefaults()
+    const controller = new AbortController()
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal)
+    const lease = { conversationId: "conversation-1", requestId: "c9254041-d0f0-4a2a-a980-fb072ea45fa0", holder: "holder" }
+    mocks.claimDeepGeneration.mockResolvedValue({ status: "claimed", lease })
+    let resolveInsert!: (value: unknown) => void
+    mocks.createInternalCsMessage.mockReset().mockImplementationOnce(() => new Promise((resolve) => { resolveInsert = resolve }))
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const pending = POST(request({ question: "문의", requestedMode: "deep", requestId: lease.requestId }), routeContext())
+    await vi.waitFor(() => expect(mocks.createInternalCsMessage).toHaveBeenCalledOnce())
+    controller.abort()
+    const response = await pending
+    const body = await response.json()
+    expect(response.status).toBe(504)
+    expect(body.result.userMessageSaved).toBeNull()
+    expect(mocks.finishDeepGeneration).not.toHaveBeenCalled()
+    resolveInsert(userMessage())
+    await Promise.resolve()
+    expect(mocks.generateInternalCsAnswer).not.toHaveBeenCalled()
+    expect(mocks.createInternalCsMessage).toHaveBeenCalledTimes(1)
+  })
+
   it("requires an authorized CS/admin session", async () => {
     mocks.requireVerifiedAdminContext.mockResolvedValue(
       NextResponse.json({ error: "Forbidden" }, { status: 403 })
@@ -308,13 +445,15 @@ describe("POST /api/admin/cs-chat/conversations/[id]/generate", () => {
       assistantMessageId: "assistant-message-1",
       reviewState: "pending",
     })
+    expect(mocks.claimDeepGeneration).not.toHaveBeenCalled()
+    expect(mocks.generateInternalCsAnswer).toHaveBeenCalledWith(expect.objectContaining({ useVertexDeepModel: false }))
 
     expect(mocks.createInternalCsMessage).toHaveBeenNthCalledWith(1, {
       conversationId: "conversation-1",
       role: "user",
       content: "녹화 권한 충돌을 확인해줘",
       actor: "CS 담당자",
-    })
+    }, { signal: expect.any(AbortSignal) })
     expect(mocks.generateInternalCsAnswer).toHaveBeenCalledWith(
       expect.objectContaining({
         requestedMode: "auto",
@@ -341,7 +480,7 @@ describe("POST /api/admin/cs-chat/conversations/[id]/generate", () => {
           curatedKnowledgeIds: ["software-current-scope"],
           recommendedTags: ["area:software"],
         }),
-      })
+      }), { signal: expect.any(AbortSignal) }
     )
   })
 
@@ -409,7 +548,7 @@ describe("POST /api/admin/cs-chat/conversations/[id]/generate", () => {
           requiresEvidenceReview: true,
           curatedEvidenceReviewReasons: ["보드 라인업·세대·사양 충돌: 자료 충돌"],
         }),
-      })
+      }), { signal: expect.any(AbortSignal) }
     )
   })
 
@@ -431,7 +570,27 @@ describe("POST /api/admin/cs-chat/conversations/[id]/generate", () => {
     expect(json.result).toEqual({
       userMessageSaved: true,
       userMessageId: "user-message-1",
-      assistantMessageSaved: false,
+      assistantMessageSaved: null,
+      assistantMessageId: null,
     })
+  })
+
+  it.each(["user", "assistant"] as const)("reports a committed %s message if its conversation update fails", async (role) => {
+    setSuccessfulDefaults()
+    const savedMessage = role === "user" ? userMessage() : assistantMessage()
+    const partial = Object.assign(new Error("private customer content and secret"), { name: "InternalCsMessagePartialSaveError", savedMessage })
+    mocks.createInternalCsMessage.mockReset()
+    if (role === "user") mocks.createInternalCsMessage.mockRejectedValueOnce(partial)
+    else mocks.createInternalCsMessage.mockResolvedValueOnce(userMessage()).mockRejectedValueOnce(partial)
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const response = await POST(request({ question: "문의" }), routeContext())
+    const body = await response.json()
+    expect(response.status).toBe(500)
+    expect(body.result.userMessageSaved).toBe(true)
+    expect(body.result.userMessageId).toBe("user-message-1")
+    expect(body.result.assistantMessageSaved).toBe(role === "assistant")
+    expect(body.result.assistantMessageId).toBe(role === "assistant" ? "assistant-message-1" : null)
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private customer content")
+    expect(JSON.stringify(body)).not.toContain("private customer content")
   })
 })

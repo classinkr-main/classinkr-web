@@ -110,7 +110,7 @@ export interface MarketingInsightInput {
   scoreboard: MarketingInsightScoreboardRow[]
   /**
    * 소재별 실측(Compass 수집분) — 리드 상위와 CPL 최악을 각각 소수만.
-   * measured=false 면 브리지가 죽었거나 기간 내 소재 행이 없다는 뜻이고, 그때 배열은 비어 있다
+   * measured=false 면 브리지가 죽었거나 조회가 불완전하거나 기간 내 소재 행이 없다는 뜻이고, 그때 배열은 비어 있다
    * ("소재 성과 없음"이 아니라 "미집계" — data_caveats 가 같은 사실을 문장으로도 말한다).
    */
   creatives: {
@@ -238,7 +238,7 @@ async function assembleMarketingInsightBuild(): Promise<MarketingInsightBuild> {
   // perf 기간과 같은 창을 쓴다 — 브리핑 문장이 KPI 와 다른 기간을 근거로 들지 않게.
   // 브리지 다운은 caveat 으로 흡수한다(브리핑 자체를 막지 않는다).
   const compassAds = await getCompassAdsDaily(perf.period.since, perf.period.until)
-  const creativeRows = compassAds.down
+  const creativeRows = compassAds.down || compassAds.truncated === true
     ? []
     : aggregateCompassCreatives(compassAds.rows, {
         since: perf.period.since,
@@ -305,6 +305,8 @@ async function assembleMarketingInsightBuild(): Promise<MarketingInsightBuild> {
   if (campaigns.length === 0) data_caveats.push("등록된 캠페인 개체가 없음")
   if (compassAds.down)
     data_caveats.push("Compass 소재 뷰 조회 실패 — 소재별 지출·CPL 미집계(0 아님)")
+  else if (compassAds.truncated === true)
+    data_caveats.push("Compass 소재 행 일부만 조회 — 기간 전체 소재 순위·지출·CPL 미집계(0 아님)")
   else if (creativeRows.length === 0)
     data_caveats.push("기간 내 Compass 소재 행 없음 — 소재 단위 판단 근거 없음")
   if (perf.updatesFeed.length === 0) data_caveats.push("최근 팀 업데이트 로그 없음")

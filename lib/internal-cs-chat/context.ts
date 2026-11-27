@@ -17,6 +17,7 @@ import {
 } from "@/lib/internal-cs-chat/incident-search"
 import {
   selectInternalCsKnowledge,
+  requiresInternalCsKnowledgeReview,
   type InternalCsExternalUse,
   type InternalCsKnowledgeStatus,
 } from "@/lib/internal-cs-chat/knowledge"
@@ -52,6 +53,8 @@ export interface BuildInternalCsCopilotContextOptions {
    * 내부 CS 경로에서만 true. 공개 챗봇 경로는 절대 넘기지 않는다(계약 6).
    */
   includeInternalDocs?: boolean
+  /** Do not call external embedding providers for this retrieval. */
+  keywordOnly?: boolean
 }
 
 const DEFAULT_PUBLIC_CONTEXT_TIMEOUT_MS = 3_500
@@ -302,7 +305,7 @@ function buildDeterministicFallback({
 
 async function getPublicEvidence(
   question: string,
-  options: { includeInternalDocs?: boolean } = {}
+  options: { includeInternalDocs?: boolean; keywordOnly?: boolean } = {}
 ): Promise<InternalCsCopilotContext["publicEvidence"]> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined
   const fallback: InternalCsCopilotContext["publicEvidence"] = {
@@ -312,9 +315,10 @@ async function getPublicEvidence(
   }
 
   // includeInternalDocs 가 꺼져 있으면 기존과 동일하게 { generateAnswer: false } 만 넘긴다(공개 경로 무회귀).
-  const queryOptions: { generateAnswer: boolean; includeInternalDocs?: boolean } = {
+  const queryOptions: { generateAnswer: boolean; includeInternalDocs?: boolean; keywordOnly?: boolean } = {
     generateAnswer: false,
     ...(options.includeInternalDocs ? { includeInternalDocs: true } : {}),
+    ...(options.keywordOnly ? { keywordOnly: true } : {}),
   }
 
   try {
@@ -346,8 +350,8 @@ export async function buildInternalCsCopilotContext(
   const curated = selectInternalCsKnowledge(question, options.queueTags)
   // 공개 근거, 과거 상담 사례, 오류 선례/확인 흐름을 병렬 조회한다. 모두 never-throw 지만 방어적으로 빈 배열 폴백을 둔다.
   const [publicEvidence, consultationEvidence, incidentEvidence] = await Promise.all([
-    getPublicEvidence(question, { includeInternalDocs: options.includeInternalDocs }),
-    searchConsultationEvidence(question).catch(() => [] as ConsultationEvidence[]),
+    getPublicEvidence(question, { includeInternalDocs: options.includeInternalDocs, keywordOnly: options.keywordOnly }),
+    options.keywordOnly ? Promise.resolve([] as ConsultationEvidence[]) : searchConsultationEvidence(question).catch(() => [] as ConsultationEvidence[]),
     Promise.resolve(searchIncidentEvidence(question)).catch(() => [] as IncidentEvidence[]),
   ])
   const publicSourceRefs = publicEvidence.sources.map(sourceRef)
@@ -362,10 +366,7 @@ export async function buildInternalCsCopilotContext(
   ])
   const selectedFacts = curated.entries.filter((entry) => !entry.alwaysInclude)
   const reviewReasons = selectedFacts
-    .filter((entry) =>
-      entry.status === "conflicting_sources" ||
-      entry.status === "hq_confirmation_required"
-    )
+    .filter(requiresInternalCsKnowledgeReview)
     .map((entry) => `${entry.title}: ${statusLabel(entry.status)}`)
 
   const deterministicFallback = buildDeterministicFallback({
@@ -379,6 +380,7 @@ export async function buildInternalCsCopilotContext(
   return {
     internalContext: [
       formatPublicEvidence(publicEvidence.answer, publicEvidence.sources, publicEvidence.warning),
+      options.keywordOnly ? "[검색 범위] 문서는 키워드로 검색했으며 과거 상담 벡터 검색은 사용하지 않았습니다." : "",
       formatInternalDocEvidence(publicEvidence.sources),
       curated.internalContext,
       incidentBlock,

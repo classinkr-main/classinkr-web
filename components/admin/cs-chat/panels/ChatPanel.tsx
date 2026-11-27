@@ -23,7 +23,7 @@ import {
   Trash2,
   UserRound,
 } from "lucide-react"
-import { useMemo, type ChangeEvent, type FormEvent, type RefObject } from "react"
+import { useId, useMemo, type ChangeEvent, type FormEvent, type RefObject } from "react"
 
 import BlogMarkdownRenderer from "@/components/blog/BlogMarkdownRenderer"
 import { ClassInInternalAIIcon } from "@/components/ui/ClassInInternalAIIcon"
@@ -155,6 +155,7 @@ export default function ChatPanel({
   onQuickApprove?: (messageId: string) => void
   onSelectAlternativeIssue?: (issuePrompt: string) => void
 }) {
+  const composerHelpId = useId()
   const escalationContext = useMemo(() => {
     if (!detail) return null
     const userTexts = detail.messages
@@ -730,6 +731,8 @@ export default function ChatPanel({
             <Paperclip className="h-4 w-4" />
           </button>
           <textarea
+            aria-label="CS 질문 입력"
+            aria-describedby={composerHelpId}
             value={composer}
             onChange={(event) => setComposer(event.target.value)}
             onKeyDown={(event) => {
@@ -757,8 +760,8 @@ export default function ChatPanel({
             {isPending || uploadingAssets ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </button>
         </div>
-        <p className={cn("mt-2 text-[10px] text-[#A39E98]", reviewOpen ? "max-w-none" : "mx-auto max-w-[980px]")}>
-          사진은 JPG·PNG·WebP 최대 3장 · AI 답변과 이미지 분석은 CS 담당자 승인 전 외부로 전달되지 않습니다.
+        <p id={composerHelpId} className={cn("mt-2 text-[10px] text-[#A39E98]", reviewOpen ? "max-w-none" : "mx-auto max-w-[980px]")}>
+          Enter로 보내기 · Shift+Enter로 줄바꿈. 사진은 JPG·PNG·WebP 최대 3장 · AI 답변과 이미지 분석은 CS 담당자 승인 전 외부로 전달되지 않습니다.
         </p>
       </form>
       </div>

@@ -27,6 +27,8 @@ import {
 import CsConsoleNav from "@/components/admin/cs/CsConsoleNav"
 import { adminFetchJson, adminFetchJsonCached } from "@/lib/admin-client"
 import { useUrlState } from "@/lib/use-url-state"
+import { withinRequestBudget } from "@/lib/request-budget"
+import { clearGenerationAttempt, getGenerationAttempt, type GenerationAttempt } from "./generation-attempt"
 
 import WorkspaceHeader from "./components/WorkspaceHeader"
 import {
@@ -198,6 +200,17 @@ function InternalCsChatWorkspaceInner() {
   const [hqDetailError, setHqDetailError] = useState<string | null>(null)
   const [hqPendingActionId, setHqPendingActionId] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  // Keep the same id for a retry after an uncertain response; the server can
+  // reject a replay rather than starting another paid generation.
+  const generationAttemptRef = useRef<GenerationAttempt | null>(null)
+  async function generationRequestId(conversationId: string, question: string, mode: string) {
+    generationAttemptRef.current = await getGenerationAttempt(sessionStorage, conversationId, question, mode, () => crypto.randomUUID())
+    return generationAttemptRef.current.requestId
+  }
+  function clearGenerationRequestId() {
+    if (generationAttemptRef.current) clearGenerationAttempt(sessionStorage, generationAttemptRef.current)
+    generationAttemptRef.current = null
+  }
   // 백그라운드 갱신(SWR) 결과가 화면이 사라진 뒤 도착할 수 있다 — 언마운트 후 setState 방지.
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -206,7 +219,8 @@ function InternalCsChatWorkspaceInner() {
   }, [])
   const [isPending, startTransition] = useTransition()
 
-  const loadConversation = useCallback(async (id: string) => {
+  const loadConversation = useCallback(async (id: string, signal?: AbortSignal) => {
+    signal?.throwIfAborted()
     if (process.env.NODE_ENV === "development" && demoMode && id === DEMO_CONVERSATION.id) {
       setDetail(DEMO_DETAIL)
       setSelectedId(id)
@@ -216,7 +230,8 @@ function InternalCsChatWorkspaceInner() {
       setExcludeFromGapQueue(false)
       return DEMO_DETAIL
     }
-    const loaded = await adminFetchJson<ConversationDetailResponse>(`/api/admin/cs-chat/conversations/${id}`)
+    const loaded = await adminFetchJson<ConversationDetailResponse>(`/api/admin/cs-chat/conversations/${id}`, { signal })
+    signal?.throwIfAborted()
     setDetail(loaded)
     setSelectedId(id)
     const pending = [...loaded.messages].reverse().find(
@@ -375,12 +390,12 @@ function InternalCsChatWorkspaceInner() {
     }
   }, [demoMode])
 
-  const loadConversations = useCallback(async (preferredId?: string | null) => {
+  const loadConversations = useCallback(async (preferredId?: string | null, signal?: AbortSignal) => {
     setLoading(true)
     try {
       const response = await adminFetchJsonCached<ConversationListResponse>(
         "/api/admin/cs-chat/conversations?status=all&limit=100",
-        undefined,
+        { signal },
         {
           ttlMs: LIST_CACHE_TTL_MS,
           persist: false,
@@ -389,7 +404,7 @@ function InternalCsChatWorkspaceInner() {
           // 초안을 쓰고 있을 수 있는데, 배경 갱신이 선택과 초안을 덮어쓰면 안 된다.
           // 성공 시 error도 지우지 않는다 — 저장 실패 같은 다른 메시지를 공유하는 자리다.
           onRevalidated: ({ data, error: revalidateError }) => {
-            if (!mountedRef.current) return
+            if (!mountedRef.current || signal?.aborted) return
             if (revalidateError || !data) {
               setError("내부 CS 대화 목록을 새로 받지 못했습니다.")
               return
@@ -398,11 +413,14 @@ function InternalCsChatWorkspaceInner() {
           },
         }
       )
+      signal?.throwIfAborted()
       setConversations(response.conversations)
       const nextId = preferredId ?? selectedId ?? response.conversations.find((item) => item.status !== "archived")?.id
-      if (nextId) await loadConversation(nextId)
+      if (nextId) await loadConversation(nextId, signal)
       setError(null)
+      return true
     } catch (loadError) {
+      if (signal?.aborted) return false
       if (process.env.NODE_ENV === "development") {
         setDemoMode(true)
         setConversations([DEMO_CONVERSATION])
@@ -414,6 +432,7 @@ function InternalCsChatWorkspaceInner() {
       } else {
         setError(loadError instanceof Error ? loadError.message : "내부 CS 대화를 불러오지 못했습니다.")
       }
+      return false
     } finally {
       setLoading(false)
     }
@@ -715,7 +734,8 @@ function InternalCsChatWorkspaceInner() {
     setAssetError(null)
   }
 
-  async function uploadFiles(conversationId: string, files: File[], instruction: string) {
+  async function uploadFiles(conversationId: string, files: File[], instruction: string, signal: AbortSignal) {
+    signal.throwIfAborted()
     if (files.length === 0) return 0
     setUploadingAssets(true)
     setUploadProgress({ current: 0, total: files.length })
@@ -724,6 +744,7 @@ function InternalCsChatWorkspaceInner() {
 
     try {
       for (const [index, file] of files.entries()) {
+        signal.throwIfAborted()
         setUploadProgress({ current: index + 1, total: files.length })
         const formData = new FormData()
         formData.append("file", file)
@@ -732,11 +753,14 @@ function InternalCsChatWorkspaceInner() {
         try {
           await adminFetchJson<unknown>(`/api/admin/cs-chat/conversations/${conversationId}/assets`, {
             method: "POST",
+            adminTimeoutMs: 95_000,
+            signal,
             body: formData,
           })
           uploaded += 1
         } catch {
           failed.push(file.name)
+          break
         }
       }
     } finally {
@@ -746,6 +770,7 @@ function InternalCsChatWorkspaceInner() {
 
     if (failed.length > 0) {
       setAssetError(`분석하지 못한 이미지: ${failed.join(", ")}`)
+      throw new Error("이미지 처리에 실패했습니다. 대화에서 저장 상태를 확인한 뒤 다시 시도해 주세요.")
     } else {
       setAssetError(null)
     }
@@ -836,6 +861,10 @@ function InternalCsChatWorkspaceInner() {
       ? "첨부 이미지의 내용과 CS 대응에 필요한 사항을 분석해 주세요."
       : "")
     if (!question || isPending || uploadingAssets) return
+    if (modelMode === "deep" && (filesToUpload.length > 0 || (detail?.assets?.length ?? 0) > 0)) {
+      setError("심층 검토는 텍스트 전용입니다. 첨부가 없는 대화에서 다시 시도해 주세요.")
+      return
+    }
 
     setError(null)
     setNotice(null)
@@ -882,6 +911,8 @@ function InternalCsChatWorkspaceInner() {
       return
     }
     startTransition(async () => {
+      const deadlineAt = Date.now() + 90_000
+      const signal = AbortSignal.timeout(90_000)
       try {
         let conversationId = selectedId
         if (!conversationId) {
@@ -889,6 +920,7 @@ function InternalCsChatWorkspaceInner() {
             "/api/admin/cs-chat/conversations",
             {
               method: "POST",
+              signal,
               body: JSON.stringify({
                 title: question.slice(0, 60),
                 priority: "normal",
@@ -900,22 +932,38 @@ function InternalCsChatWorkspaceInner() {
           setSelectedId(conversationId)
         }
 
-        await uploadFiles(conversationId, filesToUpload, question)
-
-        await adminFetchJson<GenerateResponse>(
+        const requestId = await withinRequestBudget(() => generationRequestId(conversationId, question, modelMode), signal)
+        await uploadFiles(conversationId, filesToUpload, question, signal)
+        signal.throwIfAborted()
+        // Auto mode can escalate to the 40-second deep path after loading context.
+        const minimumRemaining = modelMode === "fast" ? 10_000 : 50_000
+        if (deadlineAt - Date.now() < minimumRemaining) {
+          throw new Error("첨부 처리에 시간이 걸렸습니다. 저장 상태를 확인한 뒤 생성을 다시 시도해 주세요.")
+        }
+        const generated = await adminFetchJson<GenerateResponse>(
           `/api/admin/cs-chat/conversations/${conversationId}/generate`,
           {
             method: "POST",
+            adminTimeoutMs: 95_000,
+            signal,
             body: JSON.stringify({
               question,
+              requestId,
               requestedMode: modelMode,
               requiresEvidenceReview: modelMode === "deep",
             }),
           }
         )
         setPendingFiles([])
-        await loadConversations(conversationId)
-        setNotice("AI 초안이 생성되었습니다. 외부 전달 전 담당자 검토가 필요합니다.")
+        const reloaded = await withinRequestBudget(() => loadConversations(conversationId, signal), signal)
+        signal.throwIfAborted()
+        if (reloaded) clearGenerationRequestId()
+        setNotice(!reloaded ? "요청 결과를 저장했지만 목록을 새로 받지 못했습니다. 대화를 다시 확인해 주세요."
+          : generated.result.origin === "deterministic"
+          ? "AI 생성에 실패해 근거 기반 기본 초안을 저장했습니다. 모델 연결을 확인해 주세요."
+          : generated.result.retrievalMode === "keyword_only"
+            ? "심층 초안을 생성했습니다. 문서는 키워드로 검색했으며 과거 상담 벡터 검색은 사용하지 않았습니다."
+            : "AI 초안이 생성되었습니다. 외부 전달 전 담당자 검토가 필요합니다.")
       } catch (submitError) {
         setComposer(question)
         setError(submitError instanceof Error ? submitError.message : "답변 초안을 생성하지 못했습니다.")
@@ -926,6 +974,10 @@ function InternalCsChatWorkspaceInner() {
   function rerunWithPro() {
     const question = [...(detail?.messages ?? [])].reverse().find((message) => message.role === "user")?.content
     if (!question || !selectedId || isPending) return
+    if ((detail?.assets?.length ?? 0) > 0) {
+      setError("심층 검토는 텍스트 전용입니다. 첨부가 없는 대화에서 다시 시도해 주세요.")
+      return
+    }
     if (process.env.NODE_ENV === "development" && demoMode) {
       const now = new Date().toISOString()
       const proMessage: InternalCsMessage = {
@@ -944,16 +996,28 @@ function InternalCsChatWorkspaceInner() {
     }
     setError(null)
     startTransition(async () => {
+      const signal = AbortSignal.timeout(90_000)
       try {
-        await adminFetchJson<GenerateResponse>(
+        const requestId = await withinRequestBudget(() => generationRequestId(selectedId, question, "deep"), signal)
+        signal.throwIfAborted()
+        const generated = await adminFetchJson<GenerateResponse>(
           `/api/admin/cs-chat/conversations/${selectedId}/generate`,
           {
             method: "POST",
-            body: JSON.stringify({ question, requestedMode: "deep", requiresEvidenceReview: true }),
+            adminTimeoutMs: 95_000,
+            signal,
+            body: JSON.stringify({ question, requestId, requestedMode: "deep", requiresEvidenceReview: true }),
           }
         )
-        await loadConversations(selectedId)
-        setNotice("Pro 심층 검토 초안을 추가했습니다. 최신 초안을 확인해 주세요.")
+        const reloaded = await withinRequestBudget(() => loadConversations(selectedId, signal), signal)
+        signal.throwIfAborted()
+        if (reloaded) clearGenerationRequestId()
+        setNotice(!reloaded ? "요청 결과를 저장했지만 목록을 새로 받지 못했습니다. 대화를 다시 확인해 주세요."
+          : generated.result.origin === "deterministic"
+          ? "심층 AI 생성에 실패해 근거 기반 기본 초안을 저장했습니다. 모델 연결을 확인해 주세요."
+          : generated.result.retrievalMode === "keyword_only"
+            ? "심층 초안을 생성했습니다. 문서는 키워드로 검색했으며 과거 상담 벡터 검색은 사용하지 않았습니다."
+            : "심층 검토 초안을 추가했습니다. 최신 초안을 확인해 주세요.")
       } catch (runError) {
         setError(runError instanceof Error ? runError.message : "Pro 심층 검토에 실패했습니다.")
       }

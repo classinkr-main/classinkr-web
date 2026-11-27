@@ -10,11 +10,10 @@ import "server-only"
 import {
   DEFAULT_GEMINI_FAST_MODEL,
   DEFAULT_GEMINI_MODEL,
-  GEMINI_FETCH_TIMEOUT_MS,
-  resolveGeminiModel,
-  rethrowGeminiFetchError,
+  resolveMarketingGenerationModel,
   thinkingConfigFor,
 } from "@/lib/marketing/gemini-model"
+import { fetchMarketingGemini, parseMarketingGeminiJson } from "@/lib/marketing/gemini-transport"
 import { MARKETING_INSIGHT_SYSTEM_PROMPT, MARKETING_INSIGHT_RESPONSE_SCHEMA } from "./prompt"
 import type { MarketingInsightInput } from "./input-builder"
 
@@ -30,13 +29,10 @@ export async function callMarketingGemini(
   input: MarketingInsightInput,
   mode: GeminiMode = "quality"
 ): Promise<{ result: MarketingInsightResult; raw: unknown; model: string }> {
-  const apiKey = process.env.GEMINI_API_KEY
-  if (!apiKey) throw new Error("GEMINI_API_KEY not set")
   const model =
     mode === "fast"
-      ? resolveGeminiModel("GEMINI_FAST_MODEL", DEFAULT_GEMINI_FAST_MODEL)
-      : resolveGeminiModel("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`
+      ? resolveMarketingGenerationModel("GEMINI_FAST_MODEL", DEFAULT_GEMINI_FAST_MODEL)
+      : resolveMarketingGenerationModel("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
   const thinking = thinkingConfigFor(model)
   const body = {
     systemInstruction: { parts: [{ text: MARKETING_INSIGHT_SYSTEM_PROMPT }] },
@@ -48,22 +44,11 @@ export async function callMarketingGemini(
       ...(thinking ? { thinkingConfig: thinking } : {}),
     },
   }
-  // 타임아웃은 플랫폼 상한보다 먼저 끊어야 runner 의 stale 폴백이 돌 기회를 얻는다.
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Connection: "close" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(GEMINI_FETCH_TIMEOUT_MS),
-  }).catch((e: unknown) => rethrowGeminiFetchError(e, model))
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(`Gemini ${res.status}: ${text}`)
-  }
-  const json = (await res.json()) as {
+  const json = (await fetchMarketingGemini(model, body)) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
   }
   const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? ""
-  const parsed = JSON.parse(text) as MarketingInsightResult
+  const parsed = parseMarketingGeminiJson(text) as MarketingInsightResult
   if (!parsed.headline || !Array.isArray(parsed.highlights) || !Array.isArray(parsed.next_actions)) {
     throw new Error("invalid Gemini response shape")
   }

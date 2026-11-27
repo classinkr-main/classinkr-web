@@ -47,7 +47,7 @@ interface TrafficEventCounts {
 }
 
 // 기존 flow/visitor 라우트의 스캔 상한과 동일. 전체 이벤트 기준이므로 윈도우 내
-// 행이 이 상한을 넘으면(현 트래픽 규모에서는 여유) 오래된 쪽부터 잘린다.
+// 반환 행이 잘렸는지는 exact count로 검증하며 불완전한 스캔을 전체 합계로 내보내지 않는다.
 const SCAN_LIMIT = 100_000
 const DAY_MS = 24 * 60 * 60 * 1000
 const FLOW_EVENT_NAMES = new Set(["page_view", "download_materials", "page_exit"])
@@ -55,7 +55,7 @@ const FLOW_EVENT_NAMES = new Set(["page_view", "download_materials", "page_exit"
 // event-counts 라우트의 폴백 집계와 동일 로직(50k 절단만 없음 — RPC 결과와 정합).
 function buildEventCounts(rows: TrafficEventRow[], rangeDays: number): TrafficEventCounts {
   const eventMap = new Map<string, { count: number; lastSeen: string | null }>()
-  const buttonMap = new Map<string, { event: string; count: number; lastSeen: string | null }>()
+  const buttonMap = new Map<string, { event: string; button: string; count: number; lastSeen: string | null }>()
   const dailyMap = new Map<string, number>()
 
   for (const row of rows) {
@@ -65,8 +65,8 @@ function buildEventCounts(rows: TrafficEventRow[], rangeDays: number): TrafficEv
     eventMap.set(row.event_name, event)
 
     if (row.button) {
-      const key = `${row.event_name}::${row.button}`
-      const button = buttonMap.get(key) ?? { event: row.event_name, count: 0, lastSeen: null }
+      const key = JSON.stringify([row.event_name, row.button])
+      const button = buttonMap.get(key) ?? { event: row.event_name, button: row.button, count: 0, lastSeen: null }
       button.count += 1
       if (!button.lastSeen || row.created_at > button.lastSeen) button.lastSeen = row.created_at
       buttonMap.set(key, button)
@@ -83,9 +83,9 @@ function buildEventCounts(rows: TrafficEventRow[], rangeDays: number): TrafficEv
     byEvent: Array.from(eventMap.entries())
       .map(([event, value]) => ({ event, count: value.count, lastSeen: value.lastSeen }))
       .sort((a, b) => b.count - a.count),
-    byButton: Array.from(buttonMap.entries())
-      .map(([key, value]) => ({
-        button: key.split("::")[1],
+    byButton: Array.from(buttonMap.values())
+      .map((value) => ({
+        button: value.button,
         event: value.event,
         count: value.count,
         lastSeen: value.lastSeen,
@@ -114,24 +114,28 @@ async function computeTrafficSummary(rangeDays: VisitorStatsRangeDays) {
   const [eventsResult, leadsResult] = await Promise.all([
     supabase
       .from("client_events")
-      .select("event_name, page, params, anonymous_id, button, created_at")
+      .select("event_name, page, params, anonymous_id, button, created_at", { count: "exact" })
       .gte("created_at", sinceIso)
       .order("created_at", { ascending: false })
       .limit(SCAN_LIMIT),
     supabase
       .from("leads")
-      .select("source, created_at")
+      .select("source, created_at", { count: "exact" })
       .gte("created_at", rollingSinceIso)
       .limit(SCAN_LIMIT),
   ])
 
   if (eventsResult.error) throw eventsResult.error
+  if (eventsResult.count == null || eventsResult.count !== (eventsResult.data ?? []).length) {
+    throw new Error("Traffic statistics incomplete")
+  }
   const rows = (eventsResult.data ?? []) as TrafficEventRow[]
   // 리드 조회 실패는 트래픽 요약 전체를 죽이지 않는다 — 방문자·이벤트 지표는 그대로 쓸 수 있다.
   if (leadsResult.error) {
     console.error("[GET /api/admin/traffic-summary] lead conversions:", leadsResult.error.message)
   }
-  const leadRows = (leadsResult.data ?? []) as LeadConversionRow[]
+  const leadConversionsUnavailable = Boolean(leadsResult.error) || leadsResult.count == null || leadsResult.count !== (leadsResult.data ?? []).length
+  const leadRows = (leadConversionsUnavailable ? [] : leadsResult.data ?? []) as LeadConversionRow[]
 
   // ISO 오프셋 표기가 소스마다 다를 수 있어 문자열이 아닌 epoch로 자른다.
   const kstSinceMs = new Date(kstSinceIso).getTime()
@@ -157,8 +161,8 @@ async function computeTrafficSummary(rangeDays: VisitorStatsRangeDays) {
       rangeDays
     ),
     leadConversions: buildLeadConversions(leadRows, rangeDays, now),
-    /** 리드 조회가 실패해 leadConversions 가 0으로 보이는 상태인지. 화면이 0과 미상을 구분한다. */
-    leadConversionsUnavailable: Boolean(leadsResult.error),
+    /** 리드 조회가 실패·불완전해 leadConversions 가 0으로 보이는 상태인지. 화면이 0과 미상을 구분한다. */
+    leadConversionsUnavailable,
   }
 }
 

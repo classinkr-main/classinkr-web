@@ -13,6 +13,7 @@ import "server-only"
 
 import { unstable_cache } from "next/cache"
 import { assertJsonSafeInDev } from "@/lib/server/json-safe"
+import { getVertexGenerateRequest } from "@/lib/server/vertex-ai"
 
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { DOC_GAP_BACKLOG_CACHE_TAG } from "@/lib/chatbot/cache-tags"
@@ -20,6 +21,7 @@ import { evaluateChatbotQuery } from "./service"
 
 const DRAFT_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-pro"
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY
+const VERTEX_DRAFT_TIMEOUT_MS = 8_000
 const DOC_CATEGORIES = ["start", "software", "admin", "teacher", "student", "hardware", "board"]
 
 export interface DocGapCluster {
@@ -228,7 +230,9 @@ export interface DocDraft {
 }
 
 export async function generateDocDraft(question: string): Promise<DocDraft | null> {
-  if (!GEMINI_API_KEY || !question.trim()) return null
+  const provider = process.env.DOC_DRAFT_GENERATION_PROVIDER?.trim() || "gemini"
+  if ((provider === "gemini" && !GEMINI_API_KEY) || !question.trim()) return null
+  if (provider !== "gemini" && provider !== "vertex") return null
 
   // 기존 문서를 근거로 가져온다(없으면 빈 근거로 초안 — 갭이므로 자연스럽다).
   let grounding: { title: string; urlPath: string }[] = []
@@ -283,15 +287,22 @@ export async function generateDocDraft(question: string): Promise<DocDraft | nul
     },
   }
 
+  const controller = provider === "vertex" ? new AbortController() : null
+  const timeout = controller ? setTimeout(() => controller.abort(), VERTEX_DRAFT_TIMEOUT_MS) : null
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${DRAFT_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
-      {
+    const request = controller
+      ? await getVertexGenerateRequest(process.env.DOC_DRAFT_VERTEX_MODEL?.trim() || DRAFT_MODEL, false, controller.signal)
+      : {
+          url: `https://generativelanguage.googleapis.com/v1beta/models/${DRAFT_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
+          headers: { "Content-Type": "application/json" },
+        }
+    if (controller?.signal.aborted) return null
+    const res = await fetch(request.url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: request.headers,
         body: JSON.stringify(body),
-      }
-    )
+        ...(controller ? { signal: controller.signal } : {}),
+      })
     if (!res.ok) return null
     const data = (await res.json()) as {
       candidates?: { content?: { parts?: { text?: string }[] } }[]
@@ -317,5 +328,7 @@ export async function generateDocDraft(question: string): Promise<DocDraft | nul
     }
   } catch {
     return null
+  } finally {
+    if (timeout) clearTimeout(timeout)
   }
 }
