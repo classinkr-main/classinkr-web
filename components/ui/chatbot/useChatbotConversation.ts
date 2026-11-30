@@ -366,7 +366,7 @@ export function useChatbotConversation({
             pendingAssistantScrollIdRef.current = id
             setIsStreaming(true)
             setIsSlow(false)
-            setMessages((current) => [...current, { id, role: "assistant", content: "" }])
+            setMessages((current) => [...current, { id, role: "assistant", content: "", revealPending: true }])
             return id
         }
         const updateAssistant = (updater: (message: ChatMessage) => ChatMessage) => {
@@ -761,6 +761,14 @@ export function useChatbotConversation({
     const stableRetryTurn = useCallback((messageId: string) => actionsRef.current.retryTurn(messageId), [])
     const stableStartNewChat = useCallback(() => actionsRef.current.startNewChat(), [])
     const stableUndoNewChat = useCallback(() => actionsRef.current.undoNewChat(), [])
+    // 답 글이 화면에 다 흘렀다 — 표시를 내려 창을 닫았다 열어도 지난 답을 다시 흘리지 않는다.
+    const markAnswerRevealed = useCallback((messageId: string) => {
+        setMessages((current) =>
+            current.some((message) => message.id === messageId && message.revealPending)
+                ? current.map((message) => (message.id === messageId ? { ...message, revealPending: false } : message))
+                : current
+        )
+    }, [])
 
     const hasUserMessages = useMemo(() => messages.some((message) => message.role === "user"), [messages])
 
@@ -780,5 +788,6 @@ export function useChatbotConversation({
         retryTurn: stableRetryTurn,
         startNewChat: stableStartNewChat,
         undoNewChat: stableUndoNewChat,
+        markAnswerRevealed,
     }
 }

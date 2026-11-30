@@ -166,6 +166,7 @@ export function FloatingChatbot() {
         retryTurn,
         startNewChat,
         undoNewChat,
+        markAnswerRevealed,
     } = useChatbotConversation({
         pathname,
         hidden,
@@ -795,6 +796,7 @@ export function FloatingChatbot() {
                                             onRetry={retryTurn}
                                             closeAfterInChatNavigation={closeAfterInChatNavigation}
                                             bottomRef={bottomRef}
+                                            onAnswerRevealed={markAnswerRevealed}
                                         />
                                     </div>
                                 </motion.div>
@@ -839,7 +841,6 @@ export function FloatingChatbot() {
                                 isVisible={isPanelVisible}
                                 cooldownSeconds={cooldownSeconds}
                                 isSending={isSending}
-                                isStreaming={isStreaming}
                                 shouldReduceMotion={shouldReduceMotion}
                                 sendQuestion={sendQuestion}
                                 shouldStickListToBottom={shouldStickListToBottom}

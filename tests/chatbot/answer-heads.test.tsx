@@ -200,8 +200,9 @@ describe("복합 답 머리 그리기", () => {
   it("흐르는 중 머리 줄만 온 끝 덩이는 굵게, 커서는 그 줄 끝에 둔다(빈 문단 없음)", () => {
     const partial = "1. 수업 녹화 켜기\n녹화는 설정에서 켜요.\n\n2. 학생 출"
     const html = render(partial, "assistant", true)
-    expect(html).toContain('<div><p class="font-semibold" data-chat-answer-head="">1. 수업 녹화 켜기</p>')
-    expect(html).toMatch(/<div class="pt-1\.5"><p class="font-semibold" data-chat-answer-head="">2\. 학생 출<span[^>]*aria-hidden="true"[^>]*><\/span><\/p><\/div>/)
+    // 흐르는 동안 새 덩이는 한 번 떠오르는 클래스(chat-block-in)가 붙는다.
+    expect(html).toMatch(/<div(?: class="chat-block-in")?><p class="font-semibold" data-chat-answer-head="">1\. 수업 녹화 켜기<\/p>/)
+    expect(html).toMatch(/<div class="pt-1\.5(?: chat-block-in)?"><p class="font-semibold" data-chat-answer-head="">2\. 학생 출<span[^>]*aria-hidden="true"[^>]*><\/span><\/p><\/div>/)
     expect(html).not.toContain("<p></p>")
     // 다 온 글이면 머리 줄만 있는 덩이는 머리가 아니어서 굵게가 없다.
     expect(render(partial)).not.toContain("data-chat-answer-head")

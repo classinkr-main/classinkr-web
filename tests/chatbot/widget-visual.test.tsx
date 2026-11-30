@@ -60,12 +60,19 @@ describe("챗봇 위젯 면·색·글자 규칙", () => {
     expect(code("components/ui/chatbot/ChatbotHeader.tsx")).not.toMatch(/opacity: \[1, 0\.45, 1\]/)
   })
 
-  it("입력 포커스는 테두리 위에 겹친 한 선이고, 비활성 전송은 skeleton 면이다(CX-16)", () => {
+  it("입력 포커스는 테두리 위에 겹친 한 선이고, 보내기는 상자 없는 아이콘·비활성은 흐린 아이콘이다(CX-16, 2026-11-30)", () => {
     const composer = code("components/ui/chatbot/ChatComposer.tsx")
     expect(composer).toContain("focus-within:border-fg-accent focus-within:outline-2 focus-within:-outline-offset-1 focus-within:outline-fg-accent")
     expect(composer).not.toContain("outline-offset-2")
-    expect(composer).toContain("disabled:bg-surface-skeleton")
+    expect(composer).toContain("bg-transparent text-fg-accent")
+    expect(composer).toContain("disabled:text-fg-muted")
+    expect(composer).not.toContain("bg-fg-accent")
     expect(composer).not.toMatch(/opacity: isSubmitBlocked/)
+  })
+
+  it("기다리는 동안 무한 반복 모션(점 튀기기·링·진행선)이 없다", () => {
+    expect(code("components/ui/chatbot/ChatComposer.tsx")).not.toContain("repeat: Infinity")
+    expect(code("components/ui/chatbot/MessageList.tsx")).not.toContain("repeat: Infinity")
   })
 })
 
