@@ -473,6 +473,16 @@ main:has([data-ledger-sheet]) > .mx-auto {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+/* 챗봇 답이 흐르는 동안 새 문단·항목이 한 번 떠오른다(components/ui/chatbot/MessageList.tsx). 반복 없음. */
+@keyframes chat-block-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.chat-block-in { animation: chat-block-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-block-in { animation: none; }
+}
+
 @keyframes shake {
   0%,100%{transform:translateX(0)}
   25%{transform:translateX(-3px)}

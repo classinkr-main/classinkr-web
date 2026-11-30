@@ -45,7 +45,6 @@ interface ChatComposerProps {
     // 429 뒤 남은 대기 초. 0 보다 크면 보내기를 막는다(안내는 오류 말풍선 한 곳에서 한다).
     cooldownSeconds: number
     isSending: boolean
-    isStreaming: boolean
     shouldReduceMotion: boolean | null
     sendQuestion: (question: string) => Promise<void>
     // 입력창이 커질 때 맨 아래 근처의 목록을 맨 아래에 붙여 둘지. 셸이 답 머리를 맞춰 둔 채 받는 중이면 false 다 —
@@ -62,7 +61,6 @@ export function ChatComposer({
     isVisible,
     cooldownSeconds,
     isSending,
-    isStreaming,
     shouldReduceMotion,
     sendQuestion,
     shouldStickListToBottom,
@@ -133,15 +131,6 @@ export function ChatComposer({
         >
             {/* 불투명 sheet 면 + 위 hair 선(CX-14). 반투명·blur 없음. */}
             <form onSubmit={handleSubmit} className="relative w-full overflow-hidden border-t border-line-hair bg-surface-sheet p-3.5">
-                {/* 답을 받는 동안 위 가장자리를 지나가는 진행 표시선. 단색 accent 토큰(CX-15) */}
-                {(isSending || isStreaming) && !shouldReduceMotion && (
-                    <motion.div
-                        aria-hidden
-                        className="pointer-events-none absolute left-0 top-0 h-[2px] w-1/3 bg-fg-accent"
-                        animate={{ x: ["-100%", "300%"] }}
-                        transition={{ duration: 1.5, repeat: Infinity, ease: "easeInOut" }}
-                    />
-                )}
                 {/* 입력 상자: 조작 경계는 line-control 1px. 포커스는 테두리를 accent 로 바꾸고 그 위에 2px 링을 −1px 겹쳐
                     한 선으로 그린다(DESIGN.md §6 '입력은 한 선', CX-16). 예전에는 옅은 테두리와 2px 떨어진 링이 이중선이었다. */}
                 <div className="flex items-end gap-2 rounded-[16px] border border-line-control bg-surface-sheet p-1.5 transition-colors focus-within:border-fg-accent focus-within:outline-2 focus-within:-outline-offset-1 focus-within:outline-fg-accent">
@@ -162,18 +151,19 @@ export function ChatComposer({
                         data-focus-ring="parent"
                         className="min-h-11 max-h-28 flex-1 resize-none rounded-[12px] border-0 bg-transparent px-3 py-2.5 text-ui leading-6 text-fg-ink placeholder:text-fg-placeholder focus-visible:outline-none transition-[height] duration-150 ease-out"
                     />
-                    {/* 비활성(빈 입력·보내는 중·429 대기)은 흐린 초록이 아니라 skeleton 면 + 흐린 아이콘이다 — 눌리는 것처럼 보이지 않게(CX-16). */}
+                    {/* 보내기는 상자 없이 아이콘만 둔다(2026-11-30 결정, B4 의 초록 상자를 대신함). 누름 영역은 44px 그대로.
+                        비활성(빈 입력·보내는 중·429 대기)은 흐린 아이콘이라 눌리는 것처럼 보이지 않는다(CX-16). */}
                     <motion.button
                         type="submit"
                         disabled={isSubmitBlocked}
                         whileHover={isSubmitBlocked ? undefined : { scale: 1.05 }}
                         whileTap={isSubmitBlocked ? undefined : { scale: 0.95 }}
                         transition={m(CHATBOT_MOTION.micro, shouldReduceMotion)}
-                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-fg-accent bg-fg-accent text-fg-on-accent transition-colors enabled:hover:border-fg-accent-hover enabled:hover:bg-fg-accent-hover disabled:cursor-not-allowed disabled:border-line-hair disabled:bg-surface-skeleton disabled:text-fg-muted"
+                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-transparent text-fg-accent transition-colors enabled:hover:text-fg-accent-hover disabled:cursor-not-allowed disabled:text-fg-muted"
                         // 보내는 동안에는 스피너에 이름을 준다(CX-09). 대기 중에는 남은 초를 들려준다.
                         aria-label={isSending ? "답변을 기다리는 중" : isCoolingDown ? `${cooldownSeconds}초 뒤에 보낼 수 있어요` : "질문 보내기"}
                     >
-                        {isSending ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden /> : <Send className="h-4 w-4" aria-hidden />}
+                        {isSending ? <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden /> : <Send className="h-5 w-5" aria-hidden />}
                     </motion.button>
                 </div>
             </form>

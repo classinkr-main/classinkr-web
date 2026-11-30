@@ -53,6 +53,16 @@ export const CHATBOT_MOTION = {
         repeat: Infinity,
         ease: "easeInOut" as const,
     },
+    // 답변이 말하듯 흐르는 속도(lib/chatbot/stream-reveal.ts): 어절 단위, 문장 끝에서 잠깐 멈춤,
+    // 긴 답변은 전체가 대략 2.5초(+짧은 멈춤) 안에 끝나도록 처음부터 빨라진다.
+    streamReveal: {
+        charsPerSecond: 70,
+        maxCatchUpSeconds: 2.5,
+        sentencePauseMs: 150,
+        lineBreakPauseMs: 230,
+        maxWordLength: 14,
+        maxWordsPerStep: 3,
+    },
 } as const
 
 /**

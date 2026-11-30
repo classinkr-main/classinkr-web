@@ -40,6 +40,9 @@ export interface ChatMessage {
     interrupted?: boolean
     // 상담 연결 카드가 생길 때 고정한 상담 요약(B2). 있으면 복원 저장에 가린 글로 남긴다.
     handoffSummary?: string
+    // 이번 대화에서 막 받은 답 — 한 번에 통째로 와도 처음부터 말하듯 흘려 보인다. 다 흐르면 내린다.
+    // 복원 저장(conversation-storage)은 정해 둔 필드만 남기므로 여기에 실리지 않는다.
+    revealPending?: boolean
 }
 
 // /api/chatbot/query/stream 의 NDJSON 이벤트(서버 ChatbotStreamEvent 와 구조 일치).
