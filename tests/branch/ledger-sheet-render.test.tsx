@@ -153,11 +153,27 @@ describe("F-19 — 대기 초안이 걸린 달의 계", () => {
 
 describe("F-32 · F-31 — 정정 행 # 와 2월 W5 머리", () => {
   it("정정 행은 흐린 '342*' 와 대체 툴팁, 연필도 정정이라고 말한다", () => {
-    const html = render(sheetProps([correction]))
+    const html = render(sheetProps([correction], { initialShowRowNumbers: true }))
     expect(html).toContain('title="장부 정정 · 시트 342행의 11월을 대체"')
     expect(html).toContain(">342*</td>")
     expect(html).toContain('aria-label="장부에서 정정한 행"')
     expect(html).not.toContain("장부에서 입력한 행(시트에 없는 행)")
+  })
+
+  it("# 열은 기본으로 숨긴다 — 켜는 버튼만 있고, 고객 열이 맨 왼쪽(left 0)에 붙는다", () => {
+    const html = render(sheetProps([correction]))
+    expect(html).not.toContain(">342*</td>")
+    expect(html).toContain('aria-pressed="false"')
+    expect(html).toContain("# 행 번호")
+    expect(html).toContain('data-sheet-frozen-w="156"')
+  })
+
+  it("필터 아이콘은 시트 호버 · 머리 포커스 때만 보이고, 걸린 필터 요약은 늘 보인다", () => {
+    const html = render(sheetProps([plain], { filters: { "m0.w1": ["any"] } }))
+    expect(html).toContain("group/sheet")
+    expect(html).toContain("group-hover/sheet:opacity-60 group-focus-visible/fhead:opacity-60 opacity-0")
+    // 걸린 열(m0.w1)은 초록 바탕 머리
+    expect(html).toMatch(/bg-\[#084734\][^>]*>\s*<button[^>]*data-sheet-filter-key="m0.w1"/)
   })
 
   it("2월 W5 는 필터 메뉴가 없는 흐린 머리 — W4 까지는 그대로 메뉴", () => {
