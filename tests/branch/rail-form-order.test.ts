@@ -113,13 +113,15 @@ describe("DraftQueue — 다음 단계 알약 하나 + 펼친 줄 글자 링크(
     return { start, text: source.slice(start, source.indexOf("</button>", start)) }
   }
 
-  it("적용 알약은 체크완료 줄에만, 채운 초록(#084734 · 흰 글자)으로 '적용' 라벨과 확인 다이얼로그를 그대로 쓴다", () => {
+  it("적용 버튼은 체크완료 줄에만, 배경 없이 진한 초록 굵은 글자(#084734)로 '적용' 라벨과 확인 다이얼로그를 그대로 쓴다", () => {
     const source = read(queuePath)
     // 2026-11-25(F-39): 알약에 key·ref 가 붙어 onClick 이 길어졌다 — 갈래 시작(nextStep === "apply")부터 그 버튼 끝까지 본다.
     const apply = block(source, 'nextStep === "apply" ? (')
     expect(apply.text).toContain("setConfirmApplyDraft(draft)")
-    expect(apply.text).toContain("rounded-full bg-[#084734]")
-    expect(apply.text).toContain("text-white")
+    // 2026-11-30: 배경을 빼고 글자 + 색만 — 채운 초록 · 흰 글자로 돌아가지 않게 막는다.
+    expect(apply.text).toContain("font-bold text-[#084734]")
+    expect(apply.text).not.toMatch(/\bbg-\[#/)
+    expect(apply.text).not.toContain("text-white")
     expect(apply.text).toContain("적용")
     // 활성 조건은 예전 적용 버튼 식 그대로 — 다만 진행 중(줄·다른 반영)은 disabled 가 아니라 aria-disabled 라 누른 알약이
     // 포커스를 잃지 않는다(F-39 · F-20, 2026-11-25).
@@ -129,11 +131,12 @@ describe("DraftQueue — 다음 단계 알약 하나 + 펼친 줄 글자 링크(
     expect(apply.text).toContain("aria-label={`${customerName} 적용`}")
   })
 
-  it("체크 알약은 검토중 줄에만, 옅은 초록(#ECFDF5)으로 '체크' — 체크 해제는 펼친 줄의 글자 링크로", () => {
+  it("체크 버튼은 검토중 줄에만, 배경 없이 중간 초록 글자(#1F7A55)로 '체크' — 체크 해제는 펼친 줄의 글자 링크로", () => {
     const source = read(queuePath)
     const check = block(source, 'nextStep === "check" ? (')
     expect(check.text).toContain("onClick={() => void runToggle(draft.id)}")
-    expect(check.text).toContain("rounded-full bg-[#ECFDF5]")
+    expect(check.text).toContain("text-[#1F7A55]")
+    expect(check.text).not.toMatch(/\bbg-\[#/)
     expect(check.text).toContain('disabled={draft.status === "applied" || draft.status === "cancelled"}')
     expect(check.text).toContain("aria-disabled={isRowBusy(draft.id) || undefined}")
     expect(check.text).toContain("aria-label={`${customerName} 체크`}")

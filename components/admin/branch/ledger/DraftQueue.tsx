@@ -799,7 +799,9 @@ export function DraftQueue({
                       {legacyWeekReplace ? " · 주의: 적용하면 월 금액 전체가 바뀝니다" : ""}
                     </span>
                   </button>
-                  {/* 오른쪽: 금액(확도 색) 밑에 다음 단계 버튼 하나만 — 검토중이면 체크, 체크완료면 적용. 적용 · 취소된
+                  {/* 오른쪽: 금액(확도 색) 밑에 다음 단계 버튼 하나만 — 검토중이면 체크, 체크완료면 적용. 배경 없이 글자 + 색만
+                      (2026-11-30): 체크는 중간 초록 · 적용은 진한 초록 굵게, 마우스를 올리면 밑줄. 확도 색(빨강 · 파랑 · 갈색)과
+                      겹치지 않는 초록 계열이라 금액 색과 헷갈리지 않는다. 적용 · 취소된
                       초안은 버튼 없이 상태 글자만. 활성 조건 · 확인 다이얼로그는 예전 체크/적용 버튼과 같다. */}
                   <div className="flex shrink-0 flex-col items-end">
                     <span
@@ -818,7 +820,7 @@ export function DraftQueue({
                         onClick={() => void runToggle(draft.id)}
                         disabled={draft.status === "applied" || draft.status === "cancelled"}
                         aria-disabled={isRowBusy(draft.id) || undefined}
-                        className={`inline-flex h-[18px] min-w-[40px] items-center justify-center gap-1 rounded-full bg-[#ECFDF5] px-2 text-[11px] font-bold text-[#084734] transition hover:bg-[#BDEFD8] disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${FOCUS_RING}`}
+                        className={`inline-flex h-[18px] min-w-[40px] items-center justify-end gap-1 rounded-full text-[11.5px] font-semibold text-[#1F7A55] underline-offset-2 transition hover:underline disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${FOCUS_RING}`}
                         aria-label={`${customerName} 체크`}
                         title="초안 체크"
                       >
@@ -838,7 +840,7 @@ export function DraftQueue({
                         }}
                         disabled={draft.status !== "checked" || mode !== "server" || draft.id.startsWith("local-")}
                         aria-disabled={isRowBusy(draft.id) || applyBusy || undefined}
-                        className={`inline-flex h-[18px] min-w-[40px] items-center justify-center gap-1 rounded-full bg-[#084734] px-2 text-[11px] font-bold text-white transition hover:bg-[#065c41] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 ${FOCUS_RING}`}
+                        className={`inline-flex h-[18px] min-w-[40px] items-center justify-end gap-1 rounded-full text-[11.5px] font-bold text-[#084734] underline-offset-2 transition hover:underline disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 ${FOCUS_RING}`}
                         aria-label={`${customerName} 적용`}
                         title={
                           mode !== "server" || localOnly
