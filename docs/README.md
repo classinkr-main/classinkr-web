@@ -50,6 +50,10 @@ Admin 관련 작업은 [Admin 지침 맵](./active/admin-guidance-map.md)에서 
   - 문서/정보 탭 기반 챗봇 지식베이스와 FAQ 통계 설계
 - [active/chatbot-cs-symptom-triage-2026-11-06.md](./active/chatbot-cs-symptom-triage-2026-11-06.md)
   - **챗봇 증상형 CS 질문 트리아지.** "기관 등록 안됨", "에러나요" 같은 증상 질문을 공개 문제 해결 문서 섹션으로 잇는 규칙, 4회 평가 루프 수치(기준선 32% → 블라인드 43/43), 평가셋·커버리지 검사 재실행 방법
+- [active/chatbot-first-contact-audit-2026-11-13.md](./active/chatbot-first-contact-audit-2026-11-13.md)
+  - **챗봇 첫 방문자 질문 점검.** 이상 답변 화면 11장의 원인(종료된 모델, 낱말 하나로 정한 주제, 잘린 근거), 기본 사실 답 68개와 근거 선별(모델은 문서 문장만 고름) 도입, 방식별 측정 수치(첫 방문자 질문 좋은 답 24% → 95%, 모델이 쓴 답의 근거 밖 단정 51%), `CHATBOT_FINAL_ANSWER_LLM` 스위치, 확인이 필요한 답 기준
+- [active/chatbot-structure-round-2026-11-18.md](./active/chatbot-structure-round-2026-11-18.md)
+  - **챗봇 구조 변경과 측정 기록(2026-11-18).** 질문마다 정규식·정해 둔 답을 더하는 방식이 처음 보는 질문에 통하지 않은 측정(29% → 30%), 정해 둔 답 확인 관문·두 번째 검색 도입, 크레딧 소진(HTTP 402)으로 무효가 된 측정, 모델이 죽은 상태의 결함과 고정 문구·차단기 수정, 아직 재지 못한 것과 다시 재는 명령, 사람이 정할 일(확인할 사실 17건·문서 공백 50건). 현재 구조의 정본은 [플레이북 05](./active/playbook/05-chatbot.md)
 - [active/docs-center-content-guidelines.md](./active/docs-center-content-guidelines.md)
   - 공개 문서 탭의 가이드/매뉴얼/도움말 작성 지침과 미완성 콘텐츠 처리 규칙
 - [active/classin-software-feature-inventory.md](./active/classin-software-feature-inventory.md)
@@ -64,6 +68,8 @@ Admin 관련 작업은 [Admin 지침 맵](./active/admin-guidance-map.md)에서 
   - 하드웨어 재고관리 프로세스 정의서(2026-10-27)와 현재 구현의 차이, 결정 대기 질문, 만드는 순서
 - [hardware-ops/distributor-settlement.md](./hardware-ops/distributor-settlement.md)
   - **하드웨어 C방식/H방식 총판 정산.** 총판용 견적서 발행(고객 동의·설치 완료·직접), 원가 미수금, 방식별 매출 원장 초안 시점
+- [active/distributor-quote-with-customer-quote-plan-2026-11-20.md](./active/distributor-quote-with-customer-quote-plan-2026-11-20.md)
+  - **고객 견적 작성 시 총판(퀴드러닝) 견적서 같이 만들기(구현 · 결정 확정).** FY2026 정책표 → 원가 템플릿 공급가, 작성기 총판 공급가 표·저장 시 정산 초안, 수신 대표 조혜리·참조 배철웅, 프로모션 증정 토글, 누적 대수 구간가 추천
 - [active/erp-blueprint-2026-06-22.md](./active/erp-blueprint-2026-06-22.md)
   - 어드민 → 지사 운영 OS(ERP) 청사진 & 실행 로드맵(Account 360 스파인·귀속·노션 캘린더 라이브 연동·거버넌스 결정)
 - [active/marketing-tab-dashboard-restructure-2026-09-14.md](./active/marketing-tab-dashboard-restructure-2026-09-14.md)
@@ -72,8 +78,16 @@ Admin 관련 작업은 [Admin 지침 맵](./active/admin-guidance-map.md)에서 
   - **마케팅 탭 운영 중 광고 · 캠페인 분석 · 주간(월~일) 분석 기획(결정 대기).** 흩어진 캠페인 화면·리드 기준 세 가지·주간 보고서 한계 진단, "광고" 탭(운영 중 · 캠페인 · 주간) 제안, 주 기간·8주 추이 API, 데이터 보강(상태 조회·리드 광고 id), 결정 D1~D8
 - [active/admin-lead-visitor-glance-plan-2026-11-04.md](./active/admin-lead-visitor-glance-plan-2026-11-04.md)
   - **어드민 첫 화면 방문·문의 바로 보기 기획(결정 대기).** Overview 리드 숫자가 "내 담당·확인됨"만 세어 새 문의가 0으로 보이는 원인, 최상단 "지금" 띠·전사 범위·사이드바 문의 배지(P0), 방문·문의 추이·화면 안 알림(P1), 담당 원천(P2), 결정 D1~D8
+- [active/admin-compass-audit-2026-11-25.md](./active/admin-compass-audit-2026-11-25.md)
+  - **어드민 · Compass 점검과 브랜치 통합 기록(2026-11-25).** 브랜치 71개 분류(병합 15 · 이미 반영 33 · 보류 23)와 PR #112, 운영 DB 읽기 전용 실측, 고친 것(시트 동기화 0행 가드 · 1000행 절단 · 오류 은폐 · 직렬 읽기 · 하이드레이션), 남은 위험(발송 중복 · 결제 복구 · 접근 정책 · 미등록 크론), 색인 마이그레이션 2개(미적용), 사람이 정할 일 14건, Compass 저장소 코드 점검과 브랜치 표(§4), 결정 뒤 후속 진행 기록(§6 — 적용한 마이그레이션 · 확인 대기 · 후속 수정)
 - [active/admin-sidebar-reorder-fold-plan-2026-11-09.md](./active/admin-sidebar-reorder-fold-plan-2026-11-09.md)
   - **어드민 사이드바 순서 재배치·접기 — D안(상시 고정 + 범주별 접기) 구현, CS 콘솔은 콘텐츠 밑.** 지금 배열의 문제(한 소제목 아래 7개, CRM·CS 콘솔 5·8번째, 마케팅·분석 소제목 중복, 이름 없는 "기타"), 공통 바닥 F1~F6(업무 단위 범주·하루 동선 순서·도달성 불변), 시안 A 순서만 · B 범주 아코디언 · C 상시 최소 · D 상시 고정 + 범주별 접기(권장), 결정 D1~D6. 목업 [mockups/admin-sidebar-reorder-fold-2026-11-09.html](./active/mockups/admin-sidebar-reorder-fold-2026-11-09.html)
+- [active/sales-workspace-simplification-plan-2026-11-20.md](./active/sales-workspace-simplification-plan-2026-11-20.md)
+  - **매출 장부 · 견적 문서 · 사이드바 간소화 기획.** 2026-11-20 회의 결정(12월 1일 시트 잠금 · 장부가 원본, 시트와 같은 건별 표, 확도 5단계, 견적 탭 셋 · 첫 화면 템플릿, 관리자 외 간소 사이드바)과 현재 코드의 차이, 작업 묶음 W0~W5, 결정 D1~D9, 진행 중 세션과 겹치는 곳
+- [active/ledger-filter-plan-2026-11-24.md](./active/ledger-filter-plan-2026-11-24.md)
+  - **매출 장부 필터 고도화 · 편의 기능 · 디자인 디벨롭 기획 — P0 구현됨(2026-11-25, §8), P1 · P2 결정 대기.** 로컬에서 써 본 결과(주 칸 금액 앞자리 잘림, `#`이 시트 행 번호가 아님, 기본 필터와 열 필터가 몰래 겹침, 접힌 필터가 안 보임, 체크 큐 카드가 커서 3건만 보임), 회의 업무별 클릭 수, P0 5개(12월 1일 시트 잠금 전) · P1(기한 지난 예정 알림 · 한 주 자동 연장 포함 — D8~D10 확정, 경고 아닌 알림 톤) · P2, 결정 D1~D10
+- [active/ledger-revenue-usage-review-2026-11-25.md](./active/ledger-revenue-usage-review-2026-11-25.md)
+  - **매출 장부 전체 평가 · 매출 정보 활용 방안 · 예상 피드백 점검(결정 대기).** 8개 기준 평가표(종합 C+ — 정확성 · 원본 전환 준비도가 관건), 화면별 매출 숫자 지도와 불일치 10건(장부 한 화면 안 3건), 시트 잠금 때 같이 멈추는 숫자(DSH 실적 · Compass 매출), 활용 방안 U-1~U-10, 견적 피드백에서 옮겨 온 예상 피드백 E-1~E-26, 12월 1일 전 우선순위, 결정 D1~D10
 - [active/admin-usage-triage-2026-09-25.md](./active/admin-usage-triage-2026-09-25.md)
   - **어드민 사용 실측·탭 정리.** 운영 DB 읽기 전용 집계로 본 화면별 사람 사용 흔적(Home 어드민 쓰기 ≈0, 매니저 업무는 Compass), 멈춘 원천(NEO env 누락·시트 권한), 기본 숨김·매니저별 숨기기, 심폐소생 Top 5, 결정 대기 D1~D8
 - [active/crm-tab-develop-plan-2026-09-12.md](./active/crm-tab-develop-plan-2026-09-12.md)
@@ -107,6 +121,8 @@ Admin 관련 작업은 [Admin 지침 맵](./active/admin-guidance-map.md)에서 
   - **갈매봇(어드민 전역 AI 위젯)·AI 올인원 탭·원격 오더 기획.** 오더 등급(R0~R4), 오더 카드 사양, 안전 설계, 프론트 구현 현황과 서버 연결 지점
 - [active/admin-ai-structure-worklist-2026-09-29.md](./active/admin-ai-structure-worklist-2026-09-29.md)
   - **갈매봇 실행 로드맵.** 서버 구조(조율기·오더 레지스트리·확인 API), 조회·쓰기 후보 함수와 되돌리기 가능 여부, 단계별 작업 id(S0~S5, F)와 완료 기준
+- [active/home-mcp-operations.md](./active/home-mcp-operations.md)
+  - **홈페이지 MCP(`/api/mcp`) 운영.** 토큰 두 형식(옛 `이름:토큰`·넓힌 scope/만료), 범위 뜻, 옮기는 절차, 쓰기 안전장치(묶음 1개·분당 상한·idempotency_key)와 인스턴스 메모리 한계, 연락처 가림·감사, 공용 도구 레지스트리
 - [active/internal-crm-backend-operating-plan-2026-06-26.md](./active/internal-crm-backend-operating-plan-2026-06-26.md)
   - 내부 동료가 매일 쓰는 자체 CRM의 기록 입력, 회의록/녹음 모으기, 고객 360, 다음 액션 운영 기준
 - [active/admin-3-revenue-sheet-workspace-plan-2026-06-29.md](./active/admin-3-revenue-sheet-workspace-plan-2026-06-29.md)

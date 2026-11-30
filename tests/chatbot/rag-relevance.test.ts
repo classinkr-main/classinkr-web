@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { evaluateChatbotQuery } from "@/lib/chatbot/service"
+import { evaluateChatbotQuery, streamChatbotQuery, type ChatbotStreamEvent } from "@/lib/chatbot/service"
+
+import { enableGenerateMode, stubFetchWithEvidenceSelection } from "./helpers/final-answer-llm"
 
 function disableExternalChatbotServices() {
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "")
@@ -81,8 +83,72 @@ describe("chatbot RAG source relevance", () => {
       })
       expect(result.sources).toHaveLength(1)
       expect(result.answer).toContain("수업 운영 솔루션")
+      expect(result.answer).toContain("복습")
+      expect(result.answer).not.toContain("요금제")
       expect(result.answer).not.toContain("문서에서 바로 맞는 답을 찾지 못했습니다")
     }
+  })
+
+  it("gives a beginner a first-lesson example and an actionable source", async () => {
+    disableExternalChatbotServices()
+    const result = await evaluateChatbotQuery("우리 학원에서는 어떻게 써요?", { generateAnswer: false })
+
+    expect(result.answerMode).toBe("direct_answer")
+    expect(result.answer).toMatch(/한 반.*PDF 교안[\s\S]*수업 시간[\s\S]*복습 자료/)
+    expect(result.sources.map(({ urlPath }) => urlPath)).toContain("/docs/teacher/course-activities")
+    expect(result.needsHandoff).toBe(false)
+  })
+
+  it("addresses the equipment constraint and English class example before any pricing", async () => {
+    disableExternalChatbotServices()
+    const result = await evaluateChatbotQuery(
+      "학생 25명인 영어학원인데 전자칠판 없이도 시작할 수 있어요? 첫 수업에서 어떻게 쓰는지 예를 들어주세요.",
+      { generateAnswer: false }
+    )
+
+    expect(result.answer.split("\n")[0]).toMatch(/전자칠판 없이도.*컴퓨터/)
+    expect(result.answer).toContain("영어 지문 PDF")
+    expect(result.answer).not.toMatch(/요금제|견적/)
+    expect(result.sources.map(({ urlPath }) => urlPath)).toEqual([
+      "/docs/start/pc-install",
+      "/docs/teacher/course-activities",
+    ])
+  })
+
+  it("covers all flipped lesson phases in both public response paths", async () => {
+    disableExternalChatbotServices()
+    const message = "플립러닝 수업에서 EDB 교안을 예습 자료로 배포하고, 본 수업에서는 토론한 뒤 복습 자료를 제공하려면 어떻게 구성하면 좋나요?"
+    const result = await evaluateChatbotQuery(message, { generateAnswer: false })
+    const events: ChatbotStreamEvent[] = []
+    await streamChatbotQuery({ message, context: { showSources: true } }, {}, (event) => events.push(event))
+
+    expect(result.answer).toMatch(/예습[\s\S]*EDB 교안[\s\S]*그룹 토론[\s\S]*복습 자료/)
+    expect(result.answer).not.toContain("열람 기록")
+    expect(result.sources.map(({ urlPath }) => urlPath)).toEqual([
+      "/docs/software/classroom-tools",
+      "/docs/teacher/course-activities",
+    ])
+    expect(events).toContainEqual({ type: "replace", answer: result.answer })
+  })
+
+  it.each([
+    ["EDB로 플립러닝을 할 때 예습 자료, 토론, 복습을 어떻게 구성해요?", "학습 자료로 EDB 교안을 예습용으로 배포하고 학생의 열람 여부를 확인할 수 있어요."],
+    ["EDB 교안으로 플립러닝 예습, 그룹 토론, 복습을 한 코스에 구성하려면요?", "예습에는 EDB 교안이나 관련 PDF를 학습 자료에 올려요.\n본 수업에서는 그룹 토론을 해요.\n마지막으로 복습 자료를 공유해요."],
+  ])("keeps a grounded lesson draft when generated text misanswers %s", async (message, text) => {
+    disableExternalChatbotServices()
+    vi.stubEnv("CHATBOT_FINAL_ANSWER_LLM", "generate")
+    vi.stubEnv("GEMINI_API_KEY", "test-gemini-key")
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text }] } }],
+      }),
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const result = await evaluateChatbotQuery(message)
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(":generateContent"), expect.anything())
+    expect(result.answer).toMatch(/미리 볼 부분을 PDF나 이미지[\s\S]*그룹 토론[\s\S]*복습 자료/)
   })
 
   it("answers hardware spec questions from the board lineup specs", async () => {
@@ -143,9 +209,11 @@ describe("chatbot RAG source relevance", () => {
     }
   })
 
-  it("uses Gemini inference for Classin questions without matching docs", async () => {
+  it("does not let the model write an answer for Classin questions without matching docs (generate mode)", async () => {
+    // 2026-11-20 조사 G13: 근거 선별이 문서 문장을 고른 답만 모델이 다시 쓴다. 문서가 없는 질문에 모델이 "가능합니다"를 지어 쓰던 길을 막았다.
     disableExternalChatbotServices()
     vi.stubEnv("GEMINI_API_KEY", "test-gemini-key")
+    enableGenerateMode()
     vi.stubEnv("GEMINI_FAST_MODEL", "")
     vi.stubEnv("GEMINI_REASONING_MODEL", "")
     vi.stubEnv("GEMINI_MODEL", "")
@@ -167,31 +235,21 @@ describe("chatbot RAG source relevance", () => {
         ],
       }),
     })
-    vi.stubGlobal("fetch", fetchMock)
+    stubFetchWithEvidenceSelection(fetchMock)
 
     const result = await evaluateChatbotQuery("클래스인으로 플립러닝 설계도 가능해?")
 
     expect(result.detectedCategory).toBe("general")
     expect(result.sources).toHaveLength(0)
-    expect(result.answerMode).toBe("direct_answer")
-    expect(result.unresolved).toBe(false)
-    expect(result.answer).toContain("플립러닝")
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/models/gemini-2.5-flash:generateContent?key=test-gemini-key"),
-      expect.objectContaining({
-        method: "POST",
-      })
-    )
-    const generationCall = fetchMock.mock.calls.find(([url]) =>
-      String(url).includes(":generateContent")
-    )
-    const body = JSON.parse(String(generationCall?.[1]?.body))
-    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 })
+    expect(result.answer).not.toContain("가능합니다. Classin은 플립러닝처럼")
+    const generationCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes(":generateContent"))
+    expect(generationCalls).toHaveLength(0)
   })
 
-  it("ignores unsupported configured fast Gemini models and uses the stable default", async () => {
+  it("ignores unsupported configured fast Gemini models and uses the default first model (gemini-4-hydrogen)", async () => {
     disableExternalChatbotServices()
     vi.stubEnv("GEMINI_API_KEY", "test-gemini-key")
+    enableGenerateMode()
     vi.stubEnv("GEMINI_FAST_MODEL", "gemini-2.0-flash")
 
     const fetchMock = vi.fn().mockResolvedValue({
@@ -203,7 +261,7 @@ describe("chatbot RAG source relevance", () => {
               parts: [
                 {
                   text:
-                    "가능합니다. Classin은 프로젝트형 수업에서도 자료 공유, 수업 진행, 녹화 복습 흐름을 함께 운영할 수 있습니다.",
+                    "가능합니다. Classin은 토론형 수업에서도 자료 공유, 판서, 녹화 복습 흐름을 묶어 운영할 수 있습니다.",
                 },
               ],
             },
@@ -211,23 +269,28 @@ describe("chatbot RAG source relevance", () => {
         ],
       }),
     })
-    vi.stubGlobal("fetch", fetchMock)
+    stubFetchWithEvidenceSelection(fetchMock)
 
-    const result = await evaluateChatbotQuery("클래스인으로 프로젝트형 수업도 가능해?")
+    // 근거 선별이 문서 문장을 고른 질문이라 모델이 답을 다시 쓴다(문서가 없는 질문은 다시 쓰지 않는다).
+    const result = await evaluateChatbotQuery("클래스인으로 토론형 수업 운영 가능해?")
     const generationCalls = fetchMock.mock.calls.filter(([url]) =>
       String(url).includes(":generateContent")
     )
 
     expect(result.answerMode).toBe("direct_answer")
-    expect(result.answer).toContain("프로젝트형 수업")
+    expect(result.answer).toContain("토론형 수업")
     expect(generationCalls).toHaveLength(1)
-    expect(generationCalls[0][0]).toContain("/models/gemini-2.5-flash:generateContent")
+    expect(generationCalls[0][0]).toContain("/models/gemini-4-hydrogen:generateContent")
     expect(generationCalls[0][0]).not.toContain("gemini-2.0-flash")
+    const body = JSON.parse(String(generationCalls[0][1]?.body))
+    // gemini-4 계열은 minimal 을 400 으로 거부해 모두가 받는 low 를 보낸다.
+    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low" })
   })
 
   it("falls back to stable Gemini after a configured primary returns empty output", async () => {
     disableExternalChatbotServices()
     vi.stubEnv("GEMINI_API_KEY", "test-gemini-key")
+    enableGenerateMode()
     vi.stubEnv("GEMINI_FAST_MODEL", "gemini-3.5-flash")
 
     let generationCount = 0
@@ -265,7 +328,7 @@ describe("chatbot RAG source relevance", () => {
         }),
       }
     })
-    vi.stubGlobal("fetch", fetchMock)
+    stubFetchWithEvidenceSelection(fetchMock)
 
     const result = await evaluateChatbotQuery("클래스인으로 세미나형 수업 운영 가능해?")
     const generationCalls = fetchMock.mock.calls.filter(([url]) =>
@@ -276,7 +339,7 @@ describe("chatbot RAG source relevance", () => {
     expect(result.answer).toContain("세미나형 수업")
     expect(generationCalls).toHaveLength(2)
     expect(generationCalls[0][0]).toContain("/models/gemini-3.5-flash:generateContent")
-    expect(generationCalls[1][0]).toContain("/models/gemini-2.5-flash:generateContent")
+    expect(generationCalls[1][0]).toContain("/models/gemini-3.1-flash-lite:generateContent")
     const primaryBody = JSON.parse(String(generationCalls[0][1]?.body))
     expect(primaryBody.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "minimal" })
   })
@@ -284,6 +347,7 @@ describe("chatbot RAG source relevance", () => {
   it("falls back to stable Gemini after a configured primary returns malformed JSON", async () => {
     disableExternalChatbotServices()
     vi.stubEnv("GEMINI_API_KEY", "test-gemini-key")
+    enableGenerateMode()
     vi.stubEnv("GEMINI_FAST_MODEL", "gemini-3.5-flash")
 
     let generationCount = 0
@@ -323,7 +387,7 @@ describe("chatbot RAG source relevance", () => {
         }),
       }
     })
-    vi.stubGlobal("fetch", fetchMock)
+    stubFetchWithEvidenceSelection(fetchMock)
 
     const result = await evaluateChatbotQuery("클래스인으로 논술형 수업 운영 가능해?")
     const generationCalls = fetchMock.mock.calls.filter(([url]) =>
@@ -334,12 +398,13 @@ describe("chatbot RAG source relevance", () => {
     expect(result.answer).toContain("논술형 수업")
     expect(generationCalls).toHaveLength(2)
     expect(generationCalls[0][0]).toContain("/models/gemini-3.5-flash:generateContent")
-    expect(generationCalls[1][0]).toContain("/models/gemini-2.5-flash:generateContent")
+    expect(generationCalls[1][0]).toContain("/models/gemini-3.1-flash-lite:generateContent")
   })
 
   it("escalates from fast Gemini to a deeper tier only when the fast answer is unusable", async () => {
     disableExternalChatbotServices()
     vi.stubEnv("GEMINI_API_KEY", "test-gemini-key")
+    enableGenerateMode()
     vi.stubEnv("GEMINI_FAST_MODEL", "")
     vi.stubEnv("GEMINI_REASONING_MODEL", "gemini-test-reasoning")
     vi.stubEnv("GEMINI_MODEL", "gemini-test-advanced")
@@ -382,7 +447,7 @@ describe("chatbot RAG source relevance", () => {
         }),
       }
     })
-    vi.stubGlobal("fetch", fetchMock)
+    stubFetchWithEvidenceSelection(fetchMock)
 
     const result = await evaluateChatbotQuery("클래스인으로 토론식 수업 설계도 가능해?")
     const generationCalls = fetchMock.mock.calls.filter(([url]) =>
@@ -392,7 +457,7 @@ describe("chatbot RAG source relevance", () => {
     expect(result.answerMode).toBe("direct_answer")
     expect(result.answer).toContain("토론식 수업")
     expect(generationCalls).toHaveLength(2)
-    expect(generationCalls[0][0]).toContain("/models/gemini-2.5-flash:generateContent")
+    expect(generationCalls[0][0]).toContain("/models/gemini-4-hydrogen:generateContent")
     expect(generationCalls[1][0]).toContain("/models/gemini-test-reasoning:generateContent")
   })
 

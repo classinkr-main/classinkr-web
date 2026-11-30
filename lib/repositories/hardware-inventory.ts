@@ -1488,6 +1488,25 @@ export async function createHardwareMovementRows(
   return inserted
 }
 
+/**
+ * 운영 도구(홈 MCP) 쓰기의 idempotency 키 해시로 이미 만든 기록을 찾는다 — 해시는 raw.mcp.idempotency_key_hash 에,
+ * 호출자는 raw.mcp.caller 에, 인자 지문은 raw.mcp.args_fingerprint 에 실려 있다(lib/ops-tools/defs/hardware.ts).
+ * 서버리스 인스턴스가 달라도 같은 키로 두 번 만들지 않게 하는 DB 쪽 확인이다. 무효 처리된 행도 돌려준다(같은 키 = 같은 요청).
+ * 키 원문은 저장하지 않는다(사람이 키에 적은 값이 기록·어드민 화면으로 퍼지지 않게).
+ */
+export async function findHardwareMovementsByMcpIdempotencyKey(caller: string, keyHash: string): Promise<HardwareMovement[]> {
+  const sb = createSupabaseAdminClient()
+  const { data, error } = await sb
+    .from("hardware_movements")
+    .select(HARDWARE_MOVEMENT_LEDGER_COLUMNS)
+    .eq("raw->mcp->>caller", caller)
+    .eq("raw->mcp->>idempotency_key_hash", keyHash)
+    .order("created_at", { ascending: true })
+    .limit(50)
+  if (error) throw error
+  return (data ?? []) as unknown as HardwareMovement[]
+}
+
 export async function createHardwareMovement(input: CreateHardwareMovementInput): Promise<HardwareMovement> {
   const inserted = await createHardwareMovementRows(input)
   const movement = inserted[0]
@@ -2544,12 +2563,17 @@ function getImportWarehouseBalances(rows: ImportMovementRow[]) {
 
 async function listCurrentSheetImportMovements() {
   const sb = createSupabaseAdminClient()
-  const { data, error } = await sb
-    .from("hardware_movements")
-    .select("*")
-    .eq("source", "sheet_import")
-  if (error) throw error
-  return data ?? []
+  // 복원 지점이라 1000행 캡으로 잘리면 안 된다 — id 키셋으로 전량 읽는다(오류는 그대로 던진다).
+  return fetchAllSupabaseRows<HardwareMovement>((afterId, limit) => {
+    let query = sb
+      .from("hardware_movements")
+      .select("*")
+      .eq("source", "sheet_import")
+      .order("id", { ascending: true })
+      .limit(limit)
+    if (afterId) query = query.gt("id", afterId)
+    return query
+  })
 }
 
 const SHEET_WINS_VOID_REASON =
