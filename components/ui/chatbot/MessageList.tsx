@@ -168,6 +168,30 @@ function orderedLineValue(line: string) {
     return line.match(/^\d+[\.)]\s+(.+)$/)?.[1]?.trim()
 }
 
+/** "2. 설치 기사가…"의 원래 번호. 항목 사이 빈 줄로 목록이 나뉘어도 1. 1. 1. 이 아니라 1. 2. 3. 으로 보인다. */
+function orderedLineNumber(line: string) {
+    const value = Number(line.match(/^(\d+)[\.)]\s+/)?.[1])
+    return Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+/** 빈 줄로 나뉜 번호 목록("1. …\n\n2. …")을 한 목록으로 합친다. */
+function mergeOrderedBlocks(blocks: string[]) {
+    const isOrdered = (block: string) => {
+        const lines = block.split("\n").map((line) => line.trim()).filter(Boolean)
+        return lines.length > 0 && lines.every((line) => orderedLineValue(line) !== undefined)
+    }
+    const merged: string[] = []
+    for (const block of blocks) {
+        const previous = merged[merged.length - 1]
+        if (previous !== undefined && isOrdered(previous) && isOrdered(block)) {
+            merged[merged.length - 1] = `${previous}\n${block}`
+        } else {
+            merged.push(block)
+        }
+    }
+    return merged
+}
+
 function bulletLineValue(line: string) {
     return line.match(/^[-•]\s+(.+)$/)?.[1]?.trim()
 }
@@ -318,11 +342,13 @@ const MessageContent = memo(function MessageContent({
     // 목록 항목 값은 every(Boolean) 로 걸렀지만 타입은 string | undefined 라 빈 글로 받는다.
     const renderText = (text: string | undefined) =>
         role === "assistant" ? <LinkifiedText text={text ?? ""} onNavigate={onNavigate} /> : text
-    const blocks = visibleContent
-        .trim()
-        .split(/\n{2,}/)
-        .map((block) => block.trim())
-        .filter(Boolean)
+    const blocks = mergeOrderedBlocks(
+        visibleContent
+            .trim()
+            .split(/\n{2,}/)
+            .map((block) => block.trim())
+            .filter(Boolean)
+    )
 
     if (blocks.length === 0) return null
 
@@ -360,7 +386,7 @@ const MessageContent = memo(function MessageContent({
                                     <motion.li key={`${blockIndex}-${index}`} {...blockMotion} className="flex items-start gap-2">
                                         {/* 번호는 장식이라 읽지 않는다(목록이 순서를 알린다). 원 배지 대신 13px 숫자(CX-16). */}
                                         <span className="min-w-4 shrink-0 text-folio leading-6 tabular-nums text-fg-muted" aria-hidden="true">
-                                            {index + 1}.
+                                            {orderedLineNumber(lines[index]) ?? index + 1}.
                                         </span>
                                         <span className="flex-1">
                                             {renderText(item)}
