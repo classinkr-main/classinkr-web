@@ -116,6 +116,7 @@ export function FloatingChatbot() {
         retryTurn,
         startNewChat,
         undoNewChat,
+        markAnswerRevealed,
     } = useChatbotConversation({
         pathname,
         hidden,
@@ -518,6 +519,7 @@ export function FloatingChatbot() {
                                         onRetry={retryTurn}
                                         closeAfterInChatNavigation={closeAfterInChatNavigation}
                                         bottomRef={bottomRef}
+                                        onAnswerRevealed={markAnswerRevealed}
                                     />
                                 </motion.div>
                                 {/* 위로 올려 읽는 동안 새 답이 아래에 오면 한 번에 내려가는 버튼(CX-12). 누름 영역 44px. */}

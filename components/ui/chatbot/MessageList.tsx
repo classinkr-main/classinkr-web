@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useId, useState, type RefObject } from "react"
+import { memo, useCallback, useEffect, useId, useState, type RefObject } from "react"
 import Link from "next/link"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import {
@@ -35,6 +35,7 @@ import {
 import type { ChatbotSource, ChatMessage } from "@/components/ui/chatbot/types"
 import { cn } from "@/lib/utils"
 import { CHATBOT_MOTION, m } from "@/lib/chatbot/motion"
+import { advanceReveal, continuesShownText } from "@/lib/chatbot/stream-reveal"
 import { chatbotRequestReferrer } from "@/lib/chatbot/pii"
 import { buildRetryLabel, WIDGET_INTERRUPTED_NOTICE } from "@/lib/chatbot/widget-turn"
 
@@ -183,17 +184,106 @@ function Caret({ shouldReduceMotion }: { shouldReduceMotion: boolean | null }) {
     )
 }
 
+/**
+ * 답변을 말하듯 흘려 보여준다 — 어절 단위로 나타나고 문장 끝에서 잠깐 멈춘다(lib/chatbot/stream-reveal.ts).
+ * 네트워크 청크가 몰려 오거나 한 번에 통째로 와도 같은 리듬으로 흐른다. 이미 보여준 앞부분과 이어지지 않는 텍스트가
+ * 오면(preview→final replace) 한 번에 바꾸고 revision 을 올려 크로스페이드한다. 동작 줄이기에서는 즉시 전부.
+ */
+function useStreamReveal(
+    text: string,
+    streaming: boolean,
+    revealFromStart: boolean,
+    shouldReduceMotion: boolean | null
+) {
+    const [reveal, setReveal] = useState(() => ({
+        source: text,
+        shown: streaming || revealFromStart ? 0 : text.length,
+        revision: 0,
+        /** 문장 끝에서 이 시각(performance.now 기준)까지 쉬었다가 다음 어절로. 새 청크가 와도 연장되지 않는다. */
+        pauseUntil: 0,
+        /** 직전 어절을 보여준 시각 — 다음 어절까지 걸린 시간을 여기서부터 잰다(리렌더 지연을 버리지 않는다). */
+        steppedAt: 0,
+    }))
+
+    // 이전 렌더의 텍스트와 비교해 파생 상태를 맞춘다(렌더 중 setState — React 권장 패턴).
+    let current = reveal
+    if (text !== reveal.source) {
+        current = continuesShownText(reveal.source, text, reveal.shown)
+            ? { ...reveal, source: text }
+            : { source: text, shown: text.length, revision: reveal.revision + 1, pauseUntil: 0, steppedAt: 0 }
+        setReveal(current)
+    }
+
+    const target = current.source.length
+    const shownLength = current.shown
+    const pauseUntil = current.pauseUntil
+    const steppedAt = current.steppedAt
+
+    useEffect(() => {
+        if (shouldReduceMotion || shownLength >= target) return
+        let frame = 0
+        // 쉬는 시간이 있었다면 쉰 뒤부터, 아니면 직전 어절을 보여준 시각부터 잰다.
+        let since = Math.max(steppedAt, pauseUntil)
+        const tick = (now: number) => {
+            if (!since) since = now
+            // 한 번에 나오는 어절 수는 advanceReveal 이 제한한다(청크를 기다리다 재개해도 쏟아지지 않음).
+            const elapsed = Math.max(0, now - since)
+            const step = advanceReveal(text, shownLength, elapsed)
+            if (step.shown === shownLength) {
+                frame = window.requestAnimationFrame(tick)
+                return
+            }
+            // 문장 끝이면 그 문장까지 보여주고, 다음 effect 가 pauseMs 만큼 숨을 고른 뒤 이어 간다.
+            setReveal((previous) =>
+                previous.source === text
+                    ? {
+                          ...previous,
+                          shown: step.shown,
+                          pauseUntil: step.pauseMs > 0 ? now + step.pauseMs : 0,
+                          steppedAt: now,
+                      }
+                    : previous
+            )
+        }
+        const start = () => {
+            frame = window.requestAnimationFrame(tick)
+        }
+        const wait = pauseUntil - performance.now()
+        const pauseTimer = wait > 0 ? window.setTimeout(start, wait) : 0
+        if (!pauseTimer) start()
+        return () => {
+            window.cancelAnimationFrame(frame)
+            if (pauseTimer) window.clearTimeout(pauseTimer)
+        }
+    }, [shownLength, target, text, pauseUntil, steppedAt, shouldReduceMotion])
+
+    const visibleLength = shouldReduceMotion ? target : shownLength
+    return {
+        text: current.source.slice(0, visibleLength),
+        revealing: visibleLength < target,
+        revision: current.revision,
+    }
+}
+
 // 이전 메시지들은 props(원시값)가 그대로라 memo로 재파싱(sanitize+split+regex) 건너뜀 — 스트리밍 버블만 갱신.
 const MessageContent = memo(function MessageContent({
     content,
     role,
     isStreaming = false,
+    revealFromStart = false,
+    messageId,
+    onRevealChange,
     animateLayout = false,
     onNavigate,
 }: {
     content: string
     role: ChatMessage["role"]
     isStreaming?: boolean
+    // 이번 대화에서 막 받은 답 — 한 번에 통째로 와도 처음부터 흘려 보인다.
+    revealFromStart?: boolean
+    messageId?: string
+    // 글이 아직 흐르는 중인지 목록에 알린다 — 다 흐른 뒤에 출처·칩·버튼을 띄운다.
+    onRevealChange?: (messageId: string, revealing: boolean) => void
     // 최근 말풍선만 layout 애니메이션을 켠다(CX-13).
     animateLayout?: boolean
     // 답 글 속 사이트 링크를 누르면 부른다(휴대폰이면 대화창을 닫는다, CX-17).
@@ -201,7 +291,30 @@ const MessageContent = memo(function MessageContent({
 }) {
     const shouldReduceMotion = useReducedMotion()
     // 답 글은 링크를 남긴 채 다듬고(CX-17), 사용자 글은 그대로 둔다(링크로 그리지 않는다).
-    const visibleContent = role === "assistant" ? prepareAssistantDisplayText(content) : content
+    const isAssistant = role === "assistant"
+    const preparedContent = isAssistant ? prepareAssistantDisplayText(content) : content
+    // 답 글은 말하듯 어절 단위로 흘린다(lib/chatbot/stream-reveal.ts). 사용자 글·지난 답은 그대로.
+    const reveal = useStreamReveal(
+        preparedContent,
+        isStreaming && isAssistant,
+        revealFromStart && isAssistant,
+        shouldReduceMotion
+    )
+    const visibleContent = reveal.text
+
+    useEffect(() => {
+        if (messageId && onRevealChange) onRevealChange(messageId, reveal.revealing)
+    }, [messageId, onRevealChange, reveal.revealing])
+
+    const showTypingCaret = isStreaming || reveal.revealing
+    // 글이 흐르는 동안 새로 생기는 문단·항목만 살짝 떠오른다(글자별 아님). 지난 답·창 다시 열기에서는 정지 상태로 그린다.
+    const animateBlocks = isAssistant && !shouldReduceMotion && (isStreaming || reveal.revealing || revealFromStart)
+    const enter = animateBlocks ? { opacity: 0, y: 6 } : false
+    const blockMotion = {
+        initial: enter,
+        animate: { opacity: 1, y: 0 },
+        transition: { duration: CHATBOT_MOTION.settle.duration, ease: CHATBOT_MOTION.settle.ease },
+    } as const
     // 목록 항목 값은 every(Boolean) 로 걸렀지만 타입은 string | undefined 라 빈 글로 받는다.
     const renderText = (text: string | undefined) =>
         role === "assistant" ? <LinkifiedText text={text ?? ""} onNavigate={onNavigate} /> : text
@@ -215,10 +328,12 @@ const MessageContent = memo(function MessageContent({
 
     return (
         <motion.div
+            // 답이 통째로 다시 쓰이면(앞서 보인 글과 이어지지 않으면) revision 이 올라 한 번 크로스페이드한다.
+            key={reveal.revision}
             layout={animateLayout ? "position" : false}
-            initial={m({ opacity: 0.8 }, shouldReduceMotion)}
-            animate={m({ opacity: 1 }, shouldReduceMotion)}
-            transition={m(CHATBOT_MOTION.tokenFade, shouldReduceMotion)}
+            initial={reveal.revision > 0 && !shouldReduceMotion ? { opacity: 0 } : false}
+            animate={{ opacity: 1 }}
+            transition={m(CHATBOT_MOTION.rewriteFade, shouldReduceMotion)}
             className={cn(
                 "space-y-2.5 whitespace-pre-wrap text-caption leading-6 [overflow-wrap:anywhere]",
                 role === "assistant" ? "text-fg-ink" : "text-fg-on-accent"
@@ -226,7 +341,7 @@ const MessageContent = memo(function MessageContent({
         >
             {blocks.map((block, blockIndex) => {
                 const isLastBlock = blockIndex === blocks.length - 1
-                const showCaret = isStreaming && isLastBlock
+                const showCaret = showTypingCaret && isLastBlock
 
                 const lines = block
                     .split("\n")
@@ -238,11 +353,11 @@ const MessageContent = memo(function MessageContent({
 
                 if (orderedItems.length > 0 && orderedItems.every(Boolean)) {
                     return (
-                        <ol key={`${blockIndex}:${block}`} className="space-y-2">
+                        <ol key={`b${blockIndex}`} className="space-y-2">
                             {orderedItems.map((item, index) => {
                                 const isLastItem = index === orderedItems.length - 1
                                 return (
-                                    <li key={`${index}:${item}`} className="flex items-start gap-2">
+                                    <motion.li key={`${blockIndex}-${index}`} {...blockMotion} className="flex items-start gap-2">
                                         {/* 번호는 장식이라 읽지 않는다(목록이 순서를 알린다). 원 배지 대신 13px 숫자(CX-16). */}
                                         <span className="min-w-4 shrink-0 text-folio leading-6 tabular-nums text-fg-muted" aria-hidden="true">
                                             {index + 1}.
@@ -251,7 +366,7 @@ const MessageContent = memo(function MessageContent({
                                             {renderText(item)}
                                             {showCaret && isLastItem ? <Caret shouldReduceMotion={shouldReduceMotion} /> : null}
                                         </span>
-                                    </li>
+                                    </motion.li>
                                 )
                             })}
                         </ol>
@@ -260,17 +375,17 @@ const MessageContent = memo(function MessageContent({
 
                 if (bulletItems.length > 0 && bulletItems.every(Boolean)) {
                     return (
-                        <ul key={`${blockIndex}:${block}`} className="space-y-2">
+                        <ul key={`b${blockIndex}`} className="space-y-2">
                             {bulletItems.map((item, index) => {
                                 const isLastItem = index === bulletItems.length - 1
                                 return (
-                                    <li key={`${index}:${item}`} className="flex items-start gap-2.5">
+                                    <motion.li key={`${blockIndex}-${index}`} {...blockMotion} className="flex items-start gap-2.5">
                                         <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-fg-accent" aria-hidden="true" />
                                         <span className="flex-1">
                                             {renderText(item)}
                                             {showCaret && isLastItem ? <Caret shouldReduceMotion={shouldReduceMotion} /> : null}
                                         </span>
-                                    </li>
+                                    </motion.li>
                                 )
                             })}
                         </ul>
@@ -292,24 +407,24 @@ const MessageContent = memo(function MessageContent({
                         .map(bulletLineValue)
                         .filter((value): value is string => Boolean(value))
                     return (
-                        <div key={`${blockIndex}:${block}`} className="space-y-2">
+                        <div key={`b${blockIndex}`} className="space-y-2">
                             {leadLines.length > 0 && (
-                                <p>
+                                <motion.p {...blockMotion}>
                                     {renderText(leadLines.join("\n"))}
                                     {showCaret && trailingBullets.length === 0 ? <Caret shouldReduceMotion={shouldReduceMotion} /> : null}
-                                </p>
+                                </motion.p>
                             )}
                             <ul className="space-y-2">
                                 {trailingBullets.map((item, index) => {
                                     const isLastItem = index === trailingBullets.length - 1
                                     return (
-                                        <li key={`${index}:${item}`} className="flex items-start gap-2.5">
+                                        <motion.li key={`${blockIndex}-${index}`} {...blockMotion} className="flex items-start gap-2.5">
                                             <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-fg-accent" aria-hidden="true" />
                                             <span className="flex-1">
                                                 {renderText(item)}
                                                 {showCaret && isLastItem ? <Caret shouldReduceMotion={shouldReduceMotion} /> : null}
                                             </span>
-                                        </li>
+                                        </motion.li>
                                     )
                                 })}
                             </ul>
@@ -318,10 +433,10 @@ const MessageContent = memo(function MessageContent({
                 }
 
                 return (
-                    <p key={`${blockIndex}:${block}`}>
+                    <motion.p key={`b${blockIndex}`} {...blockMotion}>
                         {renderText(lines.map(cleanMessageLine).filter(Boolean).join("\n"))}
                         {showCaret ? <Caret shouldReduceMotion={shouldReduceMotion} /> : null}
-                    </p>
+                    </motion.p>
                 )
             })}
         </motion.div>
@@ -581,6 +696,8 @@ interface MessageListProps {
     onRetry: (messageId: string) => void
     closeAfterInChatNavigation: (click: ChatLinkClick) => void
     bottomRef: RefObject<HTMLDivElement | null>
+    // 답 글이 다 흘렀다(대화 상태의 revealPending 을 내린다).
+    onAnswerRevealed?: (messageId: string) => void
 }
 
 // 대화 목록. 입력 상태는 ChatComposer 가 들고 있어 글자를 칠 때 셸이 다시 그려지지 않고,
@@ -598,7 +715,17 @@ export const MessageList = memo(function MessageList({
     onRetry,
     closeAfterInChatNavigation,
     bottomRef,
+    onAnswerRevealed,
 }: MessageListProps) {
+    // 글이 아직 흐르는 답 — 다 흐른 뒤에 출처·칩·복사·피드백·상담 카드를 띄운다.
+    const [revealingMessageId, setRevealingMessageId] = useState<string | null>(null)
+    const handleRevealChange = useCallback(
+        (messageId: string, revealing: boolean) => {
+            setRevealingMessageId((current) => (revealing ? messageId : current === messageId ? null : current))
+            if (!revealing) onAnswerRevealed?.(messageId)
+        },
+        [onAnswerRevealed]
+    )
     // 환영 칩을 낮은 화면에서 펼쳤는지. 접힌 동안은 '추천 질문 n개 보기' 한 줄만 보인다.
     const [starterChipsExpanded, setStarterChipsExpanded] = useState(false)
     const starterChipsId = useId()
@@ -620,6 +747,9 @@ export const MessageList = memo(function MessageList({
                 {messages.map((message, index) => {
                     const isLast = index === messages.length - 1
                     const isAssistantStreaming = isLast && message.role === "assistant" && isStreaming
+                    // 글이 다 흐른 답에만 출처·칩·버튼을 붙인다(한 번에 통째로 온 답도 흐른 뒤에).
+                    const isAnswerSettled =
+                        !isAssistantStreaming && revealingMessageId !== message.id && !message.revealPending
                     const isCurrentTurn = index > currentTurnStart
                     const suggestions = resolveVisibleSuggestions(message, { isCurrentTurn })
                     const isWelcome = message.id === "welcome"
@@ -662,11 +792,21 @@ export const MessageList = memo(function MessageList({
                                     content={displayContent}
                                     role={message.role}
                                     isStreaming={isAssistantStreaming}
+                                    revealFromStart={Boolean(message.revealPending)}
+                                    messageId={message.id}
+                                    onRevealChange={message.role === "assistant" ? handleRevealChange : undefined}
                                     animateLayout={isAssistantStreaming}
                                     onNavigate={closeAfterInChatNavigation}
                                 />
-                                {message.role === "assistant" ? (
-                                    <>
+                                {message.role === "assistant" && isAnswerSettled ? (
+                                    <motion.div
+                                        initial={m({ opacity: 0, y: 6 }, shouldReduceMotion)}
+                                        animate={m({ opacity: 1, y: 0 }, shouldReduceMotion)}
+                                        transition={m(
+                                            { duration: CHATBOT_MOTION.settle.duration, ease: CHATBOT_MOTION.settle.ease },
+                                            shouldReduceMotion
+                                        )}
+                                    >
                                         {isCurrentTurn ? (
                                             <SourceLinks sources={message.sources} onNavigate={closeAfterInChatNavigation} />
                                         ) : (
@@ -768,7 +908,7 @@ export const MessageList = memo(function MessageList({
                                                 onNavigate={closeAfterInChatNavigation}
                                             />
                                         ) : null}
-                                    </>
+                                    </motion.div>
                                 ) : null}
                             </div>
                         </motion.div>

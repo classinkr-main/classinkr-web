@@ -53,6 +53,27 @@ export const CHATBOT_MOTION = {
         repeat: Infinity,
         ease: "easeInOut" as const,
     },
+    // 답변이 말하듯 흐르는 속도(lib/chatbot/stream-reveal.ts): 어절 단위, 문장 끝에서 잠깐 멈춤,
+    // 긴 답변은 전체가 대략 2.5초(+짧은 멈춤) 안에 끝나도록 처음부터 빨라진다.
+    streamReveal: {
+        charsPerSecond: 70,
+        maxCatchUpSeconds: 2.5,
+        sentencePauseMs: 150,
+        lineBreakPauseMs: 230,
+        maxWordLength: 14,
+        maxWordsPerStep: 3,
+    },
+    // 답변이 통째로 다시 쓰일 때(preview→final replace) 크로스페이드
+    rewriteFade: {
+        duration: 0.18,
+        ease: "easeOut" as const,
+    },
+    // 글이 다 흐른 뒤 출처·칩·버튼이 떠오르고, 흐르는 동안 새 문단·항목이 떠오르는 리듬
+    settle: {
+        duration: 0.32,
+        ease: CHATBOT_EASING.softEnter,
+        stagger: 0.07,
+    },
 } as const
 
 /**
