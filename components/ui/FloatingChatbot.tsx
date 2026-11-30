@@ -83,6 +83,7 @@ export function FloatingChatbot() {
     const rootRef = useRef<HTMLDivElement | null>(null)
     const bottomRef = useRef<HTMLDivElement | null>(null)
     const messagesContainerRef = useRef<HTMLDivElement | null>(null)
+    const dialogRef = useRef<HTMLDivElement | null>(null)
     const pendingAssistantScrollIdRef = useRef<string | null>(null)
     const inputRef = useRef<HTMLTextAreaElement | null>(null)
     const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -304,6 +305,57 @@ export function FloatingChatbot() {
         }
     }
 
+    // 데스크톱 대화창 높이를 내용(헤더 + 대화 목록 + 입력창)에 맞춘다. 답이 길어지면 창이 위로 부드럽게 커지고,
+    // CSS max-h(880px·화면-8rem)·min-h(360px)에 닿으면 목록 안에서 스크롤된다. 열려 있는 동안은 줄지 않는다. 휴대폰은 클래스 높이와
+    // 보이는 화면 맞춤(useChatbotViewport 의 inline 높이)을 그대로 둔다. 토큰마다 리렌더하지 않게 style 에 바로 쓴다.
+    useLayoutEffect(() => {
+        const dialog = dialogRef.current
+        const list = messagesContainerRef.current
+        const column = dialog?.querySelector<HTMLElement>(":scope > div.flex-col")
+        const content = list?.firstElementChild as HTMLElement | null | undefined
+        if (!isOpen || !dialog || !list || !column || !content) return
+        if (isMobileViewport) {
+            if (dialog.dataset.fitHeight === "1") {
+                dialog.style.removeProperty("height")
+                delete dialog.dataset.fitHeight
+            }
+            return
+        }
+
+        // 열려 있는 동안은 커지기만 한다 — 칩이 사라지거나 생각 중 말풍선이 빈 답으로 바뀌는 순간 창이 출렁이지 않게.
+        let floor = 0
+        const applyHeight = () => {
+            const listStyle = window.getComputedStyle(list)
+            const listPadding = parseFloat(listStyle.paddingTop) + parseFloat(listStyle.paddingBottom)
+            let others = 0
+            for (const child of Array.from(column.children) as HTMLElement[]) {
+                if (child.contains(list)) continue
+                others += child.offsetHeight
+            }
+            const natural = others + content.offsetHeight + listPadding + (dialog.offsetHeight - dialog.clientHeight)
+            // 높이 전환이 최대치를 넘는 목표로 달리면 첫 프레임에 바로 잘려 툭 튄다 — 미리 min/max 로 자른다.
+            const dialogStyle = window.getComputedStyle(dialog)
+            const maxHeight = parseFloat(dialogStyle.maxHeight)
+            const minHeight = parseFloat(dialogStyle.minHeight)
+            let next = Math.max(Math.ceil(natural), floor)
+            if (Number.isFinite(maxHeight)) next = Math.min(next, maxHeight)
+            if (Number.isFinite(minHeight)) next = Math.max(next, minHeight)
+            floor = next
+            dialog.style.height = `${next}px`
+            dialog.dataset.fitHeight = "1"
+        }
+
+        applyHeight()
+        window.addEventListener("resize", applyHeight)
+        const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(applyHeight)
+        observer?.observe(content)
+        for (const child of Array.from(column.children)) observer?.observe(child)
+        return () => {
+            window.removeEventListener("resize", applyHeight)
+            observer?.disconnect()
+        }
+    }, [isOpen, isMobileViewport])
+
     // 맨 아래를 보고 있으면 답을 받는 동안 따라간다. 마지막 meta(출처·칩·피드백)는 보내기가 끝나는 렌더와 함께 그려지므로
     // 끝난 직후 한 번 더 따라가 새 칩이 화면 밖에 남지 않게 한다.
     const followWasSendingRef = useRef(false)
@@ -455,6 +507,7 @@ export function FloatingChatbot() {
             <AnimatePresence>
                 {isOpen && (
                     <motion.div
+                        ref={dialogRef}
                         id="classin-chatbot-dialog"
                         role="dialog"
                         // 휴대폰은 화면을 덮는 모달(뒤쪽 inert), 데스크톱은 페이지 옆에 떠 있는 비모달 창이다(CX-09).
@@ -469,7 +522,7 @@ export function FloatingChatbot() {
                         // 불투명 면(CX-14): paper 지면 + 1px line-strong + Deep Shadow(떠 있는 층). 반투명 그라데이션·backdrop blur 없음 —
                         // 밝은 페이지 위에서 뒤 글자가 비치지 않고, 강제 색상(고대비)에서도 1px 선이 경계로 남는다.
                         // 반경(26px)은 챗봇 모양 결정 전이라 그대로 둔다(DESIGN.md '챗봇 위젯 면').
-                        className="pointer-events-auto relative z-10 mb-3 flex h-[min(680px,calc(100svh-5.5rem))] w-full max-w-[36rem] origin-bottom overflow-hidden rounded-[26px] border border-line-strong bg-surface-paper text-fg-ink shadow-deep md:mb-4 md:h-[min(640px,calc(100svh-8rem))] md:w-[424px] md:max-w-[424px] md:origin-bottom-right"
+                        className="pointer-events-auto relative z-10 mb-3 flex h-[min(680px,calc(100svh-5.5rem))] w-full max-w-[36rem] origin-bottom overflow-hidden rounded-[26px] border border-line-strong bg-surface-paper text-fg-ink shadow-deep md:mb-4 md:h-auto md:max-h-[min(880px,calc(100svh-8rem))] md:min-h-[min(360px,calc(100svh-8rem))] md:w-[424px] md:max-w-[424px] md:origin-bottom-right md:transition-[height] md:duration-300 md:ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
                     >
                         <div className="relative flex min-h-0 w-full flex-col">
                             {/* 헤더 (Staggered Item 1) */}

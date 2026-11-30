@@ -768,7 +768,8 @@ export const MessageList = memo(function MessageList({
     const currentTurnStart = findCurrentTurnStart(messages)
 
     return (
-        <div className="space-y-4">
+        // flow-root: 마지막 말풍선의 아래 여백까지 이 상자 높이에 잡혀, 셸이 창 높이를 내용에 맞출 때 빠지지 않는다.
+        <div className="flow-root space-y-4">
             <AnimatePresence mode="popLayout" initial={false}>
                 {messages.map((message, index) => {
                     const isLast = index === messages.length - 1
