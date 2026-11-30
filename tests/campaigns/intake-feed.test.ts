@@ -538,6 +538,26 @@ describe("buildIntakeFeed — 직접 문의 칸 · 응대 상태(2026-11-27 Over
     expect(byName.get("단계없음")).toBeNull()
   })
 
+  it("담당은 어드민 리드 assigned_to 가 먼저, 비어 있으면 Compass 담당으로 채운다", () => {
+    const result = buildIntakeFeed({
+      adminLeads: [
+        lead({ phone: "010-1111-0001", source: "contact_page", name: "배정됨", assigned_to: "진소망" }),
+        lead({ phone: "010-1111-0002", source: "contact_page", name: "비어있음" }),
+        lead({ source: "contact_page", name: "아무도없음" }),
+      ],
+      compassLeads: [
+        compassNew({ phone_key: "01011110001", owner: "황찬우" }),
+        compassNew({ phone_key: "01011110002", owner: "황찬우" }),
+      ],
+      windows,
+      maxItems: 10,
+    })
+    const owners = new Map(result.items.map((item) => [item.name, item.owner]))
+    expect(owners.get("배정됨")).toBe("진소망")
+    expect(owners.get("비어있음")).toBe("황찬우")
+    expect(owners.get("아무도없음")).toBeNull()
+  })
+
   it("두 원천이 접히면 어드민 리드의 응대 상태가 이긴다", () => {
     const result = buildIntakeFeed({
       adminLeads: [lead({ phone: "010-2222-3333", source: "contact_page", status: "contacted" })],

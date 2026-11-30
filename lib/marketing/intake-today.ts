@@ -24,8 +24,8 @@ import { shareInFlight } from "@/lib/server/share-in-flight"
 const MAX_ITEMS = 8
 /** Overview "오늘 들어온 문의" 직접 문의 칸 — 하루치 홈페이지·쇼룸·도입 신청이 다 들어가는 상한. */
 const MAX_DIRECT_ITEMS = 24
-/** 같은 화면의 광고·자료 리드 칸. */
-const MAX_LEAD_ITEMS = 8
+/** 같은 화면의 광고·자료 리드 — 경로별 보기는 앞 8건만 펼쳐 보이고, 처리 상태별 보기(보드)는 하루치를 나눠 담는다. */
+const MAX_LEAD_ITEMS = 40
 
 async function loadIntakeToday(): Promise<IntakeFeedResult> {
   const windows = resolveIntakeWindows()
@@ -83,7 +83,8 @@ export const getCachedIntakeToday = unstable_cache(
   // 옛 값은 재문의가 빠진 건수라 섞이지 않게 키를 올린다.
   // v4(2026-11-04): 항목에 sourceKind·adminLeadId, 결과에 todayBySource 가 붙는다(Overview "지금" 띠의 소스 분해).
   // v5(2026-11-27): 항목에 formLabel·response, 결과에 directItems·leadItems 가 붙는다(Overview "오늘 들어온 문의" 시안 B).
-  () => shareInFlight("marketing-intake-today-v5", loadIntakeToday),
-  ["marketing-intake-today-v5"],
+  // v6(2026-11-30): 항목에 owner(담당)가 붙고 leadItems 상한이 8 → 40(처리 상태별 보드, 시안 C).
+  () => shareInFlight("marketing-intake-today-v6", loadIntakeToday),
+  ["marketing-intake-today-v6"],
   { revalidate: 20, tags: [INTAKE_TODAY_CACHE_TAG] }
 )
