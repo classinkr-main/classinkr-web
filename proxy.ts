@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr"
 import { NextResponse, type NextRequest } from "next/server"
 
 import { isAdminAuthBypassEnabled } from "@/lib/admin-env"
+import { ADMIN_REQUESTS_HREF, ADMIN_REQUEST_ROLES, requestContextQuery } from "@/lib/admin/requests"
 import { getBlogSlugTokenRewritePath } from "@/lib/blog-slug-route"
 import { getEventSlugTokenRewritePath } from "@/lib/event-slug-route"
 import { updateSupabaseSession, type VerifiedSupabaseUser } from "@/lib/supabase/middleware"
@@ -9,15 +10,18 @@ import { getSupabaseBrowserEnv, hasSupabaseBrowserEnv } from "@/lib/supabase/pub
 
 const ADMIN_LOGIN_PATH = "/admin/login"
 // /api/mcp 는 Bearer 토큰만 본다(app/api/mcp/route.ts) — 세션 갱신 왕복이 필요 없다.
-const PROXY_BYPASS_PATHS = new Set(["/api/meta/webhook", "/api/mcp"])
+// /api/webhook/wecom-aibot 은 위컴 서명만 본다 — URL 검증 GET 을 1초 안에 답해야 해서 세션 왕복을 뺀다.
+const PROXY_BYPASS_PATHS = new Set(["/api/meta/webhook", "/api/mcp", "/api/webhook/wecom-aibot"])
 const ADMIN_PAGE_ROLES = new Set(["ADMIN", "SUPER_ADMIN"])
 const BRANCH_PAGE_ROLES = new Set(["ADMIN", "SUPER_ADMIN", "BRANCH"])
+const REQUEST_PAGE_ROLES = new Set<string>(ADMIN_REQUEST_ROLES)
 
 function isProtectedAdminPath(pathname: string) {
   return pathname.startsWith("/admin") && pathname !== ADMIN_LOGIN_PATH
 }
 
 function getAllowedAdminPageRoles(pathname: string) {
+  if (pathname === ADMIN_REQUESTS_HREF) return REQUEST_PAGE_ROLES
   return pathname === "/admin/branch" || pathname.startsWith("/admin/branch/")
     ? BRANCH_PAGE_ROLES
     : ADMIN_PAGE_ROLES
@@ -178,6 +182,10 @@ function redirectToAdminLogin(request: NextRequest) {
   const url = request.nextUrl.clone()
   url.pathname = ADMIN_LOGIN_PATH
   url.search = ""
+  if (request.nextUrl.pathname === ADMIN_REQUESTS_HREF) {
+    url.search = requestContextQuery(request.nextUrl.searchParams).toString()
+    url.searchParams.set("return", "requests")
+  }
   const response = NextResponse.redirect(url)
   response.cookies.set("admin_session", "", {
     httpOnly: true,

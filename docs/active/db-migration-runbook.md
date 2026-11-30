@@ -319,6 +319,26 @@ npm run check:db --  --strict
 | 파일 | 하는 일 | 미적용 시 | 확인 |
 | --- | --- | --- | --- |
 | `20261124_distributor_settlement_confirm_revise.sql` | `distributor_settlements` 에 `distributor_confirmed_at`·`distributor_confirmed_name`(60자 CHECK)·`revised_at`·`discount`(JSONB, mode CHECK)·`document_text`(JSONB) 추가. 멱등(`ADD COLUMN IF NOT EXISTS`·`DROP CONSTRAINT IF EXISTS`) | 정산 조회는 새 칸 없이 다시 읽는다(42703 폴백). 총판 링크에 확인 버튼이 나오지 않고, 발행 후 금액 수정과 할인·제목·기타사항을 넣은 저장은 503 "적용 필요". 발행 전 편집·발행·입금·고객 동의 자동 생성은 그대로 된다 | `npm run check:db` 의 `distributor_settlements`(총판 견적서 확인·발행 후 수정) 프로브(warning), 또는 `select count(*) from information_schema.columns where table_name = 'distributor_settlements' and column_name in ('distributor_confirmed_at','distributor_confirmed_name','revised_at','discount','document_text');` → `5` |
+| `20261125031832_admin_requests.sql` | 홈페이지 관리자 요청, 로그 및 캡처 보관 테이블. RLS와 service role 전용 접근을 적용한다. | 홈페이지 관리자 요청을 조회하거나 등록할 수 없다. | `npm run check:db`의 `admin_requests` 프로브 |
+| `20261125062633_admin_requests_reporter_review.sql` | 요청자의 해결 확인과 재확인 기록, 상태 필터 인덱스. 관리자 요청 테이블 생성 뒤 적용한다. | 관리자 요청 목록 및 요청자의 처리 결과 확인에 실패한다. | `npm run check:db`의 요청자 해결 확인 프로브 |
+| `20261125083325_admin_requests_retry_receipts.sql` | 접수 내용의 해시와 최근 요청 변경 영수증. 본문이나 답변을 영수증에 중복 저장하지 않는다. | 요청 접수와 상태 변경을 저장하거나 재시도할 수 없다. | `npm run check:db`의 관리자 요청 재시도 영수증 프로브 |
+
+### 2026-11-26 한국팀·본사 담당자 표 — 서울 프로젝트 적용 완료(2026-11-27)
+
+[담당자 표 연결](./internal-team-contacts-2026-11-26.md). 2026-11-27 서울 프로젝트에 적용했다(빈 표, RLS 켬, 정책 0, `anon`·`authenticated` 권한 없음 확인). 코드보다 먼저든 나중이든 된다(폴백이 있다).
+
+| 파일 | 하는 일 | 미적용 시 | 확인 |
+| --- | --- | --- | --- |
+| `20261126_internal_team_contacts.sql` | `internal_team_contacts`(org KR/HQ·업무 영역·역할·1차·대리·연락 방법 종류·준비물·어드민 링크·비고·확인일·확인자·활성·정렬) + 조직·영역별 활성 행 부분 유니크 + `updated_at` 트리거. RLS 켜고 정책 없음, `anon`·`authenticated` 권한 회수(service_role 전용). 전화·이메일 값 칸 없음. 멱등(`IF NOT EXISTS`·`DROP ... IF EXISTS` 뒤 제약 다시 걸기) | 갈매봇·위컴 1:1 의 한국 지사 업무 담당 안내가 지금처럼 역할·계정 권한으로만 답하고, 카드 메모에 "한국 담당자 표가 아직 적용되지 않아 …"가 붙는다. 담당자 표 화면은 적용 안내만, 쓰기·CSV 넣기는 503 | `npm run check:db` 의 `internal_team_contacts` 프로브(warning), 또는 `select to_regclass('public.internal_team_contacts') is not null;` → `true` |
+
+적용 뒤 확인(읽기 전용):
+
+- `select relrowsecurity from pg_class where oid = 'public.internal_team_contacts'::regclass;` → `true`
+- `select count(*) from pg_policies where schemaname = 'public' and tablename = 'internal_team_contacts';` → `0`
+- `select has_table_privilege('anon', 'public.internal_team_contacts', 'select'), has_table_privilege('authenticated', 'public.internal_team_contacts', 'select');` → `false, false`
+- `select indexname from pg_indexes where tablename = 'internal_team_contacts';` 에 `internal_team_contacts_active_area_uniq` 가 있다
+
+롤백(비상용): `supabase/rollbacks/20261126_internal_team_contacts.rollback.sql` — 표와 행이 모두 사라진다. 지우기 전에 파일 머리 주석의 조회로 행을 내려받는다.
 
 ### 2026-11-26 REV 엔트리 읽기 색인 · 중복 색인 정리 — 서울 프로젝트 적용 완료(2026-11-27)
 
@@ -346,6 +366,17 @@ npm run check:db --  --strict
 - 저장소 밖에서 공개 키로 `leads` · `newsletter_subscribers` 에 쓰는 것이 새로 생겼는지 본다(2026-09-14 ~ 11-27 사이 0건).
 - 롤백 파일은 `supabase/rollbacks/20261127_*.rollback.sql` 이다.
 - 이 변경으로 닫히지 않는 것: `admin_profiles` 의 "Admins can update profiles" UPDATE 정책(점검 문서 §6-4 N-1) — 별도 결정.
+
+### 2026-11-27 `admin_profiles` 관리자 수정 정책 삭제 — 서울 프로젝트 미적용
+
+[어드민·Compass 점검(2026-11-25)](admin-compass-audit-2026-11-25.md) §6-4 N-1(2026-11-27 승인). 코드와 순서가 무관하다 — 프로필 수정은 서버의 service role API 를 거친다.
+
+| 파일 | 하는 일 | 미적용 시 | 확인 |
+| --- | --- | --- | --- |
+| `20261127_admin_profiles_drop_admin_update_policy.sql` | UPDATE 허용 정책 "Admins can update profiles" 를 지운다. 최고 관리자 전용 정책은 남긴다. 멱등 | 일반 관리자가 브라우저 토큰으로 자기 역할을 SUPER_ADMIN 으로 바꿀 수 있다 | `select policyname from pg_policies where tablename = 'admin_profiles' and cmd = 'UPDATE'` 가 "Super admin updates profiles" 한 행 |
+
+- 2026-11-27 에 적용을 시도했으나 DB 도구의 사용자 확인이 오지 않아 적용되지 않았다. 확인을 받아 다시 적용한다.
+- 롤백 파일은 `supabase/rollbacks/20261127_admin_profiles_drop_admin_update_policy.rollback.sql` 이다.
 
 ## 적용 보류 중인 마이그레이션
 
