@@ -10,8 +10,10 @@ vi.mock("server-only", () => ({}))
 vi.mock("next/cache", () => ({
   unstable_cache: (fn: unknown) => fn,
 }))
-vi.mock("@/lib/repositories/sales-ledger-imports", () => ({
-  readRevDealsFromActiveImport: mocks.readActiveImport,
+// 액티브 임포트 우선 읽기는 REV 딜(시트 + 장부) 읽기 안에서 일어난다 — 그 읽기가 쿼리 묶음과 함께 시작되는지 본다.
+vi.mock("@/lib/branch/ledger-revenue", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/branch/ledger-revenue")>()),
+  readLedgerRevenueDeals: mocks.readActiveImport,
 }))
 vi.mock("@/lib/supabase/admin", () => ({
   createSupabaseAdminClient: () => {
@@ -30,7 +32,7 @@ vi.mock("@/lib/supabase/admin", () => ({
   },
 }))
 
-describe("assembleAdminCrmRevenueDashboard 액티브 임포트 읽기", () => {
+describe("assembleAdminCrmRevenueDashboard REV 딜(시트 + 장부 · 액티브 임포트 우선) 읽기", () => {
   beforeEach(() => {
     mocks.readActiveImport.mockReset()
     mocks.queryStarted = 0
@@ -47,7 +49,7 @@ describe("assembleAdminCrmRevenueDashboard 액티브 임포트 읽기", () => {
     const pending = getAdminCrmRevenueDashboard(3)
     await new Promise((r) => setTimeout(r, 0))
 
-    // 쿼리 묶음은 아직 게이트에 막혀 있는데 액티브 임포트 읽기는 이미 시작됐다.
+    // 쿼리 묶음은 아직 게이트에 막혀 있는데 REV 딜 읽기는 이미 시작됐다.
     expect(mocks.queryStarted).toBeGreaterThan(0)
     expect(mocks.readActiveImport).toHaveBeenCalledTimes(1)
     mocks.gate.open()
@@ -55,7 +57,7 @@ describe("assembleAdminCrmRevenueDashboard 액티브 임포트 읽기", () => {
     expect(dashboard.range.months).toBe(3)
   })
 
-  it("액티브 임포트 읽기가 reject 되어도 null 로 폴백한다", async () => {
+  it("REV 딜 읽기가 reject 되어도 미러 행으로 폴백한다", async () => {
     mocks.readActiveImport.mockRejectedValue(new Error("boom"))
     vi.resetModules()
     const { getAdminCrmRevenueDashboard } = await import("@/lib/admin-crm-revenue")
