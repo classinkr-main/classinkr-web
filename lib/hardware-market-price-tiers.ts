@@ -70,3 +70,58 @@ export function buildCumulativeTierNudge(
     currentUnitPrice: line.unitPrice,
   }
 }
+
+export type SupplyTierMismatch = {
+  itemCode: string
+  itemName: string
+  customerUnitPrice: number
+  /** 고객 단가가 처음 닿는 시장가 구간(예: 1,000,000원 → 11~20대). */
+  customerTierLabel: string
+  /** 공급가를 고른 구간(줄 수량, 누적 대수가 있으면 누적). */
+  supplyTierLabel: string
+  supplyUnitPrice: number
+  /** 고객 단가 구간과 같은 구간의 정책표 공급가. */
+  pairedSupplyUnitPrice: number
+}
+
+/**
+ * 고객 단가와 총판 공급가가 정책표의 다른 구간에서 나왔는지. 예: 1대 견적에 고객 단가를 1,000,000원(11~20대 시장가)으로
+ * 넣었는데 공급가는 1대 구간 840,000원 — 정책표 짝은 800,000원이다. 공급가를 자동으로 바꾸지 않고 작성자에게 알린다
+ * (고객별 할인으로 고객 단가만 낮춘 경우일 수도 있다). 고객 단가가 공급가 구간의 시장가 이상이면 null.
+ */
+export function findSupplyTierMismatch(
+  line: { itemCode?: string; itemName: string; customerUnitPrice: number | null; unitPrice: number | null },
+  tierQuantity: number,
+  supplyRules: readonly DistributorPriceRule[],
+  marketRules: readonly DistributorPriceRule[] = FY2026_MARKET_PRICE_RULES
+): SupplyTierMismatch | null {
+  const { itemCode, customerUnitPrice, unitPrice } = line
+  if (!itemCode || customerUnitPrice == null || unitPrice == null || customerUnitPrice <= 0) return null
+  const pick = (rules: readonly DistributorPriceRule[], quantity: number) => {
+    let best: DistributorPriceRule | null = null
+    for (const rule of rules) {
+      if (rule.itemCode !== itemCode || rule.minQuantity > Math.max(quantity, 1)) continue
+      if (!best || rule.minQuantity > best.minQuantity) best = rule
+    }
+    return best
+  }
+  const marketAtSupplyTier = pick(marketRules, tierQuantity)
+  if (!marketAtSupplyTier || customerUnitPrice >= marketAtSupplyTier.unitPrice) return null
+  // 고객 단가가 처음 닿는(시장가 ≤ 고객 단가) 가장 얕은 구간.
+  const reached = marketRules
+    .filter((rule) => rule.itemCode === itemCode && rule.unitPrice <= customerUnitPrice)
+    .sort((left, right) => left.minQuantity - right.minQuantity)[0]
+  const customerTierQuantity = reached?.minQuantity ??
+    Math.max(...marketRules.filter((rule) => rule.itemCode === itemCode).map((rule) => rule.minQuantity))
+  const paired = pick(supplyRules, customerTierQuantity)
+  if (!paired || paired.unitPrice >= unitPrice) return null
+  return {
+    itemCode,
+    itemName: line.itemName,
+    customerUnitPrice,
+    customerTierLabel: marketTierLabel(customerTierQuantity),
+    supplyTierLabel: marketTierLabel(tierQuantity),
+    supplyUnitPrice: unitPrice,
+    pairedSupplyUnitPrice: paired.unitPrice,
+  }
+}

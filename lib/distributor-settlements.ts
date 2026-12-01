@@ -264,7 +264,15 @@ export function pickTemplateUnitPrice(
  */
 export function buildDistributorLinesFromQuote(
   customerLines: readonly PartnerQuoteLineItemInput[] | undefined,
-  options: { previous?: readonly DistributorSettlementLine[]; rules?: readonly DistributorPriceRule[] } = {}
+  options: {
+    previous?: readonly DistributorSettlementLine[]
+    rules?: readonly DistributorPriceRule[]
+    /**
+     * 이 고객이 이전에 산 대수(품목 코드별). 공급가 구간은 "이전 + 이번" 누적 대수로 고른다 — 작성기의 고객 단가
+     * 누적 구간가 추천(buildCumulativeTierNudge)과 같은 기준이라, 고객가와 공급가가 정책표의 같은 구간에서 나온다.
+     */
+    priorUnitsByItemCode?: Readonly<Record<string, number>>
+  } = {}
 ): DistributorSettlementLine[] {
   const previous = new Map<string, DistributorSettlementLine>()
   const previousByCode = new Map<string, DistributorSettlementLine | null>()
@@ -284,7 +292,8 @@ export function buildDistributorLinesFromQuote(
     const quantity = Math.max(0, Math.round(Number(line.quantity ?? 0)))
     const prior = previous.get(lineKey(sourceLineNumber, line.itemCode)) ??
       (line.itemCode && codeCounts.get(line.itemCode) === 1 ? previousByCode.get(line.itemCode) : null)
-    const templatePrice = pickTemplateUnitPrice(options.rules ?? [], line.itemCode, quantity)
+    const priorUnits = line.itemCode ? Math.max(0, Math.round(options.priorUnitsByItemCode?.[line.itemCode] ?? 0)) : 0
+    const templatePrice = pickTemplateUnitPrice(options.rules ?? [], line.itemCode, quantity + priorUnits)
     return {
       sourceLineNumber,
       itemCode: line.itemCode,

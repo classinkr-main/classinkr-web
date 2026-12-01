@@ -36,7 +36,11 @@ import {
   type DistributorPriceRule,
   type DistributorSettlementLine,
 } from "@/lib/distributor-settlements"
-import { buildCumulativeTierNudge, type CumulativeTierNudge } from "@/lib/hardware-market-price-tiers"
+import {
+  buildCumulativeTierNudge,
+  findSupplyTierMismatch,
+  type CumulativeTierNudge,
+} from "@/lib/hardware-market-price-tiers"
 import { getQuoteDetailsFromStructuredJson, normalizeQuoteDetailsFromStructuredJson } from "@/lib/portal/quote-details"
 import { portalFetch } from "@/lib/portal/portal-fetch"
 import { getProductBySku } from "@/lib/product-templates"
@@ -1203,6 +1207,9 @@ export default function QuickQuoteComposer({
     (customerMode === "existing" ? selectedCustomer : recipientInput.trim()))
   // 누적 대수 넛지는 등록 고객과 정확히 매칭됐을 때만(새 고객·부분 일치에는 보이지 않는다).
   const matchedCustomerId = customerMode === "existing" && selectedCustomer ? selectedCustomerId : ""
+  // 이 고객이 이전에 산 대수 — 고객 단가 누적 구간가 추천과 총판 공급가 구간이 같은 누적 대수를 본다.
+  const priorUnitsByItemCode =
+    matchedCustomerId && customerUnits?.customerId === matchedCustomerId ? customerUnits.units : undefined
 
   useEffect(() => {
     if (!open || !loadCustomerUnits || !matchedCustomerId) return
@@ -2352,7 +2359,10 @@ export default function QuickQuoteComposer({
 
         // 총판 견적서 초안 — 고객 견적이 저장된 뒤에만, 실패해도 고객 견적은 되돌리지 않는다.
         if (distributorQuote && distributorEnabled && sheet.line === "hardware") {
-          const distributorLines = buildDistributorLinesFromQuote(preparedQuote.lineItems, { rules: distributorQuote.rules })
+          const distributorLines = buildDistributorLinesFromQuote(preparedQuote.lineItems, {
+            rules: distributorQuote.rules,
+            priorUnitsByItemCode,
+          })
           const { missingPriceCount, includedCount } = computeDistributorTotals(distributorLines, true)
           if (includedCount > 0) {
             try {
@@ -3319,8 +3329,18 @@ export default function QuickQuoteComposer({
   function renderDistributorPanel(quote: PartnerQuoteDetailsInput) {
     if (!distributorQuote) return null
     const priceSource = distributorQuote.priceSource
-    const lines = buildDistributorLinesFromQuote(quote.lineItems, { rules: distributorQuote.rules })
+    const lines = buildDistributorLinesFromQuote(quote.lineItems, { rules: distributorQuote.rules, priorUnitsByItemCode })
     const included = lines.filter((line) => line.included)
+    // 고객 단가와 공급가가 정책표의 다른 구간에서 나왔으면 알린다(자동으로 바꾸지 않는다).
+    const tierMismatches = included
+      .map((line) =>
+        findSupplyTierMismatch(
+          line,
+          line.quantity + (line.itemCode ? Math.max(0, Math.round(priorUnitsByItemCode?.[line.itemCode] ?? 0)) : 0),
+          distributorQuote.rules
+        )
+      )
+      .filter((entry): entry is NonNullable<typeof entry> => entry != null)
     const totals = computeDistributorTotals(lines, true)
     const customerSum = included.reduce(
       (sum, line) => sum + (line.customerUnitPrice == null ? 0 : line.customerUnitPrice * line.quantity),
@@ -3408,6 +3428,14 @@ export default function QuickQuoteComposer({
                 <span className="font-semibold text-[#111110]">총판 공급가 합계 {formatStandardQuoteCurrency(totals.totalAmount)}원</span>
                 <span className="text-[#615D59]">차액 {formatStandardQuoteCurrency(pricedCustomerSum - totals.totalAmount)}원</span>
               </p>
+              {tierMismatches.map((mismatch) => (
+                <p key={`tier-${mismatch.itemCode}`} role="alert" className="text-[11.5px] text-[#B85C33]">
+                  {mismatch.itemName} 고객 단가 {formatStandardQuoteCurrency(mismatch.customerUnitPrice)}원은 {mismatch.customerTierLabel}{" "}
+                  구간 시장가인데, 공급가는 {mismatch.supplyTierLabel} 구간 {formatStandardQuoteCurrency(mismatch.supplyUnitPrice)}원입니다 —
+                  정책표 짝은 {formatStandardQuoteCurrency(mismatch.pairedSupplyUnitPrice)}원. 맞추려면 저장 후 견적 상세 › 총판 정산에서
+                  원가를 고치세요.
+                </p>
+              ))}
               {totals.missingPriceCount > 0 && (
                 <p className="text-[11.5px] text-[#B85C33]">
                   정책표에 없는 품목 {totals.missingPriceCount}개는 원가가 비어 있습니다 — 저장 후 견적 상세 › 총판 정산에서 채워야 발행됩니다.
