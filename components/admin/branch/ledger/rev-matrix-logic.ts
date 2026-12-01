@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { normalizedAccountKey } from "@/lib/branch/account-key"
+import { ledgerMonthBucket } from "@/lib/branch/computations/revenue-core"
 import { weekIndexFromToken } from "@/lib/branch/ledger-draft-metadata"
 
 import { confidenceFromShortcut } from "./confidence-shortcuts"
@@ -692,6 +693,53 @@ export function dominantCellConfidence(bucket: RevMonthlyBucket): DraftConfidenc
   return "expected"
 }
 
+function uniformConfidence(bucket: RevMonthlyBucket): DraftConfidence | null {
+  if (bucket.total <= 0) return null
+  if (bucket.confirmed >= bucket.total) return "confirmed"
+  if (bucket.confirmed <= 0 && bucket.open <= 0) return "high-confidence"
+  if (bucket.confirmed <= 0 && bucket.high <= 0) return "expected"
+  return null
+}
+
+/**
+ * 주차 칸별 확도(표시·필터용). 월 확도 분해(bucket)가 정본이라 그 합을 넘겨 칠하지 않는다.
+ *  - 합계가 0 이하인 달(환불 · 상계)은 칠하지 않는다(D2 — 확도 색은 합계가 0 보다 클 때만).
+ *  - 그 달이 한 가지 확도뿐이면 값 있는 칸 전부 그 확도.
+ *  - 섞였으면 장부 입력 행은 저장된 주차별 확도, 시트 행은 칸 글자색(weeklyColors: r 빨강 · b 파랑 · k 그 밖)을
+ *    읽되, 빨강·파랑 칸은 그 달의 확정·고확도 금액이 남아 있을 때만 그 확도로 본다(아직 오지 않은 주차의 빨강은
+ *    정본에서 예정이다). 글자색을 모르면 그 달의 우세 확도.
+ */
+export function weekCellConfidences(
+  row: Pick<LedgerRevenueRow, "weeklyColors" | "draftMetadata" | "draftMonth">,
+  month: string,
+  displays: number[],
+  bucket: RevMonthlyBucket,
+): Array<DraftConfidence | null> {
+  const uniform = uniformConfidence(bucket)
+  if (bucket.total <= 0) return displays.map(() => null)
+  if (uniform) return displays.map((value) => (value > 0 ? uniform : null))
+  const stored = row.draftMonth === month ? weeklyConfidenceFromMetadata(row.draftMetadata) : null
+  const marks = row.weeklyColors?.[month] ?? ""
+  const dominant = dominantCellConfidence(bucket)
+  let confirmedLeft = bucket.confirmed
+  let highLeft = bucket.high
+  return displays.map((value, index) => {
+    if (value <= 0) return null
+    if (stored?.[index]) return stored[index]
+    const mark = marks[index]
+    if (mark === "r" && confirmedLeft >= value - 1) {
+      confirmedLeft -= value
+      return "confirmed"
+    }
+    if (mark === "b" && highLeft >= value - 1) {
+      highLeft -= value
+      return "high-confidence"
+    }
+    if (mark === "r" || mark === "b" || mark === "k") return "expected"
+    return dominant
+  })
+}
+
 // SL-6: 마지막으로 "명시 선택"한 확도 기억(localStorage). 빈 셀 편집 진입의 기본값으로만 쓰여
 // 확정 수납액이 기본 '예정' 버킷으로 새는 과소집계를 막는다. 값이 있는 셀은 기존 우세 확도 유지,
 // 커밋·집계(A1 확도 분배) 경로는 문자 단위 불변 — 기본 선택값만 바뀐다(팝오버에 항상 노출됨).
@@ -1072,6 +1120,8 @@ export interface WeekCellCommitInput {
   amount: number
   /** 고친 주차의 확도. 생략하면 예정. */
   confidence?: DraftConfidence
+  /** 시트 주차 확도를 읽는 날(KST 'YYYY-MM-DD'). 생략하면 오늘(캐논 기본값). */
+  today?: string
 }
 
 export interface WeekCellCommitResult {
@@ -1120,8 +1170,11 @@ export function mergeWeekCellCommit(input: WeekCellCommitInput): WeekCellCommitR
   const split = rowWeeklySplit(sheetRow, month)
   const explicit = split.source === "explicit"
   const rowWeeks = explicit ? foldWeeksIntoMonth(clampWeeks(split.weeks), month) : [0, 0, 0, 0, 0]
-  // 행 쪽 주차 확도 — 적용 초안 행(장부 입력)의 자기 달만 저장된 주차별 확도가 있다.
-  const rowStates = sheetRow.draftMonth === month ? foldStates(weeklyConfidenceFromMetadata(sheetRow.draftMetadata), weekCount) : null
+  // 행 쪽 주차 확도 — 적용 초안 행(장부 입력)의 자기 달은 저장된 주차별 확도, 그 밖의 시트 주차는 화면 칸과 같은 판정
+  // (weekCellConfidences). 시트 주차 확도를 null 로 실으면 반영 때 확정 주차가 예정으로 떨어진다(R-14).
+  const draftStates = sheetRow.draftMonth === month ? foldStates(weeklyConfidenceFromMetadata(sheetRow.draftMetadata), weekCount) : null
+  const sheetStates = explicit ? weekCellConfidences(sheetRow, month, rowWeeks, ledgerMonthBucket(sheetRow, month, input.today)) : null
+  const rowStates = draftStates || sheetStates ? rowWeeks.map((_value, index) => draftStates?.[index] ?? sheetStates?.[index] ?? null) : null
   let weeks: number[]
   let states: Array<DraftConfidence | null>
   let base: WeekCellCommitResult["base"] = explicit ? "sheet" : "empty"
