@@ -378,7 +378,7 @@ function buildGeminiStatus(): AdminIntegrationStatus {
 
   return {
     key: "gemini",
-    label: "Gemini Developer API",
+    label: "Gemini",
     category: "ops",
     configured,
     source: sourceFromEnv([
@@ -390,31 +390,8 @@ function buildGeminiStatus(): AdminIntegrationStatus {
       "GEMINI_EMBED_DIM",
     ]),
     health: healthForPresence(configured, false),
-    description: "기존 Gemini API 키의 설정 여부입니다. RAG 임베딩과 일부 미전환 기능에 사용됩니다.",
     requiredKeys: ["GEMINI_API_KEY"],
     adminHref: "/admin/docs",
-  }
-}
-
-function buildVertexStatus(): AdminIntegrationStatus {
-  const switches = ["CHATBOT_GENERATION_PROVIDER", "DOC_DRAFT_GENERATION_PROVIDER", "CHATBOT_EVAL_GENERATION_PROVIDER", "ADMIN_MARKETING_GEMINI_PROVIDER", "INTERNAL_CS_GENERATION_PROVIDER", "ADMIN_BLOG_GEMINI_PROVIDER"]
-  const enabled = switches.some((name) => readEnv(name) === "vertex")
-  const basicKeys = ["GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION"]
-  const oidcKeys = ["GCP_PROJECT_NUMBER", "GCP_WORKLOAD_IDENTITY_POOL_ID", "GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID", "GCP_SERVICE_ACCOUNT_EMAIL"]
-  const mode = readEnv("VERTEX_AUTH_MODE") || "adc"
-  const configured = enabled && hasAllEnv(basicKeys) && (mode === "adc" || (mode === "vercel_oidc" && hasAllEnv(oidcKeys)))
-  return {
-    key: "vertex_ai",
-    label: "Vertex AI 생성",
-    category: "ops",
-    configured,
-    source: sourceFromEnv([...switches, ...basicKeys, "VERTEX_AUTH_MODE", ...oidcKeys]),
-    health: enabled ? "warning" : "unknown",
-    description: enabled
-      ? "선택한 생성 기능의 설정 항목만 확인합니다. 실제 인증, 모델 접근 및 크레딧 적용은 별도 확인이 필요합니다."
-      : "Vertex 생성 기능이 선택되지 않았습니다.",
-    requiredKeys: mode === "vercel_oidc" ? [...basicKeys, ...oidcKeys] : basicKeys,
-    adminHref: "/admin/docs?tab=quality",
   }
 }
 
@@ -766,7 +743,6 @@ export async function getAdminIntegrationStatusResponse(): Promise<AdminIntegrat
     buildGoogleStatus(),
     buildBranchSheetsStatus(),
     buildGeminiStatus(),
-    buildVertexStatus(),
     buildMetaStatus(),
     buildAnalyticsPixelsStatus(),
     buildTossStatus(),

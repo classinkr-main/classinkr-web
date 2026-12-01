@@ -1158,7 +1158,6 @@ function buildSegmentSummary(
 }
 
 interface UnifiedListComputation {
-  tagsOk: boolean
   now: Date
   snapshot: CrmUnifiedSourceSnapshot
   /** 태그를 붙인 전체 행(필터 전) */
@@ -1211,7 +1210,7 @@ async function computeUnifiedList(options: CrmUnifiedCustomersOptions): Promise<
   const now = options.now ?? new Date()
   const snapshot = await readSourceSnapshot(now, options.now != null, options.bypassCache === true)
 
-  const { rows, availableTags, tagsOk } = await attachTagsToRows(snapshot.rows)
+  const { rows, availableTags } = await attachTagsToRows(snapshot.rows)
   const tagFilter = (options.tag ?? "").trim()
 
   const query = normalize(options.q)
@@ -1315,7 +1314,6 @@ async function computeUnifiedList(options: CrmUnifiedCustomersOptions): Promise<
   const sorted = sortUnifiedRows(recommended, sort)
 
   return {
-    tagsOk,
     now,
     snapshot,
     rows,
@@ -1457,7 +1455,6 @@ export async function getCrmUnifiedCustomersForExport(
 ): Promise<CrmUnifiedCustomersExport> {
   const limit = clampInteger(maxRows, CRM_UNIFIED_EXPORT_MAX_ROWS, 1, CRM_UNIFIED_EXPORT_MAX_ROWS)
   const computed = await computeUnifiedList(options)
-  if (!computed.tagsOk) throw new Error("고객 라벨을 불러오지 못해 CSV 내보내기를 중단했습니다.")
   return {
     generatedAt: computed.now.toISOString(),
     total: computed.sorted.length,

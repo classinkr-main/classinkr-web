@@ -10,7 +10,6 @@
 // 그래서 미러링 경로가 공유할 정규화기를 한 곳에 둔다. 새 미러링 경로가 생기면
 // 이 함수만 부르면 되고, 채널이 늘 때 고칠 곳도 여기 하나다.
 
-import { sanitizeLeadAttributionUrl } from "@/lib/lead-attribution-url"
 import { parseNaverAd, type NaverAdAttribution } from "@/lib/naver-ad-params"
 
 /** LeadPayload 중 귀속에 해당하는 조각. 전부 선택값 — 없으면 키 자체를 만들지 않는다. */
@@ -75,10 +74,8 @@ export function sanitizeLeadAttribution(raw: unknown): LeadAttributionPayload {
 
   const out: LeadAttributionPayload = {}
   for (const [camel, snake] of STRING_KEYS) {
-    const normalize = camel === "landingPage" || camel === "currentPage" || camel === "referrer"
-      ? sanitizeLeadAttributionUrl : text
     const value =
-      normalize(body[camel]) ?? normalize(body[snake]) ?? normalize(nested[camel]) ?? normalize(nested[snake])
+      text(body[camel]) ?? text(body[snake]) ?? text(nested[camel]) ?? text(nested[snake])
     if (value !== undefined) out[camel] = value
   }
 

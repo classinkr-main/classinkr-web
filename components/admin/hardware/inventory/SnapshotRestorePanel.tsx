@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useRef, useState } from "react"
+import { memo, useCallback, useState } from "react"
 import { ChevronDown, RotateCcw } from "lucide-react"
 
 import { adminFetchJson } from "@/lib/admin-client"
@@ -38,8 +38,6 @@ function SnapshotRestorePanel({ canFinalize, onRestored }: SnapshotRestorePanelP
   const [restoreError, setRestoreError] = useState<string | null>(null)
   const [restoreNotice, setRestoreNotice] = useState<string | null>(null)
 
-  const restoreInFlight = useRef(false)
-
   const loadSnapshots = useCallback(async () => {
     setLoading(true)
     setListError(null)
@@ -64,8 +62,7 @@ function SnapshotRestorePanel({ canFinalize, onRestored }: SnapshotRestorePanelP
 
   const confirmRestore = async () => {
     const target = confirmTarget
-    if (!target || restoringId || restoreInFlight.current) return
-    restoreInFlight.current = true
+    if (!target || restoringId) return
     setRestoringId(target.id)
     setRestoreError(null)
     setRestoreNotice(null)
@@ -83,7 +80,6 @@ function SnapshotRestorePanel({ canFinalize, onRestored }: SnapshotRestorePanelP
     } catch (err) {
       setRestoreError(err instanceof Error ? err.message : String(err))
     } finally {
-      restoreInFlight.current = false
       setRestoringId(null)
     }
   }

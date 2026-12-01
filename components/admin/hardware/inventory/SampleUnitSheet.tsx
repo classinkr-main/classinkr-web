@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useEffect, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { Boxes, X } from "lucide-react"
 
@@ -63,32 +63,22 @@ function SampleUnitSheet({ unit, onClose, onChanged, reduceMotion }: SampleUnitS
   const [actionError, setActionError] = useState<string | null>(null)
 
   const unitId = unit?.id ?? null
-  const unitGeneration = useRef(0)
-  const timelineSequence = useRef(0)
-  const activeTimelineUnit = useRef<string | null>(null)
 
   const loadEvents = useCallback(async () => {
-    if (!unitId || activeTimelineUnit.current !== unitId) return
-    const sequence = ++timelineSequence.current
+    if (!unitId) return
     setEventsError(null)
     try {
       const result = await adminFetchJson<{ events: HardwareSampleEvent[] }>(
         `/api/admin/hardware/samples?unit=${encodeURIComponent(unitId)}`
       )
-      if (sequence !== timelineSequence.current || activeTimelineUnit.current !== unitId) return
       setEvents(result.events)
     } catch (err) {
-      if (sequence !== timelineSequence.current || activeTimelineUnit.current !== unitId) return
       setEventsError(err instanceof Error ? err.message : "타임라인을 불러오지 못했습니다.")
     }
   }, [unitId])
 
   // 유닛이 바뀌면 폼·타임라인 리셋 후 재조회.
   useEffect(() => {
-    unitGeneration.current += 1
-    activeTimelineUnit.current = unitId
-    setBusy(null)
-    setEventsError(null)
     setEvents(null)
     setAction(null)
     setCustomer("")
@@ -100,17 +90,10 @@ function SampleUnitSheet({ unit, onClose, onChanged, reduceMotion }: SampleUnitS
     setMemoDraft("")
     setActionError(null)
     if (unitId) void loadEvents()
-    return () => {
-      unitGeneration.current += 1
-      activeTimelineUnit.current = null
-      timelineSequence.current += 1
-    }
   }, [unitId, loadEvents])
 
   const postEvent = async (payload: Record<string, unknown>, kind: "action" | "memo") => {
-    if (!unit || activeTimelineUnit.current !== unit.id) return
-    const generation = unitGeneration.current
-    const isCurrentUnit = () => generation === unitGeneration.current && activeTimelineUnit.current === unit.id
+    if (!unit) return
     setBusy(kind)
     setActionError(null)
     try {
@@ -119,9 +102,7 @@ function SampleUnitSheet({ unit, onClose, onChanged, reduceMotion }: SampleUnitS
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "event", unitIds: [unit.id], ...payload }),
       })
-      // Global refresh still reflects an acknowledged write even after this panel changes unit.
-      await Promise.all([isCurrentUnit() ? loadEvents() : Promise.resolve(), onChanged()])
-      if (!isCurrentUnit()) return
+      await Promise.all([loadEvents(), onChanged()])
       if (kind === "memo") setMemoDraft("")
       if (kind === "action") {
         setAction(null)
@@ -132,9 +113,9 @@ function SampleUnitSheet({ unit, onClose, onChanged, reduceMotion }: SampleUnitS
         setNextStatus("")
       }
     } catch (err) {
-      if (isCurrentUnit()) setActionError(err instanceof Error ? err.message : "저장에 실패했습니다.")
+      setActionError(err instanceof Error ? err.message : "저장에 실패했습니다.")
     } finally {
-      if (isCurrentUnit()) setBusy(null)
+      setBusy(null)
     }
   }
 

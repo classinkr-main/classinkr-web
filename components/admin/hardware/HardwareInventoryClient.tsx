@@ -613,7 +613,6 @@ export default function HardwareInventoryClient({
   const [historyType, setHistoryType] = useState<HardwareMovementType | "all" | "sample">("all")
   const [historySort, setHistorySort] = useState<"desc" | "asc">("desc")
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
-  const plannedConfirmInFlight = useRef(false)
   const [confirmingGroupKey, setConfirmingGroupKey] = useState<string | null>(null)
   // 일괄 체크(감사 2026-09-14) 진행률 — null이면 유휴, 값이 있으면 "N/M 확정 중"이 패널 하단
   // 고정 바에 표시된다. confirmingId·confirmingGroupKey와 같은 층위의 잠금 신호라
@@ -986,10 +985,8 @@ export default function HardwareInventoryClient({
   const [sampleUnitsError, setSampleUnitsError] = useState<string | null>(null)
   const [sampleUnitSheetId, setSampleUnitSheetId] = useState<string | null>(null)
   const sampleUnitsRequestedRef = useRef(false)
-  const sampleUnitsLoadSeqRef = useRef(0)
 
   const loadSampleUnits = useCallback(async () => {
-    const seq = ++sampleUnitsLoadSeqRef.current
     sampleUnitsRequestedRef.current = true
     setSampleUnitsLoading(true)
     try {
@@ -997,15 +994,13 @@ export default function HardwareInventoryClient({
         units: HardwareSampleUnit[]
         latestEvents: Record<string, HardwareSampleEvent>
       }>("/api/admin/hardware/samples")
-      if (seq !== sampleUnitsLoadSeqRef.current) return
       setSampleUnits(result.units)
       setSampleLatestEvents(result.latestEvents ?? {})
       setSampleUnitsError(null)
     } catch (err) {
-      if (seq !== sampleUnitsLoadSeqRef.current) return
       setSampleUnitsError(err instanceof Error ? err.message : String(err))
     } finally {
-      if (seq === sampleUnitsLoadSeqRef.current) setSampleUnitsLoading(false)
+      setSampleUnitsLoading(false)
     }
   }, [])
 
@@ -2523,87 +2518,77 @@ export default function HardwareInventoryClient({
     movement: HardwareMovement,
     override: { quantity?: number; occurredAt?: string } = {}
   ) => {
-    if (busy != null || confirmingGroupKey || confirmingId || plannedConfirmInFlight.current) return
-    plannedConfirmInFlight.current = true
+    if (busy != null || confirmingGroupKey || (confirmingId && confirmingId !== movement.id)) return
+    setConfirmingId(movement.id)
+    setNotice(null)
+    setError(null)
     try {
-      setConfirmingId(movement.id)
-      setNotice(null)
-      setError(null)
-      try {
-        const allocations = await pickConfirmLots([{ movement, quantity: readPlannedConfirmInput(movement, override).qty }])
-        if (!allocations) return
-        const qty = await confirmPlannedMovementRequest(movement, override, allocations.get(movement.id))
-        setPlannedConfirmResults((current) => ({
-          ...current,
-          [movement.id]: { ok: true, message: `${formatNumber(qty)}대 확정 완료` },
-        }))
-        setNotice(
-          `${movement.product_name} ${formatNumber(qty)}대를 실제 출고로 확정했습니다.${
-            qty < movement.quantity ? ` 잔여 ${formatNumber(movement.quantity - qty)}대는 예정으로 유지됩니다.` : ""
-          }`
-        )
-        invalidateLots()
-        await refresh()
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
-      } finally {
-        setConfirmingId(null)
-      }
+      const allocations = await pickConfirmLots([{ movement, quantity: readPlannedConfirmInput(movement, override).qty }])
+      if (!allocations) return
+      const qty = await confirmPlannedMovementRequest(movement, override, allocations.get(movement.id))
+      setPlannedConfirmResults((current) => ({
+        ...current,
+        [movement.id]: { ok: true, message: `${formatNumber(qty)}대 확정 완료` },
+      }))
+      setNotice(
+        `${movement.product_name} ${formatNumber(qty)}대를 실제 출고로 확정했습니다.${
+          qty < movement.quantity ? ` 잔여 ${formatNumber(movement.quantity - qty)}대는 예정으로 유지됩니다.` : ""
+        }`
+      )
+      invalidateLots()
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
-      plannedConfirmInFlight.current = false
+      setConfirmingId(null)
     }
   }, [busy, confirmingGroupKey, confirmingId, confirmPlannedMovementRequest, invalidateLots, pickConfirmLots, readPlannedConfirmInput, refresh])
 
   const confirmPlannedGroup = useCallback(async (group: { key: string; customer: string; items: HardwareMovement[] }) => {
-    if (group.items.length === 0 || plannedConfirmLocked || plannedConfirmInFlight.current) return
-    plannedConfirmInFlight.current = true
+    if (group.items.length === 0 || plannedConfirmLocked) return
+    const plannedSnapshot = group.items.map((movement) => ({
+      movement,
+      ...readPlannedConfirmInput(movement),
+    }))
+    if (!window.confirm(`${group.customer} 배송 예정 ${formatNumber(group.items.length)}개 품목을 확정할까요?`)) return
+    const groupAllocations = await pickConfirmLots(plannedSnapshot.map((entry) => ({ movement: entry.movement, quantity: entry.qty })))
+    if (!groupAllocations) return
+    setConfirmingGroupKey(group.key)
+    setNotice(null)
+    setError(null)
+    const nextResults: Record<string, { ok: boolean; message: string }> = {}
+    let success = 0
+    let failed = 0
     try {
-      const plannedSnapshot = group.items.map((movement) => ({
-        movement,
-        ...readPlannedConfirmInput(movement),
-      }))
-      if (!window.confirm(`${group.customer} 배송 예정 ${formatNumber(group.items.length)}개 품목을 확정할까요?`)) return
-      const groupAllocations = await pickConfirmLots(plannedSnapshot.map((entry) => ({ movement: entry.movement, quantity: entry.qty })))
-      if (!groupAllocations) return
-      setConfirmingGroupKey(group.key)
-      setNotice(null)
-      setError(null)
-      const nextResults: Record<string, { ok: boolean; message: string }> = {}
-      let success = 0
-      let failed = 0
-      try {
-        for (const entry of plannedSnapshot) {
-          try {
-            const qty = await confirmPlannedMovementRequest(
-              entry.movement,
-              { quantity: entry.qty, occurredAt: entry.occurredAt },
-              groupAllocations.get(entry.movement.id)
-            )
-            success += 1
-            nextResults[entry.movement.id] = { ok: true, message: `${formatNumber(qty)}대 확정 완료` }
-          } catch (err) {
-            failed += 1
-            nextResults[entry.movement.id] = {
-              ok: false,
-              message: err instanceof Error ? err.message : "출고 확정에 실패했습니다.",
-            }
+      for (const entry of plannedSnapshot) {
+        try {
+          const qty = await confirmPlannedMovementRequest(
+            entry.movement,
+            { quantity: entry.qty, occurredAt: entry.occurredAt },
+            groupAllocations.get(entry.movement.id)
+          )
+          success += 1
+          nextResults[entry.movement.id] = { ok: true, message: `${formatNumber(qty)}대 확정 완료` }
+        } catch (err) {
+          failed += 1
+          nextResults[entry.movement.id] = {
+            ok: false,
+            message: err instanceof Error ? err.message : "출고 확정에 실패했습니다.",
           }
         }
-        setPlannedConfirmResults((current) => ({ ...current, ...nextResults }))
-        setNotice(
-          failed > 0
-            ? `${group.customer} 출고 확정: ${formatNumber(success)}건 성공, ${formatNumber(failed)}건 실패`
-            : `${group.customer} 배송 예정 ${formatNumber(success)}건을 모두 확정했습니다.`
-        )
-        if (success > 0) {
-          invalidateLots()
-          await refresh()
-        }
-      } finally {
-        setConfirmingGroupKey(null)
+      }
+      setPlannedConfirmResults((current) => ({ ...current, ...nextResults }))
+      setNotice(
+        failed > 0
+          ? `${group.customer} 출고 확정: ${formatNumber(success)}건 성공, ${formatNumber(failed)}건 실패`
+          : `${group.customer} 배송 예정 ${formatNumber(success)}건을 모두 확정했습니다.`
+      )
+      if (success > 0) {
+        invalidateLots()
+        await refresh()
       }
     } finally {
-      plannedConfirmInFlight.current = false
+      setConfirmingGroupKey(null)
     }
   }, [plannedConfirmLocked, readPlannedConfirmInput, confirmPlannedMovementRequest, invalidateLots, pickConfirmLots, refresh])
 
@@ -2621,56 +2606,51 @@ export default function HardwareInventoryClient({
       entries: Array<{ movement: HardwareMovement; quantity: number }>,
       occurredAt: string
     ): Promise<PlannedSelectionConfirmResult> => {
-      if (entries.length === 0 || plannedConfirmLocked || plannedConfirmInFlight.current) return { successIds: [], failedIds: [] }
-      plannedConfirmInFlight.current = true
+      if (entries.length === 0 || plannedConfirmLocked) return { successIds: [], failedIds: [] }
+      setNotice(null)
+      setError(null)
+      const selectionAllocations = await pickConfirmLots(entries)
+      // 물류번호 고르기를 취소하면 아무것도 확정하지 않고 선택을 그대로 둔다.
+      if (!selectionAllocations) return { successIds: [], failedIds: entries.map((entry) => entry.movement.id) }
+      const nextResults: Record<string, { ok: boolean; message: string }> = {}
+      const successIds: string[] = []
+      const failedIds: string[] = []
+      setSelectionConfirmProgress({ index: 0, total: entries.length })
       try {
-        setNotice(null)
-        setError(null)
-        const selectionAllocations = await pickConfirmLots(entries)
-        // 물류번호 고르기를 취소하면 아무것도 확정하지 않고 선택을 그대로 둔다.
-        if (!selectionAllocations) return { successIds: [], failedIds: entries.map((entry) => entry.movement.id) }
-        const nextResults: Record<string, { ok: boolean; message: string }> = {}
-        const successIds: string[] = []
-        const failedIds: string[] = []
-        setSelectionConfirmProgress({ index: 0, total: entries.length })
-        try {
-          for (let i = 0; i < entries.length; i += 1) {
-            const { movement, quantity } = entries[i]
-            // 몇 번째 건을 처리 중인지 매 반복마다 갱신 — 패널 하단 바의 "N / M 확정 중" 표시가
-            // 이 값을 그대로 읽는다(요청사항 ①.5 진행 표시).
-            setSelectionConfirmProgress({ index: i + 1, total: entries.length })
-            try {
-              const qty = await confirmPlannedMovementRequest(movement, { quantity, occurredAt }, selectionAllocations.get(movement.id))
-              successIds.push(movement.id)
-              nextResults[movement.id] = { ok: true, message: `${formatNumber(qty)}대 확정 완료` }
-            } catch (err) {
-              // 한 건 실패가 전체를 멈추지 않는다 — 사유를 그 행에 남기고 다음 건을 계속 진행한다.
-              failedIds.push(movement.id)
-              nextResults[movement.id] = {
-                ok: false,
-                message: err instanceof Error ? err.message : "출고 확정에 실패했습니다.",
-              }
+        for (let i = 0; i < entries.length; i += 1) {
+          const { movement, quantity } = entries[i]
+          // 몇 번째 건을 처리 중인지 매 반복마다 갱신 — 패널 하단 바의 "N / M 확정 중" 표시가
+          // 이 값을 그대로 읽는다(요청사항 ①.5 진행 표시).
+          setSelectionConfirmProgress({ index: i + 1, total: entries.length })
+          try {
+            const qty = await confirmPlannedMovementRequest(movement, { quantity, occurredAt }, selectionAllocations.get(movement.id))
+            successIds.push(movement.id)
+            nextResults[movement.id] = { ok: true, message: `${formatNumber(qty)}대 확정 완료` }
+          } catch (err) {
+            // 한 건 실패가 전체를 멈추지 않는다 — 사유를 그 행에 남기고 다음 건을 계속 진행한다.
+            failedIds.push(movement.id)
+            nextResults[movement.id] = {
+              ok: false,
+              message: err instanceof Error ? err.message : "출고 확정에 실패했습니다.",
             }
           }
-          // plannedConfirmResults는 단건·그룹 확정과 공유하는 같은 맵이다 — 행 아래 결과 문구
-          // 렌더링(PlannedOutboundPanel)을 새로 만들지 않고 그대로 재사용한다.
-          setPlannedConfirmResults((current) => ({ ...current, ...nextResults }))
-          setNotice(
-            failedIds.length > 0
-              ? `선택 출고 확정: ${formatNumber(successIds.length)}건 성공, ${formatNumber(failedIds.length)}건 실패`
-              : `선택한 배송 예정 ${formatNumber(successIds.length)}건을 모두 확정했습니다.`
-          )
-          if (successIds.length > 0) {
-            invalidateLots()
-            await refresh()
-          }
-        } finally {
-          setSelectionConfirmProgress(null)
         }
-        return { successIds, failedIds }
+        // plannedConfirmResults는 단건·그룹 확정과 공유하는 같은 맵이다 — 행 아래 결과 문구
+        // 렌더링(PlannedOutboundPanel)을 새로 만들지 않고 그대로 재사용한다.
+        setPlannedConfirmResults((current) => ({ ...current, ...nextResults }))
+        setNotice(
+          failedIds.length > 0
+            ? `선택 출고 확정: ${formatNumber(successIds.length)}건 성공, ${formatNumber(failedIds.length)}건 실패`
+            : `선택한 배송 예정 ${formatNumber(successIds.length)}건을 모두 확정했습니다.`
+        )
+        if (successIds.length > 0) {
+          invalidateLots()
+          await refresh()
+        }
       } finally {
-        plannedConfirmInFlight.current = false
+        setSelectionConfirmProgress(null)
       }
+      return { successIds, failedIds }
     },
     [plannedConfirmLocked, confirmPlannedMovementRequest, invalidateLots, pickConfirmLots, refresh]
   )

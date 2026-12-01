@@ -270,12 +270,6 @@ export function CrmSyncDetail({ rev, summary }: { rev: RevSyncCoverageView; summ
               매칭 인박스 열기 →
             </Link>
             <Link
-              href="/admin/crm/matching#collections"
-              className="inline-flex items-center rounded-lg border border-[rgba(0,0,0,0.08)] bg-white px-3 py-1.5 text-[11.5px] font-bold text-[#111110] transition hover:bg-[#F6F5F4]"
-            >
-              수금 대조 열기 →
-            </Link>
-            <Link
               href="/admin/crm/deals/rev-sheet"
               className="inline-flex items-center rounded-lg border border-[rgba(0,0,0,0.08)] bg-white px-3 py-1.5 text-[11.5px] font-bold text-[#111110] transition hover:bg-[#F6F5F4]"
             >
@@ -285,10 +279,12 @@ export function CrmSyncDetail({ rev, summary }: { rev: RevSyncCoverageView; summ
         </div>
       </div>
 
-      {/* 금액 대조는 이 칸(연결 커버리지)이 아니라 매칭 화면의 수금 대조 패널이 맡는다 —
-          링크 쌍이 아니라 고객×월로 REV 확정 매출 ↔ NEO 业绩(CNY)을 맞춘다(lib/crm/collection-reconcile.ts). */}
+      {/* 정직성 원칙 — 금액 "불일치" 대조는 1차 제외: 현재 확정 링크가 전부 금액 필드 없는
+          고객 타깃이라 대조 가능한 쌍이 0건이고, 통화도 시트 CNY/내부 KRW/XSY 비정규 3원
+          체제라 자동 환산 비교는 오보 위험이 크다. 딜 타깃 링크 확보 후 2단계에서 도입. */}
       <p className="mt-3 border-t border-black/5 pt-2.5 text-[11px] text-[#615D59]">
-        금액 대조(장부 확정 매출 ↔ NEO 실적·수금)는 매칭 화면의 수금 대조에서 고객×월로 봅니다.
+        금액 불일치 대조는 아직 제공하지 않음 — 대조 가능한 확정 링크 쌍이 0건(전부 금액 없는 고객 타깃)이고,
+        통화 3원 체제(시트 ¥ / 내부 ₩ / Xiaoshouyi 비정규)라 자동 환산 비교는 오보 위험이 있습니다.
       </p>
     </div>
   )

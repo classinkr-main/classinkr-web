@@ -48,74 +48,6 @@ npm run check:db --  --strict
 
 ## 배포 순서 규칙
 
-### Vertex 공개 문서 검색
-
-[20261110091724_vertex_docs_rag.sql](../../supabase/migrations/20261110091724_vertex_docs_rag.sql)은
-기존 `docs_ai_chunks.embedding`과 별개로 Vertex 1536차원 벡터 표·HNSW 인덱스·검색 RPC를 만든다.
-기존 `npm run check:alpha-db`는 기존 챗봇 계약만 확인하므로 통과해도 Vertex 마이그레이션,
-백필, 크레딧 또는 Vertex 검색 준비가 확인된 것은 아니다.
-
-운영 전환 순서는 다음과 같다.
-
-1. 마이그레이션·권한을 검토하고 테스트 DB에서 실제 pgvector/HNSW, 공개 범위·내부 차단,
-   데이터 변경 시 기존 벡터 제외와 중복 실행 방지를 검증한다. 아직 운영 적용 여부는 이 문서에서 단정하지 않는다.
-2. 운영 DB 대상과 백업·되돌리기 방법을 확인하고 마이그레이션을 수동 적용한다. 기존 벡터는 삭제·덮어쓰지 않는다.
-3. `node --env-file=.env.local scripts/check-vertex-rag.mjs`로 전용 읽기 점검을 실행한다.
-   서버 전용 Supabase 키가 필요하며 설정값·문서 본문을 출력하지 않는다. 마이그레이션 누락,
-   접근권한·인덱스 오류, 대상 0건, 미백필·오래된 벡터가 있으면 실패한다. 이 점검은 실제
-   Vertex 인증·과금·검색 품질·배포 상태를 증명하지 않는다.
-4. 공개·unlisted이면서 게시되고 검색 허용된 문서 중 내부 전용 청크·범주가 아닌 것만 백필한다.
-   임베딩 리전은 런타임과 같은 `VERTEX_EMBEDDING_LOCATION`을 사용한다. 기본 모드는 외부 호출·DB
-   접근이 없는 `node scripts/backfill-vertex-docs.mjs --limit 1`이다. 실제 백필은 원본 내용을
-   Google에 보내고 유료 호출 및 DB 쓰기를 수행하므로 대상 프로젝트의 청구 계정과 예상 비용을 확인한 뒤
-   `node --env-file=.env.local scripts/backfill-vertex-docs.mjs --execute --send-public-document-content --limit 50`을
-   명시적으로 실행한다. 호출당 최대 50건이며 재실행은 미완료·내용이 바뀐 항목만 채운다.
-   실패하면 기존 값은 남고 10분 lease 만료 후 재시도할 수 있다. 내부 문서는 백필하지 않는다.
-5. 전용 점검을 다시 실행해 전체 대상과 최신 벡터 수가 같음을 확인하고, 대표 공개 질문으로 검색
-   품질·응답 시간·권한을 확인한다. Google 청구 보고서에서 실제 사용량·비용과 크레딧 적용을
-   모니터링하되, 청구 데이터와 잔액 반영이 늦을 수 있으므로 반영 완료를 전환 선행 조건으로 두지 않는다. 새로운 문서가
-   추가되거나 바뀌면 다시 백필·확인해야 한다. 제한된 HNSW 검색은 필터 조건에 따라 결과가
-   부족할 수 있으므로 품질 확인이 필요하다.
-6. 필요한 Vercel 인증 및 프로젝트 설정을 확인한 뒤에만 `CHATBOT_DOCS_EMBEDDING_PROVIDER=vertex`를
-   운영에 설정하고 배포한다. 선택 전 기본값은 기존 Gemini 임베딩이며, Vertex 선택 시 새 벡터
-   공간만 사용하고 오류 시 키워드 검색으로 내려간다. 내부 문서는 Vertex 벡터가 아닌 키워드 검색이다.
-
-되돌릴 때는 `CHATBOT_DOCS_EMBEDDING_PROVIDER=disabled`를 설정하고 배포해 벡터 임베딩 호출 없이
-키워드 검색을 사용한다. 기존 벡터 공간이 그대로 남아 있어도 기본 Gemini 공급자로 되돌리면 별도 Gemini Developer API 호출과 과금이
-재개되므로 사용자의 과금 제한을 확인하기 전에는 선택하지 않는다. 새 표 삭제는 롤백에 필요하지
-않으며 별도 검토 없이 삭제하지 않는다. 배포 후에는 실제 검색 경로와 청구를 다시 확인한다.
-
-### Vertex 관리자 심층 텍스트 생성
-
-[대화별 lease](../../supabase/migrations/20261110093314_internal_cs_deep_generation_lease.sql)와
-[메시지 원자 저장](../../supabase/migrations/20261110095144_internal_cs_deep_atomic_messages.sql)은
-기존 내부 CS 대화 테이블에 의존한다. 두 파일은 순서대로 적용해야 하며 Vertex 문서 임베딩과는 별개다.
-적용 여부는 운영 대상과 백업을 확인한 뒤 각각 점검한다. 이 두 파일의 테이블 생성은 재실행 안전하지
-않으므로 적용 여부를 확인하지 않고 다시 실행하지 않는다. 기존 `check:alpha-db`는 이 계약을 확인하지 않는다.
-
-기능 스위치 `INTERNAL_CS_VERTEX_DEEP_ENABLED`는 기본적으로 비어 있다. 관리자 심층 텍스트를
-활성화하려면 두 migration 적용 및 service role 전용 권한, Vertex 인증, 모델 접근과 합성 데이터로
-관리자 전체 흐름을 확인한 뒤 `INTERNAL_CS_GENERATION_PROVIDER=vertex`,
-`INTERNAL_CS_VERTEX_DEEP_MODEL=gemini-4-argon`, `INTERNAL_CS_VERTEX_DEEP_ENABLED=1`을 설정한다.
-심층 요청은 텍스트 전용이며 첨부가 있는 대화는 생성 전 거절한다. 첨부의 기존 fast 분석과 Webhook은
-별도 경로다. Vertex 설정만으로 기존 Gemini 임베딩 호출이나 과금이 사라지지는 않는다.
-심층 요청은 유료 검색 전에 lease를 먼저 확인하며 문서는 키워드로 검색하고 과거 상담 벡터 검색은
-건너뛴다. 이 제한은 심층 요청에만 적용한다. 일반 fast 검색은 기존 공급자와 설정을 그대로 따른다.
-
-모델 호출은 40초·출력 및 추론 합계 4096 토큰으로 제한한다. 생성 API의 작업 예산은 80초,
-함수 상한은 90초, 대화별 lease는 120초다. 요청 ID를 같은 탭의 세션에 보존하며 24시간 재전송을
-차단하지만 다른 탭이나 세션 삭제 뒤의 동일 요청을 자동으로 식별하지는 못한다. lease나 원자 저장
-RPC가 없거나 오류이면 생성 전에 실패하며, DB 응답이 유실된 경우 실제 저장 여부를 확인한 뒤 재시도한다.
-기본 초안으로 강등된 경우 관리자 화면에서 AI 생성 실패를 알린다.
-심층 요청에서 기본 초안으로 강등된 경우 기한 밖 비동기 쓰기를 피하기 위해 문서 보강 큐 자동 등록은
-건너뛰며, 저장된 메시지의 origin·fallback 메타데이터와 관리자 안내로 확인한다.
-
-문제가 생기면 먼저 `INTERNAL_CS_VERTEX_DEEP_ENABLED`를 끄고 새 설정이 실행 환경에 반영되는지
-확인한다. 진행 중 요청과 lease가 끝날 때까지 기다린다. 테이블 삭제는 기능 롤백에 필요하지 않고,
-삭제하면 요청 재전송 기록도 사라지므로 별도 검토 없이 삭제하지 않는다. DB 트랜잭션의 마지막 기한
-검사와 commit 사이에는 극히 짧은 지연이 가능하므로 HTTP 취소만으로 이미 전송된 쓰기의 완료 시각을
-절대적으로 보장하지 않는다.
-
 ### 견적 팀 템플릿
 
 [20261021_quote_team_templates.sql](../../supabase/migrations/20261021_quote_team_templates.sql)은
@@ -342,9 +274,6 @@ RPC가 없거나 오류이면 생성 전에 실패하며, DB 응답이 유실된
 | 파일 | 하는 일 | 미적용 시 | 확인 |
 | --- | --- | --- | --- |
 | `20261106_showroom_booking_compass_confirm.sql` | `showroom_bookings` 에 `requested_visit_date`·`requested_visit_time`·`compass_demo_id`·`confirmation_sent_at`(NULL 허용, 백필 없음) + `compass_demo_id` 부분 유니크 인덱스. `compass_demos_v` 끝에 `at`(회차 시각)을 붙인다(`CREATE OR REPLACE VIEW`, 기존 칸 그대로, service_role SELECT 만). 멱등 | 확정 크론(`lead-contact-sync` 의 `showroomConfirm`)이 매 실행 `failed`(42703)로 건너뛰어 Compass 컨펌이 확정·확정 문자로 이어지지 않는다. 어드민 접수 큐는 새 칸 없이 읽어 그대로 열린다. 어드민 접수 큐에서 확정해도 확정 문자는 보내지 않는다(선점 칸이 없으면 보내지 않는다) | `npm run check:db` 의 `showroom_bookings` 확정 칸·`compass_demos_v` 시각 칸 프로브(warning), 또는 `select count(*) from information_schema.columns where table_name = 'showroom_bookings' and column_name in ('requested_visit_date','requested_visit_time','compass_demo_id','confirmation_sent_at');` → `4` · `select count(*) from information_schema.columns where table_name = 'compass_demos_v' and column_name = 'at';` → `1` |
-| `20261125031832_admin_requests.sql` | 홈페이지 관리자 요청, 로그 및 캡처 보관 테이블. RLS와 service role 전용 접근을 적용한다. | 홈페이지 관리자 요청을 조회하거나 등록할 수 없다. | `npm run check:db`의 `admin_requests` 프로브 |
-| `20261125062633_admin_requests_reporter_review.sql` | 요청자의 해결 확인과 재확인 기록, 상태 필터 인덱스. 관리자 요청 테이블 생성 뒤 적용한다. | 관리자 요청 목록 및 요청자의 처리 결과 확인에 실패한다. | `npm run check:db`의 요청자 해결 확인 프로브 |
-| `20261125083325_admin_requests_retry_receipts.sql` | 접수 내용의 해시와 최근 요청 변경 영수증. 본문이나 답변을 영수증에 중복 저장하지 않는다. | 요청 접수와 상태 변경을 저장하거나 재시도할 수 없다. | `npm run check:db`의 관리자 요청 재시도 영수증 프로브 |
 
 - 서울 프로젝트 적용 확인(2026-11-08, 코드 배포 전): Supabase `apply_migration` 이름 `showroom_booking_compass_confirm`(파일 SHA-256 `e48357c0…` 와 같은 문장). 적용 전 `compass_demos_v` 정의가 20260828 판(11칸)·권한 service_role SELECT 뿐인 것을 확인했다. 적용 후: `showroom_bookings` 확정 칸 4개 생김, `compass_demos_v.at` 생김(회차 138행 그대로 읽힘), 권한 service_role SELECT 만, 부분 유니크 인덱스 `showroom_bookings_compass_demo_uniq` 생김. 기존 예약 1건(requested)은 새 칸 NULL. 스위치 `SHOWROOM_CONFIRM_ENABLED` 는 아직 비어 있다 — 켜는 순서는 [쇼룸 확정 문서](./showroom-compass-confirm-2026-11-06.md) §3.
 

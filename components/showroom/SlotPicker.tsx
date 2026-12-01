@@ -95,9 +95,7 @@ export function SlotPicker({
 
   function moveFocus(delta: number) {
     if (slots.length === 0) return
-    // A booked slot can hold focus without changing the selected value.
-    const currentTime = has(focusedTime) ? focusedTime : tabStop
-    const currentIndex = slots.findIndex((slot) => slot.time === currentTime)
+    const currentIndex = slots.findIndex((slot) => slot.time === tabStop)
     const from = currentIndex === -1 ? 0 : currentIndex
     const next = Math.min(slots.length - 1, Math.max(0, from + delta))
     const target = slots[next]

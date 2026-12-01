@@ -1,10 +1,10 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { AlertTriangle, Award, ExternalLink, RefreshCw, Users } from "lucide-react"
 
-import { adminFetchJsonCachedWithMeta, getCachedAdminJson } from "@/lib/admin-client"
+import { adminFetchJsonCached, getCachedAdminJson } from "@/lib/admin-client"
 import { CRM_CACHE_SWR_MS } from "@/lib/crm/client-cache"
 import type { CrmManagerReport, ManagerAttentionKind } from "@/lib/repositories/crm-manager-report"
 
@@ -39,19 +39,14 @@ export default function CrmManagerReportPanel() {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const requestId = useRef(0)
-
   const load = useCallback(async (options?: { force?: boolean }) => {
-    const id = ++requestId.current
-    let revalidated: "success" | "error" | null = null
-    const staleMessage = "최신 리포트를 확인하지 못해 이전 조회 값을 표시합니다. 원천 데이터의 기준 시각은 확인할 수 없습니다."
     const cached = getCachedAdminJson<CrmManagerReport>(REPORT_URL, { cacheKey: REPORT_URL })
     if (cached && !options?.force) setData(cached)
     setLoading(!cached)
     setRefreshing(Boolean(options?.force))
     setError(null)
     try {
-      const next = await adminFetchJsonCachedWithMeta<CrmManagerReport>(
+      const next = await adminFetchJsonCached<CrmManagerReport>(
         options?.force ? `${REPORT_URL}?force=1` : REPORT_URL,
         undefined,
         {
@@ -59,36 +54,22 @@ export default function CrmManagerReportPanel() {
           ttlMs: 120_000,
           staleWhileRevalidateMs: CRM_CACHE_SWR_MS,
           force: options?.force,
-          onRevalidated: ({ data: fresh, error }) => {
-            if (id !== requestId.current) return
-            if (error !== undefined) {
-              revalidated = "error"
-              setError(staleMessage)
-            } else if (fresh) {
-              revalidated = "success"
-              setData(fresh)
-              setError(null)
-            }
+          onRevalidated: ({ data: fresh }) => {
+            if (fresh) setData(fresh)
           },
         }
       )
-      if (id !== requestId.current) return
-      if (revalidated !== "success") setData(next.data)
-      setError(revalidated === "error" || (revalidated === null && next.staleReason === "error") ? staleMessage : null)
+      setData(next)
     } catch (err) {
-      if (id !== requestId.current) return
       setError(err instanceof Error ? err.message : "주간 리포트를 불러오지 못했습니다.")
     } finally {
-      if (id === requestId.current) {
-        setLoading(false)
-        setRefreshing(false)
-      }
+      setLoading(false)
+      setRefreshing(false)
     }
   }, [])
 
   useEffect(() => {
     void load()
-    return () => { requestId.current += 1 }
   }, [load])
 
   return (

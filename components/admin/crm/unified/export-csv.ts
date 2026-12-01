@@ -97,10 +97,6 @@ export async function downloadUnifiedCustomersCsv(url: string): Promise<UnifiedC
     const body = (await response.json().catch(() => null)) as { error?: string } | null
     throw new Error(body?.error ?? "고객 목록 CSV를 만들지 못했습니다.")
   }
-  const mediaType = response.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase()
-  if (mediaType !== "text/csv") {
-    throw new Error("CSV 응답을 받지 못했습니다. 로그인 상태를 확인한 뒤 다시 시도하세요.")
-  }
   // fetch 의 text() 는 UTF-8 BOM 을 떼어 낸다 — 한글이 Excel 에서 깨지지 않게 다시 붙인다.
   const text = await response.text()
   const csv = text.startsWith(CSV_BOM) ? text : CSV_BOM + text

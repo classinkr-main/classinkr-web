@@ -69,18 +69,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       updated.status === "confirmed" ? await sendShowroomConfirmationOnce(updated) : undefined
     // admin-performance-round3-2026-09-10.md §3.3 — 담당자가 상태를 바꾼 직후 같은 화면이
     // 목록을 다시 그린다. {expire:0}으로 다음 조회가 반드시 새 상태를 보게 한다.
-    let cacheRefreshFailed = false
-    try {
-      revalidateTag(SHOWROOM_BOOKINGS_LIST_CACHE_TAG, { expire: 0 })
-    } catch {
-      // 저장·문자 결과는 이미 확정됐다. 캐시 오류로 전체 실패/재전송을 유도하지 않는다.
-      cacheRefreshFailed = true
-    }
-    return NextResponse.json({
-      ...updated,
-      ...(confirmationMessage ? { confirmationMessage } : {}),
-      ...(cacheRefreshFailed ? { cacheRefreshFailed: true } : {}),
-    })
+    revalidateTag(SHOWROOM_BOOKINGS_LIST_CACHE_TAG, { expire: 0 })
+    return NextResponse.json(confirmationMessage ? { ...updated, confirmationMessage } : updated)
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "쇼룸 예약 상태 변경에 실패했습니다." },

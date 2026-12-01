@@ -1,19 +1,18 @@
 import "server-only"
 
-import {
-  PUBLIC_PAGE_REQUEST_SNAPSHOT_DAYS,
-  parsePublicPageRequestSnapshot,
-  publicPageRequestDateKey,
-  publicPageRequestDates,
-  selectPublicPageRequestRange,
-  summarizePublicPageRequests,
-  type PublicPageRequests,
-} from "@/lib/admin/public-page-request-snapshot"
-import {
-  readPublicPageRequestSnapshot,
-  savePublicPageRequestSnapshot,
-} from "@/lib/repositories/public-page-request-snapshot"
-import type { VisitorStatsRangeDays } from "@/lib/admin-visitor-stats"
+import { unstable_cache } from "next/cache"
+
+import { getVisitorStatsSinceIso, type VisitorStatsRangeDays } from "@/lib/admin-visitor-stats"
+
+/** 서버의 HTML 요청 건수. 사람 수나 분석 동의 상태는 알 수 없다. */
+export interface PublicPageRequests {
+  rangeDays: number
+  timezone: "Asia/Seoul"
+  generatedAt: string
+  total: number
+  today: number
+  daily: Array<{ date: string; requests: number }>
+}
 
 const TEAM_ID = "team_W39YZVJ5OewACs3sFThsXOEv"
 const PROJECT_ID = "prj_iZkSESk178bnLeCUF5MAfu1dPAvs"
@@ -49,7 +48,7 @@ type ObservabilityResponse = {
 
 export function mergePublicPageRequestChunks(
   results: ObservabilityResponse[],
-  rangeDays: number,
+  rangeDays: VisitorStatsRangeDays,
   now: Date
 ): PublicPageRequests {
   const rows = results.flatMap((result) => result.data as unknown[])
@@ -59,7 +58,7 @@ export function mergePublicPageRequestChunks(
 
 export function parsePublicPageRequests(
   response: ObservabilityResponse,
-  rangeDays: number,
+  rangeDays: VisitorStatsRangeDays,
   now: Date
 ): PublicPageRequests {
   if (!Array.isArray(response.data) || !Array.isArray(response.summary) || response.summary.length !== 1) {
@@ -69,8 +68,13 @@ export function parsePublicPageRequests(
   if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) {
     throw new Error("Invalid request metrics total")
   }
-  const byDate = new Map(publicPageRequestDates(rangeDays, now).map((date) => [date, 0]))
+  const start = new Date(getVisitorStatsSinceIso(rangeDays, now)).getTime()
+  const byDate = new Map<string, number>()
   const seenDates = new Set<string>()
+  for (let index = 0; index < rangeDays; index++) {
+    const date = new Date(start + index * DAY_MS + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    byDate.set(date, 0)
+  }
   for (const item of response.data) {
     if (!item || typeof item !== "object") throw new Error("Invalid request metrics row")
     const row = item as Record<string, unknown>
@@ -79,24 +83,24 @@ export function parsePublicPageRequests(
     if (!Number.isFinite(timestamp) || typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
       throw new Error("Invalid request metrics row")
     }
-    const date = publicPageRequestDateKey(timestamp)
+    const date = new Date(timestamp + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)
     if (!byDate.has(date) || seenDates.has(date)) throw new Error("Unexpected request metrics bucket")
     seenDates.add(date)
     byDate.set(date, value)
   }
   const daily = Array.from(byDate, ([date, requests]) => ({ date, requests }))
-  const stats = summarizePublicPageRequests(daily, now.toISOString())
-  if (stats.total !== total) {
+  if (daily.reduce((sum, day) => sum + day.requests, 0) !== total) {
     throw new Error("Incomplete request metrics response")
   }
-  return stats
+  return { rangeDays, timezone: "Asia/Seoul", generatedAt: now.toISOString(), total, today: daily.at(-1)?.requests ?? 0, daily }
 }
 
-async function fetchPublicPageRequests(rangeDays: number, now: Date): Promise<PublicPageRequests> {
+async function fetchPublicPageRequests(rangeDays: VisitorStatsRangeDays): Promise<PublicPageRequests> {
   const token = process.env.VERCEL_TRAFFIC_TOKEN
-  if (!token) throw new Error("Request metrics token is missing")
-  const [firstDate] = publicPageRequestDates(rangeDays, now)
-  const start = Date.parse(`${firstDate}T00:00:00+09:00`)
+  // 이 API의 관측 보존 기간은 현재 최대 36일이다. 90일 결과를 부분 수치로 표시하지 않는다.
+  if (!token || rangeDays > 30) throw new Error("Request metrics unavailable")
+  const now = new Date()
+  const start = Date.parse(getVisitorStatsSinceIso(rangeDays, now))
   // 긴 단일 조회는 Vercel 자체 25초 제한에 걸린다. KST 경계에서 7일씩 나눠 병렬 조회한다.
   const chunks = Array.from({ length: Math.ceil(rangeDays / 7) }, (_, index) => {
     const from = start + index * 7 * DAY_MS
@@ -134,36 +138,14 @@ async function fetchPublicPageRequests(rangeDays: number, now: Date): Promise<Pu
   return mergePublicPageRequestChunks(results, rangeDays, now)
 }
 
-export async function getPublicPageRequests(range: VisitorStatsRangeDays): Promise<PublicPageRequests | null> {
-  if (range === 90) return null
+// 실패를 캐시하지 않는다. 자격증명 누락·권한·timeout도 0이 아닌 미상으로 표시한다.
+const cachedRequests = unstable_cache(fetchPublicPageRequests, ["admin-public-page-requests-v1"], { revalidate: 120 })
+const inFlight = new Map<VisitorStatsRangeDays, Promise<PublicPageRequests | null>>()
 
-  try {
-    const snapshot = await readPublicPageRequestSnapshot()
-    return snapshot ? selectPublicPageRequestRange(snapshot, range) : null
-  } catch (error) {
-    console.error("[public-page-requests] Read unavailable:", error instanceof Error ? error.message : "Error")
-    return null
-  }
-}
-
-export async function refreshPublicPageRequests(now = new Date()) {
-  const previous = await readPublicPageRequestSnapshot()
-  const hourMs = 3_600_000
-  if (previous && Math.floor(Date.parse(previous.generatedAt) / hourMs) >= Math.floor(now.getTime() / hourMs)) {
-    return { status: "already_current", generatedAt: previous.generatedAt } as const
-  }
-
-  const dates = publicPageRequestDates(PUBLIC_PAGE_REQUEST_SNAPSHOT_DAYS, now)
-  const previousEnd = dates.indexOf(previous?.daily.at(-1)?.date ?? "")
-  // 지난 성공 집계일과 그 전날부터 다시 조회한다. 중단 동안 비었던 날짜도 함께 채운다.
-  const refreshDays = previousEnd < 0 ? dates.length : Math.min(dates.length, dates.length - previousEnd + 1)
-  const recent = await fetchPublicPageRequests(refreshDays, now)
-  const older = previous?.daily.filter((day) => day.date >= dates[0] && day.date < recent.daily[0].date) ?? []
-  const snapshot = parsePublicPageRequestSnapshot(recent.generatedAt, [...older, ...recent.daily])
-  if (!snapshot) throw new Error("Traffic snapshot refresh is incomplete")
-
-  const saved = await savePublicPageRequestSnapshot(snapshot, previous !== null)
-  return saved
-    ? { status: "updated", generatedAt: snapshot.generatedAt } as const
-    : { status: "superseded" } as const
+export async function getPublicPageRequests(rangeDays: VisitorStatsRangeDays): Promise<PublicPageRequests | null> {
+  const existing = inFlight.get(rangeDays)
+  if (existing) return existing
+  const pending = cachedRequests(rangeDays).catch(() => null).finally(() => inFlight.delete(rangeDays))
+  inFlight.set(rangeDays, pending)
+  return pending
 }

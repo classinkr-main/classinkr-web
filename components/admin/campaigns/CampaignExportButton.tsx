@@ -1,6 +1,5 @@
 "use client";
 
-import { escapeCsvCell as escapeCrmCsvCell } from "@/lib/crm/csv";
 import { Download } from "lucide-react";
 
 export interface ExportColumn {
@@ -21,10 +20,14 @@ export interface CampaignExportButtonProps {
   disabled?: boolean;
 }
 
-/** Apply the shared string-safety policy without changing existing numeric output. */
+/** Escape a single CSV cell: null -> "", wrap in quotes + double quotes when needed. */
 function escapeCsvCell(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
-  return typeof value === "string" ? escapeCrmCsvCell(value) : String(value);
+  const text = String(value);
+  if (/[",\n\r]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
 }
 
 /** Build CSV text (header row from column labels) for the given columns + rows. */
@@ -81,7 +84,7 @@ export function CampaignExportButton({
       disabled={isDisabled}
       aria-label={label}
       title={
-        knownCount === 0 ? "내보낼 데이터가 없습니다." : label
+        rows.length === 0 ? "내보낼 데이터가 없습니다." : label
       }
       className="inline-flex items-center gap-1.5 rounded-md border border-[rgba(0,0,0,0.08)] bg-white px-3 py-1.5 text-[12px] font-bold text-[#111110] transition-colors hover:bg-[#F6F5F4] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-white"
     >

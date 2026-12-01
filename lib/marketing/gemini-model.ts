@@ -36,18 +36,6 @@ export function resolveGeminiModel(
   return configured
 }
 
-/** Vertex may require a different available model without changing Developer API callers. */
-export function resolveMarketingGenerationModel(
-  envName: "GEMINI_MODEL" | "GEMINI_FAST_MODEL",
-  fallback: string,
-): string {
-  if (process.env.ADMIN_MARKETING_GEMINI_PROVIDER?.trim() === "vertex") {
-    const model = process.env.ADMIN_MARKETING_VERTEX_MODEL?.trim()
-    if (model) return model
-  }
-  return resolveGeminiModel(envName, fallback)
-}
-
 /**
  * 모델 없음(404) 계열 오류인지. "Gemini 404: ..." 와 SDK 오류 메시지("[404 Not Found]") 둘 다 본다.
  * 메시지 아무 곳의 404 는 보지 않는다 — 응답 JSON 파싱 오류("column 404", "신규 리드 404건")가 모델 없음으로 읽혀

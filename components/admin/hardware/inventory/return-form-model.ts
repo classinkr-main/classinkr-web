@@ -1,4 +1,3 @@
-import { isHardwareCalendarDate } from "@/lib/hardware/calendar-date"
 // 회수 등록 — 원 출고 건을 골라 그 건에 연결된 회수 기록을 만든다(정의서 §회수, 계약 §7-3).
 // 품목·물류번호·고객·유형은 원 출고에서 온다(서버도 채운다). 수량은 남은 회수 가능 수량까지만. 순수 함수만 둔다.
 
@@ -77,9 +76,9 @@ export function validateReturnForm(candidate: ReturnCandidate | null, form: Retu
   if (!candidate || candidate.id !== form.candidateId) return "회수할 원 출고 건을 고르세요."
   if (candidate.returnable <= 0) return "이 출고 건은 이미 전부 회수했습니다."
   const quantity = Number(form.quantity)
-  if (!Number.isSafeInteger(quantity) || quantity <= 0) return "회수 수량은 1 이상 정수여야 합니다."
+  if (!Number.isInteger(quantity) || quantity <= 0) return "회수 수량은 1 이상 정수여야 합니다."
   if (quantity > candidate.returnable) return `회수 가능 수량은 ${candidate.returnable}대입니다.`
-  if (form.occurredAt !== form.occurredAt.trim() || !isHardwareCalendarDate(form.occurredAt)) return "회수일을 입력하세요."
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(form.occurredAt)) return "회수일을 입력하세요."
   if (candidate.occurredAt && form.occurredAt < candidate.occurredAt.slice(0, 10)) return "회수일이 원 출고일보다 빠릅니다."
   return null
 }

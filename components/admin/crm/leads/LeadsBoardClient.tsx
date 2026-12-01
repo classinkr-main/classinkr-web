@@ -25,7 +25,6 @@ import { useVisibleCount } from "@/components/admin/ui/ShowMore"
 import { MOBILE_TOUCH_TARGET_CLASS } from "@/components/admin/crm/home/shared"
 
 import { adminFetch, adminFetchJson, adminFetchJsonCached, adminFetchJsonCachedWithMeta } from "@/lib/admin-client"
-import { escapeCsvCell } from "@/lib/crm/csv"
 import { CRM_CACHE_SWR_MS, CRM_CACHE_TTL_MS } from "@/lib/crm/client-cache"
 import type { LeadActivity, LeadActivityBadge } from "@/lib/repositories/lead-activity"
 import type { LeadRecord, LeadStatus } from "@/lib/repositories/leads"
@@ -1747,6 +1746,10 @@ export default function LeadsBoardClient() {
       return
     }
     const headers = ["이름", "기관", "전화", "이메일", "상태", "유입 그룹", "세부 유입", "리드마그넷", "담당자", "등록일", "팔로업", "점수", "메모"]
+    const escapeCsv = (value: unknown) => {
+      const text = value == null ? "" : String(value)
+      return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+    }
     const lines = [headers.join(",")]
     for (const lead of filtered) {
       lines.push(
@@ -1765,7 +1768,7 @@ export default function LeadsBoardClient() {
           calcScore(lead),
           lead.notes,
         ]
-          .map(escapeCsvCell)
+          .map(escapeCsv)
           .join(",")
       )
     }

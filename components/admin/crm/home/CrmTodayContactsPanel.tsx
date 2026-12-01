@@ -55,7 +55,7 @@ import { buildOwnerSelectOptions, useCrmOwners } from "@/components/admin/crm/us
 import {
   adminFetch,
   adminFetchJson,
-  adminFetchJsonCachedWithMeta,
+  adminFetchJsonCached,
   clearAdminRequestCache,
   getCachedAdminJson,
   seedAdminRequestCache,
@@ -984,36 +984,25 @@ export default function CrmTodayContactsPanel({
       setRefreshing(force)
       setRefreshWarning(null)
       try {
-        let revalidated: "success" | "error" | null = null
-        const staleWarning = "목록 갱신에 실패했습니다. 표시된 목록은 이전 조회 기준입니다."
-        const result = await adminFetchJsonCachedWithMeta<CrmTodayContacts>(force ? `${url}&force=1` : url, undefined, {
+        const next = await adminFetchJsonCached<CrmTodayContacts>(force ? `${url}&force=1` : url, undefined, {
           cacheKey: url,
           ttlMs: TODAY_CONTACTS_TTL_MS,
           staleWhileRevalidateMs: CRM_CACHE_SWR_MS,
           force,
-          onRevalidated: ({ data: fresh, error: refreshError }) => {
+          onRevalidated: ({ data: fresh }) => {
             // 백그라운드 갱신도 강등 응답이면 캐시에서 지운다(화면에는 보인다).
             dropDegradedTodayContacts(url, fresh)
             if (fresh && isLatest()) {
-              revalidated = "success"
               setData(fresh)
               dataScopeRef.current = scope
-              setRefreshWarning(null)
-            } else if (refreshError !== undefined && isLatest()) {
-              revalidated = "error"
-              setRefreshWarning(staleWarning)
             }
           },
         })
-        const next = result.data
         // 캐시 쓰기는 요청 순서와 무관하게 이미 일어났다 — 최신 요청이 아니어도 강등 응답이면 지운다.
         dropDegradedTodayContacts(url, next)
         if (!isLatest()) return
-        if (revalidated !== "success") {
-          setData(next)
-          dataScopeRef.current = next ? scope : null
-        }
-        if (revalidated === null && result.staleReason === "error") setRefreshWarning(staleWarning)
+        setData(next)
+        dataScopeRef.current = next ? scope : null
       } catch (err) {
         if (!isLatest()) return
         const detail = err instanceof Error ? err.message : "오늘 연락 목록을 불러오지 못했습니다."

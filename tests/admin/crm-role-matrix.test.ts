@@ -277,7 +277,6 @@ const CRM_ROUTE_HANDLER_MATRIX: Record<string, Partial<Record<HttpMethod, Handle
   "owners/route.ts": { GET: CRM_STAFF },
   "performance/route.ts": { GET: CRM_STAFF },
   "readiness/route.ts": { GET: CRM_STAFF },
-  "reconcile/collections/route.ts": { GET: CRM_STAFF, POST: CRM_STAFF },
   "reconcile/hw-rev/route.ts": { GET: CRM_STAFF },
   "region-assignments/route.ts": { GET: CRM_STAFF, PUT: STAFF_BY_DEFAULT },
   "region-map/route.ts": { GET: CRM_STAFF },
@@ -307,11 +306,10 @@ const CRM_ROUTE_HANDLER_MATRIX: Record<string, Partial<Record<HttpMethod, Handle
 }
 
 // 매트릭스 합계 — 라우트가 늘거나 역할이 바뀌면 여기와 기획 문서(D3)를 함께 갱신한다.
-// 10월 줄기 +1(customers/[key]/timeline GET) · 09-mooni +16(세그먼트·오늘 연락·일괄 태그/할 일·CSV 등)
-// · 11-20 수금 대조 +2(reconcile/collections GET·POST) = 68 + 1 + 16 + 2.
-const EXPECTED_HANDLER_TOTAL = 87
+// 10월 줄기 +1(customers/[key]/timeline GET) · 09-mooni +16(세그먼트·오늘 연락·일괄 태그/할 일·CSV 등) = 68 + 1 + 16.
+const EXPECTED_HANDLER_TOTAL = 85
 const EXPECTED_ROLE_DISTRIBUTION: Record<RoleSpec, number> = {
-  CRM_STAFF_ADMIN_API_ROLES: 80,
+  CRM_STAFF_ADMIN_API_ROLES: 78,
   STAFF_ADMIN_API_ROLES: 4,
   DEFAULT_BY_METHOD: 3,
 }

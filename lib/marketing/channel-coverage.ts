@@ -139,8 +139,8 @@ export function buildChannelCoverage(input: ChannelCoverageInput): ChannelCovera
     {
       channel: "youtube",
       spendData: MANUAL_ONLY,
-      // 명시적 YouTube UTM은 채널로 표시한다. gclid만으로는 Google 내 매체를 구분하지 못한다.
-      leadAttribution: { state: "partial", note: "utm_source=youtube이면 구분 · gclid만으로는 Google과 구분 불가" },
+      // YouTube 는 Google Ads 안에서 돌므로 gclid 가 붙는다 — 다만 채널을 갈라 보지는 못한다.
+      leadAttribution: { state: "partial", note: "gclid 로 잡히나 Google 과 구분 못 함" },
       conversionTracking: { state: "partial", note: "Google Ads 전환과 공유" },
     },
     {

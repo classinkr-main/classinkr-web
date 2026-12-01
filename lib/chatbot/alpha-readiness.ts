@@ -5,9 +5,6 @@ export type ChatbotAlphaReadinessStatus = "ok" | "warning" | "blocked"
 export interface ChatbotAlphaReadinessInput {
   hasSupabaseEnv: boolean
   hasGeminiApiKey: boolean
-  chatbotGenerationProvider?: string
-  docDraftGenerationProvider?: string
-  hasVertexSettings?: boolean
   docsArticleCount: number
   docsChunkCount: number
   embeddedChunkCount: number
@@ -91,19 +88,17 @@ export function buildChatbotAlphaReadiness(input: ChatbotAlphaReadinessInput): C
     input.hasGeminiApiKey
       ? {
           key: "gemini_key",
-          label: "Gemini 임베딩 API 키",
+          label: "Gemini 인식 엔진",
           status: "ok",
-          detail: "기존 문서 의미 검색과 임베딩 생성에 사용하는 Gemini API 키가 설정되어 있습니다. 실제 접근은 별도 확인이 필요합니다.",
+          detail: "LLM 답변, 임베딩, 문서 초안 생성에 필요한 키가 설정되어 있습니다.",
         }
       : {
           key: "gemini_key",
-          label: "Gemini 임베딩 API 키",
+          label: "Gemini 인식 엔진",
           status: "blocked",
-          detail: "GEMINI_API_KEY가 없어 기존 임베딩 기반 의미 검색이 제한됩니다.",
+          detail: "GEMINI_API_KEY가 없어 의미 검색, 답변 보강, 초안 생성이 제한됩니다.",
           action: "운영 env에 GEMINI_API_KEY 설정",
         },
-    buildGenerationCheck("chatbot_generation", "챗봇 답변 생성", input.chatbotGenerationProvider, input.hasGeminiApiKey, input.hasVertexSettings),
-    buildGenerationCheck("doc_draft_generation", "문서 초안 생성", input.docDraftGenerationProvider, input.hasGeminiApiKey, input.hasVertexSettings),
     docsArticleCount > 0
       ? {
           key: "docs_articles",
@@ -146,27 +141,6 @@ export function buildChatbotAlphaReadiness(input: ChatbotAlphaReadinessInput): C
     checks,
     warnings,
   }
-}
-
-function buildGenerationCheck(
-  key: string,
-  label: string,
-  provider: string | undefined,
-  hasGeminiApiKey: boolean,
-  hasVertexSettings: boolean | undefined,
-): ChatbotAlphaReadinessCheck {
-  const selected = provider?.trim() || "gemini"
-  if (selected === "gemini") {
-    return hasGeminiApiKey
-      ? { key, label, status: "ok", detail: "Gemini API 키가 설정되어 있습니다. 실제 접근은 별도 확인이 필요합니다." }
-      : { key, label, status: "blocked", detail: "Gemini API 키가 설정되어 있지 않습니다.", action: "GEMINI_API_KEY 설정" }
-  }
-  if (selected === "vertex") {
-    return hasVertexSettings
-      ? { key, label, status: "warning", detail: "Vertex 설정 항목이 입력되어 있습니다. 인증, 모델 접근 및 과금은 확인되지 않았습니다.", action: "Vertex 인증과 모델 접근을 별도로 확인" }
-      : { key, label, status: "blocked", detail: "Vertex 설정 항목이 부족하거나 인증 모드가 올바르지 않습니다.", action: "Google Cloud 프로젝트, 리전 및 선택한 인증 모드 설정 확인" }
-  }
-  return { key, label, status: "blocked", detail: "AI 생성 공급자 설정이 올바르지 않습니다.", action: "공급자를 gemini 또는 vertex로 설정" }
 }
 
 function buildDatabaseShapeCheck(hasSupabaseEnv: boolean, warnings: string[]): ChatbotAlphaReadinessCheck {

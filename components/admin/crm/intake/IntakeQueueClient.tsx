@@ -322,19 +322,14 @@ export default function IntakeQueueClient() {
       setSavingId(id)
       setSaveError(null)
       try {
-        const updated = await adminFetchJson<ShowroomBookingRecord & { confirmationMessage?: string; cacheRefreshFailed?: boolean }>(
+        const updated = await adminFetchJson<ShowroomBookingRecord & { confirmationMessage?: string }>(
           `/api/admin/showroom-bookings/${id}`,
           { method: "PATCH", body: JSON.stringify({ status }) }
         )
         setBookings((current) => current.map((row) => (row.id === id ? updated : row)))
-        const warnings: string[] = []
         if (updated.confirmationMessage === "failed") {
-          warnings.push("확정으로 바꿨지만 확정 문자를 보내지 못했습니다. 문자 발송 기록을 확인해 주세요.")
+          setSaveError("확정으로 바꿨지만 확정 문자를 보내지 못했습니다. 문자 발송 기록을 확인해 주세요.")
         }
-        if (updated.cacheRefreshFailed) {
-          warnings.push("상태 변경은 저장됐지만 목록 캐시 갱신에 실패했습니다. 같은 변경을 다시 제출하지 말고 잠시 후 목록을 확인해 주세요.")
-        }
-        if (warnings.length) setSaveError(warnings.join(" "))
       } catch (error) {
         setSaveError(error instanceof Error ? error.message : "상태를 바꾸지 못했습니다.")
       } finally {

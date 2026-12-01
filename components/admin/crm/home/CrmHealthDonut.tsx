@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { ExternalLink } from "lucide-react"
-import { adminFetchJsonCachedWithMeta } from "@/lib/admin-client"
+import { adminFetchJsonCached } from "@/lib/admin-client"
 import { CRM_CACHE_SWR_MS, CRM_CACHE_TTL_MS } from "@/lib/crm/client-cache"
 import { formatNumber } from "./shared"
 
@@ -21,31 +21,20 @@ interface CrmHealthDist {
 export default function CrmHealthDonut() {
   const [dist, setDist] = useState<CrmHealthDist | null>(null)
   const [loading, setLoading] = useState(true)
-  const [staleFailure, setStaleFailure] = useState(false)
 
   useEffect(() => {
     let alive = true
-    let revalidated: "success" | "error" | null = null
-    adminFetchJsonCachedWithMeta<{ distribution: CrmHealthDist }>("/api/admin/crm/health-distribution", undefined, {
+    adminFetchJsonCached<{ distribution: CrmHealthDist }>("/api/admin/crm/health-distribution", undefined, {
       cacheKey: "/api/admin/crm/health-distribution",
       ttlMs: CRM_CACHE_TTL_MS,
       staleWhileRevalidateMs: CRM_CACHE_SWR_MS,
-      onRevalidated: ({ data: fresh, error }) => {
-        if (!alive) return
-        if (fresh) {
-          revalidated = "success"
-          setDist(fresh.distribution)
-          setStaleFailure(false)
-        } else if (error !== undefined) {
-          revalidated = "error"
-          setStaleFailure(true)
-        }
+      onRevalidated: ({ data: fresh }) => {
+        if (alive && fresh) setDist(fresh.distribution)
       },
     })
       .then((res) => {
         if (alive) {
-          if (revalidated !== "success") setDist(res.data.distribution)
-          if (revalidated === null) setStaleFailure(res.staleReason === "error")
+          setDist(res.distribution)
           setLoading(false)
         }
       })
@@ -76,9 +65,6 @@ export default function CrmHealthDonut() {
         <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#1a1a1a]/40">고객 건강도</p>
         <p className="text-[10px] text-[#1a1a1a]/35">활성 고객 {formatNumber(dist.total)} · 규칙 기반</p>
       </div>
-      {staleFailure ? (
-        <p role="status" className="mb-3 text-[12px] text-[#A8741A]">최신 조회에 실패했습니다. 분포는 이전 조회 기준입니다.</p>
-      ) : null}
       <div className="flex items-center gap-4">
         <div className="relative h-24 w-24 shrink-0 rounded-full" style={{ background: gradient }}>
           <div className="absolute inset-[18px] flex flex-col items-center justify-center rounded-full bg-white">

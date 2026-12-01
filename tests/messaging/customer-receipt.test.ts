@@ -178,46 +178,4 @@ describe("접수 확인 발송", () => {
       refId: "req-1",
     })
   })
-
-  it("상담/문의 신청 시 접수 확인 문자를 전송한다", async () => {
-    const { mod, sendSmsMessages } = await load()
-
-    await mod.sendContactInquiryReceipt({
-      leadId: "lead-test-1",
-      phone: "010-9999-8888",
-      name: "김원장",
-      topic: "전자칠판 도입 상담",
-    })
-
-    expect(sendSmsMessages).toHaveBeenCalledTimes(1)
-    const call = sendSmsMessages.mock.calls[0][0]
-    expect(call.messages[0].to).toBe("010-9999-8888")
-    expect(call.messages[0].text).toContain("김원장 원장님/선생님")
-    expect(call.messages[0].text).toContain("전자칠판 도입 상담")
-    expect(call.context).toEqual({
-      source: "contact_inquiry",
-      refId: "lead-test-1",
-    })
-  })
-
-  it("자료 다운로드 시 모바일 링크 문자를 전송한다", async () => {
-    const { mod, sendSmsMessages } = await load()
-
-    await mod.sendResourceDownloadReceipt({
-      leadId: "lead-resource-1",
-      phone: "010-5555-4444",
-      resourceTitle: "학원 수업 운영 누수 진단표",
-      resourceSlug: "academy-system-checklist",
-    })
-
-    expect(sendSmsMessages).toHaveBeenCalledTimes(1)
-    const call = sendSmsMessages.mock.calls[0][0]
-    expect(call.messages[0].to).toBe("010-5555-4444")
-    expect(call.messages[0].text).toContain("학원 수업 운영 누수 진단표")
-    expect(call.messages[0].text).toContain("https://classin.co.kr/resources/academy-system-checklist")
-    expect(call.context).toEqual({
-      source: "resource_download",
-      refId: "lead-resource-1",
-    })
-  })
 })

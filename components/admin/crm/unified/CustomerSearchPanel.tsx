@@ -93,7 +93,7 @@ export default function CustomerSearchPanel({
   const sourceSummary = summarizeCustomerSources(data?.sources.statuses ?? [])
   const hiddenUnconfirmedCount = data?.summary.hiddenUnconfirmedCount ?? 0
   // ?tag= 딥링크로 걸린 라벨이 응답 목록에 없어도 칩(활성·해제 경로)이 사라지지 않게 합친다.
-  const tagChips = tagChipsWithActive(data?.summary.availableTags, tagFilter)
+  const tagChips = data ? tagChipsWithActive(data.summary.availableTags, tagFilter) : []
 
   return (
     <section className="mb-4 border-b border-[rgba(0,0,0,0.08)] bg-white pb-4">

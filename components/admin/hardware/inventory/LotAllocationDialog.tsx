@@ -83,26 +83,14 @@ export function useLotAllocationPrompt(items: readonly HardwareItem[] | undefine
   const [rows, setRows] = useState<DialogRow[] | null>(null)
   const [preparing, setPreparing] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [dialogSequence, setDialogSequence] = useState(0)
-  const requestSequence = useRef(0)
   const resolverRef = useRef<((result: LotAllocationResult | null) => void) | null>(null)
 
   const request = useCallback(
     async (entries: readonly LotAllocationRequestEntry[]): Promise<LotAllocationResult | null> => {
-      const sequence = ++requestSequence.current
-      setDialogSequence(sequence)
-      // The latest request owns the picker, regardless of network completion order.
-      resolverRef.current?.(null)
-      resolverRef.current = null
-      setRows(null)
-      setNotice(null)
       const candidates = entries.filter((entry) =>
         plannedRowMayNeedLot({ lot_no: entry.lotNo }, items?.find((item) => (entry.itemId ? item.id === entry.itemId : item.name === entry.productName)))
       )
-      if (candidates.length === 0) {
-        setPreparing(false)
-        return new Map()
-      }
+      if (candidates.length === 0) return new Map()
       setPreparing(true)
       const failed: string[] = []
       const loaded = await Promise.all(
@@ -121,11 +109,12 @@ export function useLotAllocationPrompt(items: readonly HardwareItem[] | undefine
           }
         })
       )
-      if (sequence !== requestSequence.current) return null
       setPreparing(false)
       const needed = loaded.filter((row): row is DialogRow => row != null)
       if (needed.length === 0) return new Map()
       setNotice(failed.length > 0 ? `${failed.join(", ")} 잔여를 불러오지 못해 물류번호 없이 보냅니다(서버가 확인합니다).` : null)
+      // 앞 요청이 아직 열려 있으면(연타) 취소로 끝낸다 — 기다리는 확정 루프가 영영 멈추지 않게.
+      resolverRef.current?.(null)
       setRows(needed)
       return new Promise<LotAllocationResult | null>((resolve) => {
         resolverRef.current = resolve
@@ -135,24 +124,21 @@ export function useLotAllocationPrompt(items: readonly HardwareItem[] | undefine
   )
 
   const close = useCallback((result: LotAllocationResult | null) => {
-    if (dialogSequence !== requestSequence.current) return
-    requestSequence.current += 1
-    setPreparing(false)
     resolverRef.current?.(result)
     resolverRef.current = null
     setRows(null)
     setNotice(null)
-  }, [dialogSequence])
+  }, [])
 
   const setInput = useCallback((rowIndex: number, lotNo: string, value: string) => {
     setRows((current) =>
-      dialogSequence === requestSequence.current && current ? current.map((row, index) => (index === rowIndex ? { ...row, inputs: { ...row.inputs, [lotNo]: value } } : row)) : current
+      current ? current.map((row, index) => (index === rowIndex ? { ...row, inputs: { ...row.inputs, [lotNo]: value } } : row)) : current
     )
-  }, [dialogSequence])
+  }, [])
 
   const autofill = useCallback(() => {
     setRows((current) => {
-      if (dialogSequence !== requestSequence.current || !current) return current
+      if (!current) return current
       const next: DialogRow[] = []
       for (const row of current) {
         const earlier = next.filter((other) => sameProduct(other.entry, row.entry))
@@ -162,7 +148,7 @@ export function useLotAllocationPrompt(items: readonly HardwareItem[] | undefine
       }
       return next
     })
-  }, [dialogSequence])
+  }, [])
 
   return { request, preparing, dialog: { rows, notice, setInput, autofill, close } }
 }
@@ -215,10 +201,8 @@ export default function LotAllocationDialog({
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
-            event.stopPropagation()
-            // IME cancellation belongs to the input, not this picker or its parent sheet.
-            if (event.nativeEvent.isComposing) return
             event.preventDefault()
+            event.stopPropagation()
             close(null)
           }
         }}

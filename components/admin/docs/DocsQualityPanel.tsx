@@ -73,9 +73,7 @@ interface EvalReport {
 const READINESS_PLACEHOLDER_LABELS = [
   "Supabase 운영 연결",
   "챗봇 DB 스키마",
-  "Gemini 임베딩 API 키",
-  "챗봇 답변 생성",
-  "문서 초안 생성",
+  "Gemini 인식 엔진",
   "공개 문서 원본",
   "RAG 문서 청크",
   "임베딩 백필",

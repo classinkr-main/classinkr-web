@@ -54,16 +54,11 @@ export function EventSignupModal({
     const [marketingConsent, setMarketingConsent] = useState(false)
     const [adConsent, setAdConsent] = useState(EMPTY_AD_CONSENT)
     const formRef = useRef<HTMLFormElement>(null)
-    const submitInFlight = useRef(false)
     const toast = useToast()
 
     const handleOpenChange = (nextOpen: boolean) => {
         if (nextOpen) {
-            try {
-                trackEvent("click_cta", { button: trackingButton, page: `/events/${eventSlug}` })
-            } catch {
-                console.warn("[event-signup] Opening analytics unavailable")
-            }
+            trackEvent("click_cta", { button: trackingButton, page: `/events/${eventSlug}` })
         } else {
             setSubmitted(false)
             setError("")
@@ -76,13 +71,12 @@ export function EventSignupModal({
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault()
-        if (submitInFlight.current) return
-        submitInFlight.current = true
         setLoading(true)
         setError("")
 
+        const formData = new FormData(e.currentTarget)
+
         try {
-            const formData = new FormData(e.currentTarget)
             const data = await submitLead({
                 source: "contact_page",
                 sourceDetail: "행사 신청",
@@ -97,31 +91,26 @@ export function EventSignupModal({
                 website: (formData.get("website") as string) || undefined,
             })
             // 내부 source 는 서버 경로와 같은 contact_page 그대로, GA4 갈래는 form_type=event.
-            // Preserve the existing acknowledged-response UI even if optional analytics/UI fails.
-            setSubmitted(true)
-            try {
-                trackLeadSubmitted({
-                    formType: "event",
-                    source: "contact_page",
+            trackLeadSubmitted({
+                formType: "event",
+                source: "contact_page",
+                stored: data.stored,
+                dedupeKey: data.conversionEventId ?? data.leadId,
+                eventId: data.conversionEventId,
+                transactionId: data.leadId,
+                adConsent: isAdConsentGiven(adConsent),
+                userData: {
+                    email: formData.get("email") as string,
+                    phone: formData.get("phone") as string,
+                },
+                params: {
+                    lead_id: data.leadId,
                     stored: data.stored,
-                    dedupeKey: data.conversionEventId ?? data.leadId,
-                    eventId: data.conversionEventId,
-                    transactionId: data.leadId,
-                    adConsent: isAdConsentGiven(adConsent),
-                    userData: {
-                        email: formData.get("email") as string,
-                        phone: formData.get("phone") as string,
-                    },
-                    params: {
-                        lead_id: data.leadId,
-                        stored: data.stored,
-                        event_slug: eventSlug,
-                    },
-                })
-                toast.success("행사 신청이 접수되었어요")
-            } catch {
-                console.warn("[lead-form] Post-submission feedback unavailable")
-            }
+                    event_slug: eventSlug,
+                },
+            })
+            toast.success("행사 신청이 접수되었어요")
+            setSubmitted(true)
         } catch (err) {
             setError(
                 err instanceof Error
@@ -129,7 +118,6 @@ export function EventSignupModal({
                     : "신청을 제출하지 못했습니다. 잠시 후 다시 시도해 주세요."
             )
         } finally {
-            submitInFlight.current = false
             setLoading(false)
         }
     }
@@ -143,12 +131,12 @@ export function EventSignupModal({
                         <div className="flex h-14 w-14 items-center justify-center rounded-full bg-fg-accent/8">
                             <CheckCircle2 className="h-7 w-7 text-fg-accent" />
                         </div>
-                        <DialogTitle className="text-[22px] font-bold tracking-[-0.03em] text-[#111110]">
+                        <h3 className="text-[22px] font-bold tracking-[-0.03em] text-[#111110]">
                             행사 신청이 접수되었습니다
-                        </DialogTitle>
-                        <DialogDescription className="max-w-sm text-sm leading-6 text-[#617067]">
+                        </h3>
+                        <p className="max-w-sm text-sm leading-6 text-[#617067]">
                             담당 매니저가 신청 내용을 확인한 뒤 일정과 참여 안내를 연락드릴게요.
-                        </DialogDescription>
+                        </p>
                         <Button
                             onClick={() => handleOpenChange(false)}
                             variant="outline"
@@ -168,8 +156,7 @@ export function EventSignupModal({
                                 {eventTitle}
                             </DialogDescription>
                         </DialogHeader>
-                        <form ref={formRef} aria-busy={loading} onSubmit={handleSubmit} className="grid gap-5 px-8 py-6">
-                            {loading && <p role="status" className="text-sm text-[#617067]">접수 결과를 확인 중입니다.</p>}
+                        <form ref={formRef} onSubmit={handleSubmit} className="grid gap-5 px-8 py-6">
                             {/* 스팸 봇 honeypot — 사용자에게 보이지 않으며 값이 채워지면 서버가 무시 */}
                             <div aria-hidden="true" className="absolute -left-[9999px] top-0 h-px w-px overflow-hidden">
                                 <label htmlFor="event-signup-website">Website</label>

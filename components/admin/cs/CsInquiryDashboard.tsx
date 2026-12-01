@@ -1,8 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { escapeCsvCell } from "@/lib/crm/csv"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   AlertCircle,
   AlertTriangle,
@@ -181,8 +180,7 @@ export default function CsInquiryDashboard() {
   }
 
   // FAQ promotion feedback state
-  const [promotingIds, setPromotingIds] = useState<Set<string>>(() => new Set())
-  const promotionClaimsRef = useRef(new Set<string>())
+  const [promotingId, setPromotingId] = useState<string | null>(null)
   const [promotedMap, setPromotedMap] = useState<Record<string, boolean>>({})
 
   const loadData = useCallback(async (force = false) => {
@@ -212,28 +210,14 @@ export default function CsInquiryDashboard() {
     setSyncing(true)
     setSyncNotice(null)
     try {
-      const res = await adminFetchJson<{ ok: boolean; configured: boolean; cached?: boolean; locked?: boolean; partial?: boolean; chunkFailures?: number; warnings?: string[]; fetchedChats?: number; newConversations?: number }>(
+      const res = await adminFetchJson<{ ok: boolean; fetchedChats?: number; newConversations?: number }>(
         "/api/admin/channel-talk/sync",
         { method: "POST" }
       )
-      if (!res.ok) {
-        setSyncNotice(res.configured === false
-          ? "채널톡 연결 설정이 없어 동기화를 실행하지 않았습니다."
-          : "채널톡 동기화 결과를 확인하지 못했습니다. 최신 상태를 확인해 주세요.")
-        return
-      }
-      if (res.locked) {
-        setSyncNotice("채널톡 동기화가 이미 진행 중입니다. 완료 후 최신 상태를 확인해 주세요.")
-      } else if (res.cached) {
-        setSyncNotice("최근 채널톡 동기화 결과를 사용했습니다. 새 동기화는 실행하지 않았습니다.")
-      } else if (res.partial || (res.chunkFailures ?? 0) > 0 || (res.warnings?.length ?? 0) > 0) {
-        setSyncNotice("채널톡 동기화에 일부 누락 또는 후처리 경고가 있습니다. 전체 완료로 확인되지 않았습니다.")
-      } else {
-        setSyncNotice(`채널톡 동기화 완료: 상담 ${res.fetchedChats ?? 0}건 확인 (신규 ${res.newConversations ?? 0}건)`)
-      }
+      setSyncNotice(`채널톡 동기화 완료: 상담 ${res.fetchedChats ?? 0}건 확인 (신규 ${res.newConversations ?? 0}건)`)
       await loadData(true)
-    } catch {
-      setSyncNotice("채널톡 동기화 결과를 확인하지 못했습니다. 재실행 전 최신 상태를 확인해 주세요.")
+    } catch (err) {
+      setSyncNotice(err instanceof Error ? err.message : "채널톡 동기화 실패")
     } finally {
       setSyncing(false)
     }
@@ -241,14 +225,11 @@ export default function CsInquiryDashboard() {
 
   // Promote recurring issue to FAQ
   async function handlePromoteToFaq(issue: CsFrequentIssue) {
-    if (promotionClaimsRef.current.has(issue.id)) return
-    promotionClaimsRef.current.add(issue.id)
-    setPromotingIds((prev) => new Set(prev).add(issue.id))
+    setPromotingId(issue.id)
     try {
       await adminFetchJson("/api/admin/chatbot/recommended-questions", {
         method: "POST",
         body: JSON.stringify({
-          label: issue.title,
           prompt: issue.title,
           category: issue.category,
           status: "draft",
@@ -257,14 +238,9 @@ export default function CsInquiryDashboard() {
       })
       setPromotedMap((prev) => ({ ...prev, [issue.id]: true }))
     } catch (err) {
-      promotionClaimsRef.current.delete(issue.id)
       alert(err instanceof Error ? err.message : "추천 질문 등록 실패")
     } finally {
-      setPromotingIds((prev) => {
-        const next = new Set(prev)
-        next.delete(issue.id)
-        return next
-      })
+      setPromotingId(null)
     }
   }
 
@@ -369,12 +345,12 @@ export default function CsInquiryDashboard() {
         item.customerOrg ?? "",
         item.customerContact ?? "",
         item.categoryLabel,
-        item.inquiryText,
+        `"${item.inquiryText.replace(/"/g, '""')}"`,
         item.waitingMinutes.toString(),
         item.createdAt,
       ]),
     ]
-    const csvContent = "\uFEFF" + rows.map((e) => e.map(escapeCsvCell).join(",")).join("\n")
+    const csvContent = "\uFEFF" + rows.map((e) => e.join(",")).join("\n")
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
     const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
@@ -1421,7 +1397,7 @@ export default function CsInquiryDashboard() {
           {filteredFrequentIssues.length > 0 ? (
             filteredFrequentIssues.map((issue) => {
               const isPromoted = promotedMap[issue.id]
-              const isPromoting = promotingIds.has(issue.id)
+              const isPromoting = promotingId === issue.id
               return (
                 <div
                   key={issue.id}

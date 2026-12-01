@@ -17,7 +17,7 @@ import {
 } from "@/components/admin/traffic/TrafficConversionPanel"
 import PagePerformanceTable, { pageName } from "@/components/admin/traffic/PagePerformanceTable"
 import { adminFetchJsonCached } from "@/lib/admin-client"
-import type { PublicPageRequests } from "@/lib/admin/public-page-request-snapshot"
+import type { PublicPageRequests } from "@/lib/admin/public-page-requests"
 
 type RangeDays = 7 | 14 | 30
 
@@ -375,16 +375,11 @@ function InsightItem({
  * Analytics '방문자' 탭 본문. 방문자/트래픽의 유일한 화면이다 — /admin/traffic 은 이 탭으로
  * 리다이렉트한다(2026-11-03). 기간은 Analytics 상단 버튼(range prop)이 쥔다.
  */
-export default function TrafficDashboard({
-  range,
-  publicPageRequests,
-}: {
-  range: RangeDays
-  publicPageRequests: PublicPageRequests | null
-}) {
+export default function TrafficDashboard({ range }: { range: RangeDays }) {
   const [detailTab, setDetailTab] =
     useState<TrafficDetailTab>("conversions")
   const [visitorStats, setVisitorStats] = useState<VisitorStats | null>(null)
+  const [pageRequests, setPageRequests] = useState<{ range: number; data: PublicPageRequests | null } | null>(null)
   const [homepageFlow, setHomepageFlow] = useState<HomepageFlow | null>(null)
   const [leadConversions, setLeadConversions] = useState<TrafficSummary["leadConversions"] | null>(null)
   const [leadConversionsUnavailable, setLeadConversionsUnavailable] = useState(false)
@@ -426,7 +421,7 @@ export default function TrafficDashboard({
       setHomepageFlow(summary?.homepageFlow ?? null)
       setEventCounts(summary?.eventCounts ?? null)
       setLeadConversions(summary?.leadConversions ?? null)
-      setLeadConversionsUnavailable(!summary?.leadConversions || Boolean(summary.leadConversionsUnavailable))
+      setLeadConversionsUnavailable(Boolean(summary?.leadConversionsUnavailable))
       setConversionStatus(status ?? null)
       setGeneratedAt(summary?.generatedAt ?? null)
       setLoadError(summary === null)
@@ -438,6 +433,17 @@ export default function TrafficDashboard({
       cancelled = true
     }
   }, [range, reloadKey])
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchJson<PublicPageRequests>(`/api/admin/public-page-requests?range=${range}`).then((data) => {
+      if (!cancelled) setPageRequests({ range, data })
+    })
+    return () => { cancelled = true }
+  }, [range, reloadKey])
+
+  const requestsLoading = pageRequests?.range !== range
+  const publicPageRequests = pageRequests?.range === range ? pageRequests.data : null
 
   const todayIndex =
     visitorStats?.daily.findIndex(
@@ -508,7 +514,7 @@ export default function TrafficDashboard({
     replaceDetailQuery(nextTab)
   }
 
-  const loadingValue = loading ? "—" : loadError ? "확인 필요" : null
+  const loadingValue = loading ? "—" : null
   const trendText =
     visitorTrend == null
       ? undefined
@@ -520,7 +526,7 @@ export default function TrafficDashboard({
     <div>
       {loadError && !loading && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F2B8B8] bg-[#FCE9E9] px-3 py-2 text-[13px] text-[#B43E3E]">
-          <span>트래픽 집계를 불러오지 못했습니다. 확인 필요는 0건이 아닙니다. 다시 시도해 주세요.</span>
+          <span>트래픽 집계를 불러오지 못했습니다 — 아래 0으로 보이는 수치는 실측이 아닙니다.</span>
           <button
             type="button"
             onClick={() => setReloadKey((key) => key + 1)}
@@ -531,7 +537,7 @@ export default function TrafficDashboard({
         </div>
       )}
       <p className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#615D59]">
-        <span>페이지 요청은 동의 여부와 무관 · 방문자와 행동은 분석 동의 기준 · 방문 날짜 기준 {tz}</span>
+        <span>페이지 요청은 동의 여부와 무관 · 아래 방문자와 행동은 분석 동의 기준 · 날짜 기준 {tz}</span>
         <span aria-hidden="true">·</span>
         <span>최근 업데이트 {formatUpdatedAt(generatedAt)}</span>
       </p>
@@ -542,8 +548,8 @@ export default function TrafficDashboard({
           <p className="mt-1 text-[12px] leading-5 text-[#615D59]">공개 페이지의 HTML 요청 · 확인된 봇과 미리 불러오기 제외. 반복 접속과 미확인 봇이 포함될 수 있고, 캐시·페이지 내 이동은 빠질 수 있습니다. 방문자 수와는 다릅니다.</p>
         </div>
         <div className="grid grid-cols-2 gap-px bg-black/[0.08]">
-          <DecisionMetric icon={<Eye aria-hidden="true" className="h-4 w-4" />} label="집계일 페이지 요청" value={publicPageRequests ? `${publicPageRequests.today.toLocaleString("ko-KR")}회` : "확인 필요"} hint={publicPageRequests ? `${publicPageRequests.daily.at(-1)?.date} 0시부터 · 동의 여부 무관` : "동의 여부 무관"} />
-          <DecisionMetric icon={<Activity aria-hidden="true" className="h-4 w-4" />} label={`${range}일 페이지 요청`} value={publicPageRequests ? `${publicPageRequests.total.toLocaleString("ko-KR")}회` : "확인 필요"} hint={publicPageRequests ? "운영 도메인 기준" : "서버 트래픽 연결 상태를 확인하세요"} />
+          <DecisionMetric icon={<Eye aria-hidden="true" className="h-4 w-4" />} label="오늘 페이지 요청" value={requestsLoading ? "—" : publicPageRequests ? `${publicPageRequests.today.toLocaleString("ko-KR")}회` : "확인 필요"} hint="오늘 0시부터 · 동의 여부 무관" />
+          <DecisionMetric icon={<Activity aria-hidden="true" className="h-4 w-4" />} label={`${range}일 페이지 요청`} value={requestsLoading ? "—" : publicPageRequests ? `${publicPageRequests.total.toLocaleString("ko-KR")}회` : "확인 필요"} hint={publicPageRequests ? "운영 도메인 기준" : "서버 트래픽 연결 상태를 확인하세요"} />
         </div>
       </section>
 
@@ -562,7 +568,7 @@ export default function TrafficDashboard({
               loadingValue ??
               (visitorStats?.today.visitors ?? 0).toLocaleString("ko-KR")
             }
-            hint={visitorStats ? `홈 ${visitorStats.today.homeVisitors.toLocaleString("ko-KR")}명 · 오늘 0시부터` : "방문 집계 확인 필요"}
+            hint={`홈 ${(visitorStats?.today.homeVisitors ?? 0).toLocaleString("ko-KR")}명`}
             trend={trendText}
             trendDirection={
               visitorTrend == null || visitorTrend === 0
@@ -578,7 +584,7 @@ export default function TrafficDashboard({
             value={
               loadingValue ?? periodVisitors.toLocaleString("ko-KR")
             }
-            hint={visitorStats ? `홈 유입 비중 ${homeShare}% · 오늘 포함 ${range}개 날짜` : "방문 집계 확인 필요"}
+            hint={`홈 유입 비중 ${homeShare}%`}
           />
           <DecisionMetric
             icon={<Eye aria-hidden="true" className="h-4 w-4" />}
@@ -590,13 +596,13 @@ export default function TrafficDashboard({
                 maximumFractionDigits: 1,
               })
             }
-            hint={visitorStats ? `총 ${periodPageViews.toLocaleString("ko-KR")}회` : "페이지뷰 확인 필요"}
+            hint={`총 ${periodPageViews.toLocaleString("ko-KR")}회`}
           />
           <DecisionMetric
             icon={<Gauge aria-hidden="true" className="h-4 w-4" />}
             label="이탈 후보율"
             value={loadingValue ?? `${exitCandidateRate}%`}
-            hint={homepageFlow ? `${homepageFlow.totals.exits.toLocaleString("ko-KR")}회 · pagehide 기준` : "이탈 집계 확인 필요"}
+            hint={`${(homepageFlow?.totals.exits ?? 0).toLocaleString("ko-KR")}회 · pagehide 기준`}
           />
         </div>
       </section>
@@ -623,7 +629,7 @@ export default function TrafficDashboard({
               className="h-[300px] animate-pulse rounded-xl bg-[#F0F0EC]"
             />
           ) : (
-            visitorStats ? <TrafficTrendChart rows={visitorChartData} /> : <p className="text-[13px] text-[#615D59]">방문자 추이를 불러오지 못했습니다.</p>
+            <TrafficTrendChart rows={visitorChartData} />
           )}
         </div>
       </section>
@@ -647,9 +653,9 @@ export default function TrafficDashboard({
             title={
               loading
                 ? "확인 중"
-                : !homepageFlow ? "확인 필요" : `사이트 이탈 ${exitStep?.share ?? 0}%`
+                : `사이트 이탈 ${exitStep?.share ?? 0}%`
             }
-            detail={homepageFlow ? `${(exitStep?.count ?? 0).toLocaleString("ko-KR")}회 · 내부 이동을 제외한 이탈 후보` : "홈 이동 집계 확인 필요"}
+            detail={`${(exitStep?.count ?? 0).toLocaleString("ko-KR")}회 · 내부 이동을 제외한 이탈 후보`}
             tone="danger"
           />
           <InsightItem
@@ -658,7 +664,7 @@ export default function TrafficDashboard({
             title={
               loading
                 ? "확인 중"
-                : !homepageFlow ? "확인 필요" : `${topInternalStep ? pageName(topInternalStep.path) : "데이터 없음"} ${topInternalStep?.share ?? 0}%`
+                : `${topInternalStep ? pageName(topInternalStep.path) : "데이터 없음"} ${topInternalStep?.share ?? 0}%`
             }
             detail={
               topInternalStep
@@ -673,7 +679,7 @@ export default function TrafficDashboard({
             title={
               loading
                 ? "확인 중"
-                : !conversionStatus ? "확인 필요" : `${connectedTrackingCount}/${trackingChecks.length} 연결`
+                : `${connectedTrackingCount}/${trackingChecks.length || 5} 연결`
             }
             detail={
               connectedTrackingCount === trackingChecks.length &&
@@ -748,8 +754,6 @@ export default function TrafficDashboard({
           download: eventCountByName.get("download_materials") ?? 0,
         }}
         leadConversionsUnavailable={leadConversionsUnavailable}
-        eventsUnavailable={loadError || !eventCounts}
-        rangeDays={range}
         eventTotal={eventCounts?.total ?? 0}
         eventRows={eventCounts?.byEvent ?? []}
         buttonRows={eventCounts?.byButton ?? []}
