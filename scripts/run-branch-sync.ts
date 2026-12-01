@@ -48,6 +48,16 @@ async function main() {
   // 이 스크립트의 REV 읽기는 글자 색을 버린다 — 스냅샷은 앱 동기화로 만든다(rev-sheet-writeback-runbook §8 5단계).
   const plan = planSyncParts(["rev", "hw"], currentRevSheetLock(), { allowLockedRevRead: process.argv.includes("--rev-snapshot-reread") })
   const readRev: boolean = plan.parts.includes("rev")
+  // 로컬 .env.local 에 고정 스위치가 없으면 고정이 unset 으로 읽혀 REV 를 읽고 12/1 스냅샷 미러를 덮는다(운영 Vercel 에만 넣은 경우).
+  // 스위치가 없는 환경에서 REV 를 읽으려면 --ignore-missing-lock 을 명시한다.
+  const lockState = plan.revSheetLock ? "active" : currentRevSheetLock().state
+  if (readRev && (lockState === "unset" || lockState === "invalid") && !process.argv.includes("--ignore-missing-lock")) {
+    console.error(
+      `중단 — 이 환경에 BRANCH_REV_SHEET_LOCKED_AT 가 없어(${lockState}) REV 를 읽으면 12/1 스냅샷 미러를 덮을 수 있습니다. ` +
+        `.env.local 에 BRANCH_REV_SHEET_LOCKED_AT=2026-12-01 을 넣거나, 고정 전 시트를 정말 읽을 때만 --ignore-missing-lock 을 붙이세요.`,
+    )
+    process.exit(1)
+  }
   const revRefFy = plan.revSheetLock?.reread ? fiscalYearOfYm(plan.revSheetLock.lockedAt) : refFy
   if (!readRev) {
     console.log(`REV 건너뜀 — 시트는 ${plan.revSheetLock?.lockedAt} 기준으로 고정. 다시 읽기는 앱 '스냅샷 다시 읽기'(또는 --rev-snapshot-reread)`)
