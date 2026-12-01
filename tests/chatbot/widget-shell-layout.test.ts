@@ -109,6 +109,12 @@ describe("대화 목록 보이기(CX-12·CX-03·CX-19)", () => {
         expect(latestMessageSignature(base)).toBe(latestMessageSignature([...base]))
         expect(latestMessageSignature([])).toBe("0")
     })
+
+    it("한 번에 받은 답이 다 흘러 출처·칩이 붙을 때도 지문이 바뀌어 '이어서 읽기'를 다시 잰다", () => {
+        const revealing: ChatMessage[] = [welcome, { id: "a", role: "assistant", content: "긴 답", revealPending: true }]
+        const revealed: ChatMessage[] = [welcome, { id: "a", role: "assistant", content: "긴 답", revealPending: false }]
+        expect(latestMessageSignature(revealing)).not.toBe(latestMessageSignature(revealed))
+    })
 })
 
 describe("보이는 화면에 맞춘 대화창(CX-10)", () => {

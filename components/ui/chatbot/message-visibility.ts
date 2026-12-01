@@ -62,8 +62,8 @@ export function shouldAnimateMessageLayout(index: number, total: number): boolea
     return index >= total - RECENT_LAYOUT_MESSAGE_COUNT
 }
 
-/** '새 답변 ↓' 판단에 쓰는 목록 끝의 지문. 끝 말풍선이 바뀌거나 글이 늘면 달라진다. */
-export function latestMessageSignature(messages: readonly Pick<ChatMessage, "id" | "content">[]): string {
+/** '새 답변 ↓' 판단에 쓰는 목록 끝의 지문. 끝 말풍선이 바뀌거나 글이 늘거나, 다 흐른 뒤 출처·칩·상담 카드가 붙으면(revealPending 해제) 달라진다. */
+export function latestMessageSignature(messages: readonly Pick<ChatMessage, "id" | "content" | "revealPending">[]): string {
     const last = messages[messages.length - 1]
-    return last ? `${messages.length}:${last.id}:${last.content.length}` : "0"
+    return last ? `${messages.length}:${last.id}:${last.content.length}${last.revealPending ? ":r" : ""}` : "0"
 }
