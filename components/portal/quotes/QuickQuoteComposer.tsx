@@ -244,8 +244,8 @@ export type QuickQuoteDistributorQuoteOption = {
     onSelect?: (id: string) => void
     seedAction?: { label: string; busy?: boolean; onClick: () => void }
   }
-  /** 고객 견적 저장 직후 호출 — 발행 전 총판 정산 초안을 만들거나 갱신한다. 실패하면 throw. */
-  onSave: (input: { quoteDocumentId: string; lines: DistributorSettlementLine[] }) => Promise<void>
+  /** 고객 견적 저장 직후 호출 — 총판 정산이 없을 때만 초안을 만든다(있으면 created:false, 손대지 않음). 실패하면 throw. */
+  onSave: (input: { quoteDocumentId: string; lines: DistributorSettlementLine[] }) => Promise<{ created: boolean }>
 }
 
 export type QuickQuotePrefill = {
@@ -2356,9 +2356,10 @@ export default function QuickQuoteComposer({
           const { missingPriceCount, includedCount } = computeDistributorTotals(distributorLines, true)
           if (includedCount > 0) {
             try {
-              await distributorQuote.onSave({ quoteDocumentId: payload.document.id, lines: distributorLines })
-              distributorNotice =
-                missingPriceCount > 0
+              const { created } = await distributorQuote.onSave({ quoteDocumentId: payload.document.id, lines: distributorLines })
+              distributorNotice = !created
+                ? "총판 견적서는 이미 있어 그대로 둠 — 견적 상세 › 총판 정산에서 고치세요"
+                : missingPriceCount > 0
                   ? `총판 견적서 초안 생성 · 원가 빈 품목 ${missingPriceCount}개`
                   : "총판 견적서 초안 생성"
             } catch (distributorIssue) {

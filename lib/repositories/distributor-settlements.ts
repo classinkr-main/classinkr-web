@@ -332,7 +332,11 @@ export async function getDistributorSettlementByToken(token: string): Promise<Di
   return data ? toDistributorSettlementRecord(data as unknown as SettlementRow) : null
 }
 
-/** 견적별 총판 정산 저장(발행 전 건만 고친다). 발행된 건이면 null. */
+/**
+ * 견적별 총판 정산 저장(발행 전 건만 고친다). 저장하지 않았으면 null — 발행된 건, 또는 createOnly 인데 이미 있는 건.
+ * createOnly: 고객 견적 저장이 붙여 만드는 기본 초안용. 정산이 하나라도 있으면(취소 포함) 손대지 않는다 —
+ * 사람이 고친 원가·직접 추가 줄·할인·문구·총판 연락처를 정책표 기본값으로 덮거나, 취소한 건을 되살리지 않게.
+ */
 export async function saveDistributorSettlementDraft(params: {
   quoteDocumentId: string
   dealId: string | null
@@ -341,6 +345,7 @@ export async function saveDistributorSettlementDraft(params: {
   input: DistributorSettlementInput
   totals: DistributorSettlementTotals
   actor: string
+  createOnly?: boolean
 }): Promise<DistributorSettlementRecord | null> {
   const supabase = createSupabaseAdminClient()
   const columns = {
@@ -369,6 +374,7 @@ export async function saveDistributorSettlementDraft(params: {
 
   const existing = await getDistributorSettlementByQuote(params.quoteDocumentId)
   if (!existing.available) throw new DistributorSettlementsNotReadyError()
+  if (params.createOnly && existing.value) return null
   // 설치 완료 검토 요청은 발행할 때까지 남긴다(검토 대기 목록에서 빠지지 않게). 다른 보류 사유는 해소된다.
   columns.review_required_reason = reviewReasonAfterSave(existing.value?.reviewRequiredReason)
   // 새 칸 유무는 바로 위 조회에서 알게 된다 — 그 뒤에 할인·문구 칸을 붙인다.

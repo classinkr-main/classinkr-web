@@ -576,7 +576,7 @@ export default function HardwareQuotesPanel({
 
   /**
    * 고객 HW 견적 저장 때 총판(퀴드러닝)용 견적서 초안을 같이 만든다 — 기존 총판 정산 저장 API(C방식, 고객 동의 시 발행).
-   * 발행된 정산은 API 가 409 로 막는다(작성기가 오류 토스트로 알린다).
+   * createOnly: 정산이 없을 때만 만든다. 이미 있으면(직원이 고친 초안·취소·발행 건) 서버가 그대로 둔다(kept).
    */
   const distributorQuote = useMemo<QuickQuoteDistributorQuoteOption>(
     () => ({
@@ -593,9 +593,10 @@ export default function HardwareQuotesPanel({
             : undefined,
       },
       onSave: async ({ quoteDocumentId, lines }) => {
-        await adminFetchJson(`/api/admin/quotes/${quoteDocumentId}/distributor-settlement`, {
+        const payload = await adminFetchJson<{ kept?: boolean }>(`/api/admin/quotes/${quoteDocumentId}/distributor-settlement`, {
           method: "PUT",
           body: JSON.stringify({
+            createOnly: true,
             ...DEFAULT_HARDWARE_DISTRIBUTOR,
             fulfillmentMode: "C",
             issueTrigger: "on_accept",
@@ -607,6 +608,7 @@ export default function HardwareQuotesPanel({
             notes: null,
           }),
         })
+        return { created: !payload?.kept }
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
