@@ -78,7 +78,8 @@ describe("readBranchPipelineRows — unstable_cache 배선", () => {
     const { readBranchPipelineRows, capturedTags } = await loadPipelineRows()
     await readBranchPipelineRows({ team: "ALL", period: "Q", periodDate: new Date("2026-08-01") })
 
-    const [cacheKey] = Object.keys(capturedTags)
+    // 모듈에는 D1 변형(branch-pipeline-rows-ledger-v1, R-01)과 장부 입력 캐시도 있다 — 시트만 조립 캐시를 이름으로 고른다.
+    const cacheKey = Object.keys(capturedTags).find((key) => /^branch-pipeline-rows-v\d+$/.test(key))
     expect(cacheKey).toBeDefined()
     expect(capturedTags[cacheKey]).toEqual(["sales-ledger-imports", "branch-rev-deals"])
   })

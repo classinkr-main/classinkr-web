@@ -144,7 +144,7 @@ export default function PipelineTable({
   // (BranchRegionHeatmap의 동일 패턴 참조.)
   const [localRetry, setLocalRetry] = useState(0)
   const monthQuery = period === "M" ? `&month=${encodeURIComponent(selectedMonth)}` : ""
-  const pipeline = useBranchJson<BranchPipelineResponse>(`/api/admin/branch/pipeline?team=${team}&period=${period}${monthQuery}${scopeManager ? `&manager=${encodeURIComponent(scopeManager)}` : ""}`, refreshKey + localRetry)
+  const pipeline = useBranchJson<BranchPipelineResponse>(`/api/admin/branch/pipeline?ledger=1&team=${team}&period=${period}${monthQuery}${scopeManager ? `&manager=${encodeURIComponent(scopeManager)}` : ""}`, refreshKey + localRetry)
   const pipelineRows = pipeline.data?.rows
   const rows = useMemo(() => pipeline.loading ? null : (pipelineRows ?? []), [pipeline.loading, pipelineRows])
   const teamOptions = team === "ALL" ? [...CURRENT_BRANCH_TEAMS] : [team]

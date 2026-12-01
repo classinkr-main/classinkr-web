@@ -163,7 +163,7 @@ export default function HqWeeklyReport({ team, manager, refreshKey, lang, weekly
   const quarterNo = fiscalQuarter(monthNo)
   const managerQuery = manager ? `&manager=${encodeURIComponent(manager)}` : ""
   const summary = useBranchJson<BranchSummaryResponse>(`/api/admin/branch/summary?team=${team}&period=Q&breakdown=1${managerQuery}`, refreshKey)
-  const pipeline = useBranchJson<BranchPipelineResponse>(`/api/admin/branch/pipeline?team=${team}&period=M&month=${month}${managerQuery}`, refreshKey)
+  const pipeline = useBranchJson<BranchPipelineResponse>(`/api/admin/branch/pipeline?ledger=1&team=${team}&period=M&month=${month}${managerQuery}`, refreshKey)
   const report = weekly.data
 
   // ── 편집 칸 저장(이 브라우저만) ─────────────────────────────────────────────
