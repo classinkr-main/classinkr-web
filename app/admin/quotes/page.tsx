@@ -24,8 +24,6 @@ import type { QuickQuotePrefill } from "@/components/portal/quotes/QuickQuoteCom
 import type { StandardQuoteTemplateId } from "@/lib/standard-quote-template"
 import { clearQuoteComposerIntent, normalizeQuoteQuickAction } from "@/lib/quote-composer-navigation"
 import AdminTabs, { type AdminTabItem } from "@/components/admin/AdminTabs"
-import { hasFullAdminNav } from "@/components/admin/admin-nav-access"
-import { useAdminNavPreferences } from "@/components/admin/admin-nav-preferences-context"
 
 // "hardware" = 견적서 탭(템플릿 화면), "history" = 저장한 견적 목록·상세. 둘 다 HardwareQuotesPanel 이 그린다.
 // 키 "hardware" 는 옛 주소(?tab=hardware…) 호환 때문에 그대로 둔다.
@@ -51,22 +49,10 @@ const DOCUMENT_TABS: DocumentTabItem[] = [
     icon: <FileText className="h-4 w-4" />,
   },
   {
-    key: "software",
-    label: "SW 견적 코드",
-    description: "체크아웃으로 이어지는 1회성 결제 코드",
-    icon: <Ticket className="h-4 w-4" />,
-  },
-  {
-    key: "contracts",
-    label: "계약서",
-    description: "서명 완료와 계약 확정 상태 관리",
-    icon: <FileSignature className="h-4 w-4" />,
-  },
-  {
-    key: "receipts",
-    label: "영수증",
-    description: "수납 확인, 현금영수증, PDF 발행 기록",
-    icon: <ClipboardList className="h-4 w-4" />,
+    key: "history",
+    label: "히스토리",
+    description: "저장한 견적 — 다음 할 일별 목록, 고객 반응, 계약 전환까지",
+    icon: <History className="h-4 w-4" />,
   },
   {
     key: "receivables",
@@ -75,10 +61,22 @@ const DOCUMENT_TABS: DocumentTabItem[] = [
     icon: <Wallet className="h-4 w-4" />,
   },
   {
-    key: "history",
-    label: "히스토리",
-    description: "저장한 견적 — 다음 할 일별 목록, 고객 반응, 계약 전환까지",
-    icon: <History className="h-4 w-4" />,
+    key: "contracts",
+    label: "계약서",
+    description: "서명 완료와 계약 확정 상태 관리",
+    icon: <FileSignature className="h-4 w-4" />,
+  },
+  {
+    key: "software",
+    label: "SW 견적 코드",
+    description: "체크아웃으로 이어지는 1회성 결제 코드",
+    icon: <Ticket className="h-4 w-4" />,
+  },
+  {
+    key: "receipts",
+    label: "영수증",
+    description: "수납 확인, 현금영수증, PDF 발행 기록",
+    icon: <ClipboardList className="h-4 w-4" />,
   },
   // "공유 링크"(links) coming-soon 탭은 제거 — 열람수·발송 상태는 하드웨어 견적 행 단위로 이미 제공된다.
   // 구 딥링크(tab=links|shares)는 normalizeDocumentTab의 hardware 폴백이 흡수한다.
@@ -92,10 +90,9 @@ const DOCUMENT_TAB_ITEMS: AdminTabItem<DocumentTab>[] = DOCUMENT_TABS.map((tab) 
   icon: tab.icon,
 }))
 
-// 전체 사이드바를 보는 계정에게만 탭 줄에 내놓는 탭(2026-11-20 간소화). DOCUMENT_TABS 에서 빼지 않는다 —
-// 탭 줄에서만 거르고, 주소(?tab=)로는 누구에게나 그대로 열린다(총판 정산 화면 등에서 들어오는 링크).
+// 탭 줄에서 빼고 줄 끝 "숨긴 탭" 메뉴에 두는 탭 — 모든 계정 공통(2026-12-01). 메뉴 순서는 DOCUMENT_TABS 순서다.
 // 화면 정리일 뿐 보안 경계가 아니다 — 데이터 접근은 각 패널의 API 가드가 정한다.
-const FULL_NAV_ONLY_TABS: ReadonlySet<DocumentTab> = new Set(["software", "receipts", "receivables"])
+const HIDDEN_TABS: ReadonlySet<DocumentTab> = new Set(["contracts", "software", "receipts"])
 
 // href는 렌더에서 소비되지 않는 미사용 필드라 제거 — 북마크 호환은 stub 라우트(redirect)가 담당한다.
 // SW/HW 대표 버튼은 아래 QuoteCreateButtons가 직접 갖고, 드롭다운은 HW 세부 프리셋만 남긴다.
@@ -274,6 +271,33 @@ function QuoteCreateButtons({
   )
 }
 
+function HiddenTabsMenu({ activeTab, onSelect }: { activeTab: DocumentTab; onSelect: (tab: DocumentTab) => void }) {
+  return (
+    <details className="relative shrink-0">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center whitespace-nowrap px-3 text-[12px] font-medium text-[#1a1a1a]/45 hover:text-[#111110] [&::-webkit-details-marker]:hidden">
+        숨긴 탭
+      </summary>
+      <div className="absolute right-0 z-30 mt-1 w-44 rounded-xl border border-[#e8e8e4] bg-white p-1 shadow-[rgba(0,0,0,0.04)_0px_4px_18px,rgba(0,0,0,0.05)_0px_8px_28px] sm:left-0 sm:right-auto">
+        {DOCUMENT_TAB_ITEMS.filter((item) => HIDDEN_TABS.has(item.value)).map((item) => (
+          <button
+            key={item.value}
+            type="button"
+            aria-current={item.value === activeTab ? "page" : undefined}
+            onClick={(event) => {
+              event.currentTarget.closest("details")?.removeAttribute("open")
+              onSelect(item.value)
+            }}
+            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-[13px] font-semibold text-[#111110] hover:bg-[#F6F5F4]"
+          >
+            <span aria-hidden="true" className="text-[#1a1a1a]/40">{item.icon}</span>
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </details>
+  )
+}
+
 export default function QuotesPage() {
   const quickActionSequenceRef = useRef(0)
   // 첫 렌더 값은 서버와 클라이언트가 똑같이 받는 useSearchParams() 에서 가져온다. window.location 으로
@@ -289,17 +313,10 @@ export default function QuotesPage() {
     return null
   })
 
-  // 사이드바와 같은 기준(hasFullAdminNav)으로 "전체 / 간소" 계정을 가른다. 셸이 서버에서 확정한 세션을
-  // 첫 렌더부터 컨텍스트로 내려주므로 SSR 마크업과 하이드레이션 첫 렌더의 탭 수가 같다.
-  const { role, navPreset } = useAdminNavPreferences()
-  const fullNav = hasFullAdminNav({ role, preset: navPreset })
-  // 숨긴 탭이라도 지금 그 화면이면 줄에 남긴다 — 빼면 현재 위치가 탭 줄에서 사라진다(CrmSubnav 와 같은 규칙).
+  // 숨긴 탭이라도 지금 그 화면이면 줄 끝에 남긴다 — 빼면 현재 위치가 탭 줄에서 사라진다(CrmSubnav 와 같은 규칙).
   const tabItems = useMemo(
-    () =>
-      DOCUMENT_TAB_ITEMS.filter(
-        (item) => fullNav || !FULL_NAV_ONLY_TABS.has(item.value) || item.value === activeTab
-      ),
-    [activeTab, fullNav]
+    () => DOCUMENT_TAB_ITEMS.filter((item) => !HIDDEN_TABS.has(item.value) || item.value === activeTab),
+    [activeTab]
   )
 
   const handleTabChange = (tab: DocumentTab) => {
@@ -384,14 +401,18 @@ export default function QuotesPage() {
 
         {/* 밑줄형 탭 — 공용 AdminTabs(underline 변형)로 통일(2026-08-28 감사 [2]).
             시각은 기존 밑줄 행 그대로, tablist 시맨틱·화살표 키 내비를 공용 계약으로 얻는다. */}
-        <AdminTabs
-          items={tabItems}
-          value={activeTab}
-          onValueChange={handleTabChange}
-          label="견적·문서 보기"
-          variant="underline"
-          className="admin-scroll-snap-x no-scrollbar -mb-px mt-3"
-        />
+        <div className="mt-3 flex items-center gap-1">
+          <AdminTabs
+            items={tabItems}
+            value={activeTab}
+            onValueChange={handleTabChange}
+            label="견적·문서 보기"
+            variant="underline"
+            className="admin-scroll-snap-x no-scrollbar -mb-px min-w-0"
+          />
+          {/* 메뉴는 탭 줄(가로 스크롤 영역) 밖에 둔다 — 안에 두면 펼친 목록이 잘린다. */}
+          <HiddenTabsMenu activeTab={activeTab} onSelect={handleTabChange} />
+        </div>
       </div>
 
       <div className="px-0 py-0">
