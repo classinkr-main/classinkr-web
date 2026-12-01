@@ -16,13 +16,14 @@ vi.mock("@/lib/branch/google-sheets", async (importOriginal) => ({
 }))
 vi.mock("@/lib/repositories/branch-deals", () => ({ replaceBranchRevDeals }))
 vi.mock("@/lib/repositories/branch-dsh-kpi-mirror", () => ({ replaceBranchDshMirror, replaceBranchKpiMirror }))
+// DSH 는 팀 행 하나(0행이면 sync-rev 의 DSH·KPI 가드가 던진다), KPI 는 빈 탭 모양.
 vi.mock("@/lib/branch/parsers/dsh", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/branch/parsers/dsh")>()),
-  parseDsh: () => [],
+  parseDshWithStats: () => ({ output: { rows: [{ level: "team", team: "BD" }], members: {} }, stats: { unparsedAmountCells: 0, unparsedSamples: [] } }),
 }))
 vi.mock("@/lib/branch/parsers/kpi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/branch/parsers/kpi")>()),
-  parseKpiBlocks: () => [],
+  parseKpiBlocks: () => ({ fy: [], months: {} }),
 }))
 
 const plain = (value: string | number | null): FormattedCell => ({ value, bg: null, fg: null })

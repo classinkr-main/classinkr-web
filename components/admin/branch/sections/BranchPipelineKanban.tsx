@@ -237,7 +237,7 @@ export default function BranchPipelineKanban({
   // 더해 로컬 카운터를 얹어 useBranchJson의 캐시키를 바꿔 재요청을 트리거).
   const [localRetry, setLocalRetry] = useState(0)
   const monthQuery = period === "M" ? `&month=${encodeURIComponent(selectedMonth)}` : ""
-  const pipeline = useBranchJson<BranchPipelineResponse>(`/api/admin/branch/pipeline?team=${team}&period=${period}${monthQuery}${scopeManager ? `&manager=${encodeURIComponent(scopeManager)}` : ""}`, refreshKey + localRetry)
+  const pipeline = useBranchJson<BranchPipelineResponse>(`/api/admin/branch/pipeline?ledger=1&team=${team}&period=${period}${monthQuery}${scopeManager ? `&manager=${encodeURIComponent(scopeManager)}` : ""}`, refreshKey + localRetry)
   const pipelineRows = pipeline.data?.rows
   const rows = useMemo(() => pipeline.loading ? null : (pipelineRows ?? []), [pipeline.loading, pipelineRows])
 

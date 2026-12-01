@@ -10,6 +10,7 @@ import {
   buildRevenueSheetCsvRows,
   formatPendingTransition,
   isRevenueSheetSyncStale,
+  revenueSheetFrozenNotice,
   parseRevenueSheetUrlState,
   serializeRevenueSheetUrlState,
 } from "@/lib/crm/revenue-sheet-view"
@@ -119,6 +120,31 @@ describe("isRevenueSheetSyncStale(S-6)", () => {
     expect(isRevenueSheetSyncStale("2026-09-22T09:00:00Z", now)).toBe(false)
     expect(isRevenueSheetSyncStale("2026-09-22T07:59:00Z", now)).toBe(true)
     expect(isRevenueSheetSyncStale(null, now)).toBe(true)
+  })
+})
+
+// R-10 — 시트 고정(12/1) 뒤에는 동기화를 일부러 하지 않으므로 '하루 넘게 동기화되지 않았습니다' 경고를 내지 않고
+// 고정 문구를 보인다. 워크스페이스는 60초 캐시라 화면이 자기 now(KST 날짜)로 active 를 다시 판정한다.
+describe("isRevenueSheetSyncStale·revenueSheetFrozenNotice — 시트 고정(R-10)", () => {
+  const lockDay = Date.parse("2026-12-01T03:00:00Z") // 12/1 12시 KST
+  const old = "2026-11-30T08:00:00Z"
+  it("고정 중에는 오래돼도 경고하지 않고 고정 문구를 낸다", () => {
+    const lock = { lockedAt: "2026-12-01", active: true }
+    expect(isRevenueSheetSyncStale(old, lockDay + 3 * 86_400_000, lock)).toBe(false)
+    expect(revenueSheetFrozenNotice(lock, lockDay)).toBe("시트는 12월 1일 기준으로 고정 — 이후 원본은 장부")
+  })
+  it("자정 직전에 만든 응답(active:false)도 화면의 KST 날짜로 다시 판정한다", () => {
+    const lock = { lockedAt: "2026-12-01", active: false }
+    expect(isRevenueSheetSyncStale(null, lockDay, lock)).toBe(false)
+    expect(revenueSheetFrozenNotice(lock, lockDay)).not.toBeNull()
+  })
+  it("고정 날짜 전·고정 없음은 지금처럼 26시간 기준", () => {
+    const scheduled = { lockedAt: "2026-12-01", active: false }
+    const before = Date.parse("2026-11-30T10:00:00Z") // 11/30 19시 KST
+    expect(isRevenueSheetSyncStale("2026-11-29T07:00:00Z", before, scheduled)).toBe(true)
+    expect(revenueSheetFrozenNotice(scheduled, before)).toBeNull()
+    expect(revenueSheetFrozenNotice(null, lockDay)).toBeNull()
+    expect(isRevenueSheetSyncStale(old, lockDay + 3 * 86_400_000, null)).toBe(true)
   })
 })
 

@@ -117,7 +117,7 @@ export default function PipelineActionBoard({
   // 칸반(BranchPipelineKanban)과 같은 URL — 캐시 키가 같아 요청이 한 번만 나간다.
   const monthQuery = period === "M" ? `&month=${encodeURIComponent(selectedMonth)}` : ""
   const pipeline = useBranchJson<BranchPipelineResponse>(
-    `/api/admin/branch/pipeline?team=${team}&period=${period}${monthQuery}${scopeManager ? `&manager=${encodeURIComponent(scopeManager)}` : ""}`,
+    `/api/admin/branch/pipeline?ledger=1&team=${team}&period=${period}${monthQuery}${scopeManager ? `&manager=${encodeURIComponent(scopeManager)}` : ""}`,
     refreshKey,
   )
   const rows = pipeline.data?.rows ?? null

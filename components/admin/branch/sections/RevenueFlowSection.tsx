@@ -46,7 +46,7 @@ export function useRevenueFlow({ manager, summary, team, period, selectedMonth, 
   // 개요 탭엔 pipeline fetch가 없어 주차 프로젝션용 REV 행을 여기서 직접 가져온다.
   const monthQuery = period === "M" ? `&month=${encodeURIComponent(selectedMonth)}` : ""
   const pipeline = useBranchJson<BranchPipelineResponse>(
-    `/api/admin/branch/pipeline?team=${team}&period=${period}${monthQuery}${manager ? `&manager=${encodeURIComponent(manager)}` : ""}`,
+    `/api/admin/branch/pipeline?ledger=1&team=${team}&period=${period}${monthQuery}${manager ? `&manager=${encodeURIComponent(manager)}` : ""}`,
     refreshKey,
   )
 

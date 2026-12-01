@@ -99,6 +99,15 @@ describe("sync-branch-insights cron self-defense", () => {
     expect(runInsights).toHaveBeenCalled()
   })
 
+  // R-09 — 시트 고정(12/1) 뒤 크론은 REV 대신 같은 스프레드시트의 DSH·KPI 만 읽어 "dsh+hw"·"dsh" 로 남긴다.
+  it.each(["dsh+hw", "dsh"])("accepts a post-lock sheet run recorded as %s", async (source) => {
+    getRecentSyncRuns.mockResolvedValue([runAt(2, { source })])
+    const response = await GET(cronRequest())
+    const body = await response.json()
+    expect(body.skipped).toBeUndefined()
+    expect(runInsights).toHaveBeenCalled()
+  })
+
   it("does not accept an HW-only run — insights read the sheets, not hardware", async () => {
     getRecentSyncRuns.mockResolvedValue([runAt(2, { source: "hw" })])
     const response = await GET(cronRequest())
