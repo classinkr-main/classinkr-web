@@ -334,9 +334,12 @@ export function matrixCellLockKind(row: LedgerRevenueRow, month: string, correct
   return confirmed > 0 && confirmed >= amount ? "confirmed" : null
 }
 
-/** 그 달 주차 칸을 전부 잠그는 까닭인가(정정 대체 · 환불) — 확정 잠금은 값 있는 칸만 잠근다(빈 칸은 열린다, 2026-07-20). */
+/**
+ * 그 달 주차 칸을 전부 잠그는 까닭인가(정정 대체 · 환불 · 장부 행의 자기 달) — 확정 잠금은 값 있는 칸만 잠근다(빈 칸은 열린다,
+ * 2026-07-20). 장부 행의 자기 달 빈 칸을 열어 두면 그 항목의 주차를 새 초안으로 다시 보내 두 번 센다(R-15).
+ */
 export function isWholeMonthLock(kind: MatrixCellLockKind | null | undefined): boolean {
-  return kind === "corrected" || kind === "refund"
+  return kind === "corrected" || kind === "refund" || kind === "ledger"
 }
 
 // 딜행 셀이 편집 가능한지 — 딜행(그룹 소계 제외)이면서 잠금 아님. 미래월 제한은 두지 않는다.

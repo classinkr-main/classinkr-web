@@ -13,6 +13,8 @@ import { channelLabel, contractLabel, rowMonthHasRefund } from "./ledger-simple-
 import {
   computeWeekCellStates,
   isMatrixCellLocked,
+  isWholeMonthLock,
+  matrixCellLockKind,
   matrixCoordKey,
   pendingCellAmount,
   pendingMatchesKind,
@@ -568,7 +570,7 @@ interface SheetWeekInput {
  *  - 그 달에 없는 주차(2월 W5)는 비운다 — 거기 놓일 금액(월합계만 · 일자 추정 · 시트에 없는 W5 값)은 마지막 주차(W4)로 옮긴다
  *    (시트 쓰기도 2월 W5 를 W4 에 쓴다, F-31).
  *  - 시트 음수는 refund 로 싣고(주차가 없는 환불 달은 순액을 마지막 주차에), 그 달 주차는 전부 고치지 않는다(D2).
- *  - 정정이 대체한 달은 전부 잠근다(F-04).
+ *  - 정정이 대체한 달은 전부 잠근다(F-04). 장부 행의 자기 달도 빈 칸까지 잠근다(R-15).
  */
 function buildSheetWeekCells(input: SheetWeekInput): { weeks: SheetWeekCell[]; refundMonth: boolean } {
   const { row, month, bucket, rawWeeks, monthOnlyAmount, monthLocked, corrected } = input
@@ -594,6 +596,8 @@ function buildSheetWeekCells(input: SheetWeekInput): { weeks: SheetWeekCell[]; r
   const refundMonth = rowMonthHasRefund(row, month)
   const confidences = weekCellConfidences(row, month, displays, bucket)
   const marks = row.weeklyColors?.[month] ?? ""
+  // 장부 행의 자기 달은 빈 주차 칸까지 잠근다(R-15) — 정정 대체 · 환불은 아래에서 먼저 갈린다.
+  const wholeMonth = isWholeMonthLock(matrixCellLockKind(row, month))
   const weeks = displays.map((display, index): SheetWeekCell => {
     const absent = index >= weekCount
     const refund = refunds[index]
@@ -603,7 +607,7 @@ function buildSheetWeekCells(input: SheetWeekInput): { weeks: SheetWeekCell[]; r
         ? "corrected"
         : refundMonth
           ? "refund"
-          : monthLocked && display > 0
+          : monthLocked && (display > 0 || wholeMonth)
             ? "locked"
             : null
     return {

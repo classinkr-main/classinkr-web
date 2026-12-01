@@ -56,11 +56,11 @@ describe("matrixCellLockKind — 잠긴 까닭", () => {
     expect(matrixCellLockKind(confirmed, MONTH)).toBe("confirmed")
   })
 
-  it("주차 칸 전체 잠금은 정정 대체 · 환불 달뿐이다(확정 달은 빈 주차가 열린다, 2026-07-20)", () => {
+  it("주차 칸 전체 잠금은 정정 대체 · 환불 달 · 장부 행의 자기 달이다(확정 달은 빈 주차가 열린다, 2026-07-20 · R-15)", () => {
     expect(isWholeMonthLock("corrected")).toBe(true)
     expect(isWholeMonthLock("refund")).toBe(true)
     expect(isWholeMonthLock("confirmed")).toBe(false)
-    expect(isWholeMonthLock("ledger")).toBe(false)
+    expect(isWholeMonthLock("ledger")).toBe(true)
     expect(isWholeMonthLock(null)).toBe(false)
   })
 
