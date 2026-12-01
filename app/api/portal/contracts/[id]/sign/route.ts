@@ -31,6 +31,13 @@ export async function POST(
     if (!doc.current_version_id) {
       return NextResponse.json({ error: "계약 버전 없음" }, { status: 400 });
     }
+    // 취소·완료된 계약에 서명이 들어오면 상태가 서명 단계로 되돌아가고 서명 파일만 쌓인다 — 받지 않는다.
+    if (doc.status === "cancelled" || doc.status === "completed") {
+      return NextResponse.json(
+        { error: doc.status === "cancelled" ? "취소된 계약서입니다." : "이미 서명이 완료된 계약서입니다." },
+        { status: 409 }
+      );
+    }
 
     const deal = await getDeal(doc.deal_id);
     if (!deal) return NextResponse.json({ error: "딜 없음" }, { status: 404 });
@@ -70,8 +77,13 @@ export async function POST(
       signerType
     );
 
-    // 계약서 상태 업데이트
-    const newStatus = signerType === "partner" ? "partner_signed" : "admin_signed";
+    // 계약서 상태 업데이트 — 서명 순서와 무관하게 양측 서명이 모두 있으면 completed.
+    const newStatus =
+      version.partner_signed_at && version.admin_signed_at
+        ? "completed"
+        : signerType === "partner"
+          ? "partner_signed"
+          : "admin_signed";
     const { updateContractDocument } = await import(
       "@/lib/portal/repositories/contract-documents"
     );
@@ -80,7 +92,7 @@ export async function POST(
     // 양측 서명 완료(admin_signed = 사실상 계약 확정) 시점에만 매출 원장 입력 큐에
     // forecast 초안을 자동 제안한다. draft까지만 넣으므로 안전(검수→적용은 사람이 함).
     // 서명 응답을 막지 않도록 try/catch로 감싸고 실패는 로그만 남긴다.
-    if (newStatus === "admin_signed") {
+    if (signerType === "admin") {
       try {
         const { proposeLedgerDraftForSignedContract } = await import(
           "@/lib/admin/handoff/contract-to-ledger-draft"

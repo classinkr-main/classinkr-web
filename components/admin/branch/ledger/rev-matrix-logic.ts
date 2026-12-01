@@ -16,6 +16,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { normalizedAccountKey } from "@/lib/branch/account-key"
+import { ledgerMonthBucket } from "@/lib/branch/computations/revenue-core"
+import { weekIndexFromToken } from "@/lib/branch/ledger-draft-metadata"
 
 import { confidenceFromShortcut } from "./confidence-shortcuts"
 // 라운드 4 P1-5 — buildPasteNewRowInputs가 만드는 초안의 타입. 이 파일은 순수 로직만 담아
@@ -25,12 +27,16 @@ import type { LedgerDraftInput } from "./useLedgerDraftQueue"
 
 import {
   draftConfidenceFromMetadata,
+  foldWeeksIntoMonth,
   isDraftConfidence,
+  ledgerMonthWeekCount,
   mapNumberValue,
   mergedWeeklyFromMetadata,
   metadataString,
   rowMonthAmount,
+  rowMonthHasRefund,
   rowProductCategory,
+  rowWeeklySplit,
   weeklyConfidenceFromMetadata,
   type DraftConfidence,
   type DraftKind,
@@ -114,35 +120,9 @@ export function lookupMatrixPending(
   return (weekKey ? accept(pendingByCell.get(weekKey)) : null) ?? accept(pendingByCell.get(matrixCoordKey({ rowId: coord.rowId, month: coord.month }))) ?? null
 }
 
-// metadata.week 문자열("w1".."w5") → 0~4 인덱스. "month"/그 외/누락이면 null.
-export function weekIndexFromToken(token: string | null | undefined): number | null {
-  if (!token) return null
-  const match = /^w([1-5])$/.exec(token)
-  return match ? Number(match[1]) - 1 : null
-}
-
-// 적용된 초안행의 weeklyPayments 구성. draft metadata.week가 wN이면 그 주차에 금액을 얹어
-// { [month]: [.., amount, ..] }를 만든다(주차 합==월합이라 rowWeeklyMismatch 오탐 없음).
-// week가 "month"/누락이면 주차 정보 없음 → {} (기존 동작 유지, month-only로 렌더).
-function weeklyPaymentsFromWeekToken(month: string, amount: number, weekToken: string | null | undefined): Record<string, number[]> {
-  const weekIdx = weekIndexFromToken(weekToken)
-  if (weekIdx == null) return {}
-  const weeks = Array.from({ length: 5 }, (_, index) => (index === weekIdx ? amount : 0))
-  return { [month]: weeks }
-}
-
-// 적용된 초안행의 weeklyPayments 복원: 주차 병합 초안(metadata.weekly)이 있으면 그 배열을
-// 그대로(단일 주차 토큰보다 우선) 쓴다 — explicit 주차 행의 주차 셀 편집이 나머지 주차를
-// 보존(월 금액=주차 합 재기재)하기 위한 경로. 없으면 기존 단일 주차 토큰 규약으로 폴백.
-export function weeklyPaymentsFromDraftMetadata(
-  month: string,
-  amount: number,
-  metadata: Record<string, unknown> | null | undefined,
-): Record<string, number[]> {
-  const merged = mergedWeeklyFromMetadata(metadata)
-  if (merged) return { [month]: merged }
-  return weeklyPaymentsFromWeekToken(month, amount, metadataString(metadata, "week"))
-}
+// weekIndexFromToken(metadata.week "w1".."w5" → 0~4) · weeklyPaymentsFromDraftMetadata(적용 초안 행의 주차 맵)는
+// 장부 오버레이와 함께 lib/branch/ledger-draft-metadata.ts 로 옮겼다(2026-11-25). 같은 이름으로 다시 내보낸다.
+export { weekIndexFromToken, weeklyPaymentsFromDraftMetadata } from "@/lib/branch/ledger-draft-metadata"
 
 // 셀에 걸린 미검수(draft|checked) 초안 요약. 낙관적 앰버 표시·툴팁용 + 재편집/커밋 타겟 판정용.
 // id: PATCH 타겟(같은 셀 재편집 시 새 초안 대신 이 초안을 갱신). weekly: 주차 병합 배열(metadata.weekly) —
@@ -163,6 +143,9 @@ export interface MatrixPendingDraft {
   confidenceTouched?: boolean
   /** 주차별 확도 직접 선택 표시(metadata.weeklyConfidenceTouched, 5칸). 없으면 null. */
   weeklyConfidenceTouched?: boolean[] | null
+  /** 초안이 가리킨 주차(metadata.week "w1".."w5" → 0~4). 월 칸 초안·주차 병합 초안("month")이면 null. 주차 병합이 없는
+      한 주차 초안의 금액이 어느 칸 것인지 — 같은 달 다른 주차를 이어 고칠 때 그 칸 값을 지키는 데 쓴다(mergeWeekCellCommit). */
+  week?: number | null
 }
 
 /** metadata.weeklyConfidenceTouched(5칸 불리언) — 모양이 틀리면 null. */
@@ -283,6 +266,7 @@ export function buildMatrixPendingByCell(
         weeklyConfidence: weeklyConfidenceFromMetadata(draft.metadata),
         confidenceTouched: draft.metadata?.confidenceTouched === true,
         weeklyConfidenceTouched: weeklyConfidenceTouchedFromMetadata(draft.metadata),
+        week: weekIndexFromToken(metadataString(draft.metadata, "week")),
       }
       // 비어 있거나, 먼저 들어온 것이 신규 초안인데 이번 것이 수정 초안이면 이번 것으로(수정 우선).
       const claim = (key: string) => {
@@ -322,14 +306,40 @@ function parseMatrixAmount(value: string): number {
 // 그 달의 원본 금액을 지워 amount<=0으로 만들기 때문에, 이 체크가 없으면 아래 "미입력=편집 가능" 분기로
 // 새어 정정 적용 직후 원본 셀이 재편집 가능해진다 — 새 셀 입력이 쌓이면 적용된 정정 + 신규 초안이 같은
 // (딜, 월)에 겹쳐 이중계상된다. 그래서 금액 판정보다 먼저, 금액과 무관하게 잠근다.
+//
+// 환불 달(D2): 그 달에 시트 환불(순액 < 0 이거나 음수 주차)이 있으면 금액과 무관하게 잠근다('환불 — 시트 값'). 주차 병합
+// 저장은 음수 주차를 0 으로 읽고(mergedWeeklyFromMetadata), 월 대체는 그 달을 통째로 바꿔 환불이 소리 없이 사라진다 —
+// 환불 초안 종류가 생기기 전까지 장부에서 고치지 않는다.
 export function isMatrixCellLocked(row: LedgerRevenueRow, month: string, correctedMonths?: Set<string> | null): boolean {
-  if (correctedMonths?.has(month)) return true
+  return matrixCellLockKind(row, month, correctedMonths) != null
+}
+
+/**
+ * 잠긴 까닭(툴팁·칸 모양이 이것으로 갈린다). 잠기지 않았으면 null.
+ *  - "corrected": 장부 정정이 그 달을 대체했다 — 원래 행의 그 달은 전부 잠근다(F-04).
+ *  - "refund":    그 달에 시트 환불이 있다 — 전부 잠근다(D2 '환불 — 시트 값').
+ *  - "ledger":    적용된 장부 입력 행의 자기 달.
+ *  - "confirmed": 시트 확정(빨강 · 확정액이 그 달 금액을 덮는다) — 주차 칸은 값 있는 칸만 잠근다(computeWeekCellStates).
+ */
+export type MatrixCellLockKind = "corrected" | "refund" | "ledger" | "confirmed"
+
+export function matrixCellLockKind(row: LedgerRevenueRow, month: string, correctedMonths?: Set<string> | null): MatrixCellLockKind | null {
+  if (correctedMonths?.has(month)) return "corrected"
+  if (rowMonthHasRefund(row, month)) return "refund"
   const amount = rowMonthAmount(row, month)
-  if (amount <= 0) return false // 미입력 = 편집 가능(예정 추가)
-  if (row.ledgerOrigin === "draft" && row.draftMonth === month) return true
-  if (row.monthlyRed?.[month]) return true
+  if (amount <= 0) return null // 미입력 = 편집 가능(예정 추가)
+  if (row.ledgerOrigin === "draft" && row.draftMonth === month) return "ledger"
+  if (row.monthlyRed?.[month]) return "confirmed"
   const confirmed = mapNumberValue(row.monthlyConfirmed, month)
-  return confirmed > 0 && confirmed >= amount
+  return confirmed > 0 && confirmed >= amount ? "confirmed" : null
+}
+
+/**
+ * 그 달 주차 칸을 전부 잠그는 까닭인가(정정 대체 · 환불 · 장부 행의 자기 달) — 확정 잠금은 값 있는 칸만 잠근다(빈 칸은 열린다,
+ * 2026-07-20). 장부 행의 자기 달 빈 칸을 열어 두면 그 항목의 주차를 새 초안으로 다시 보내 두 번 센다(R-15).
+ */
+export function isWholeMonthLock(kind: MatrixCellLockKind | null | undefined): boolean {
+  return kind === "corrected" || kind === "refund" || kind === "ledger"
 }
 
 // 딜행 셀이 편집 가능한지 — 딜행(그룹 소계 제외)이면서 잠금 아님. 미래월 제한은 두지 않는다.
@@ -686,6 +696,53 @@ export function dominantCellConfidence(bucket: RevMonthlyBucket): DraftConfidenc
   return "expected"
 }
 
+function uniformConfidence(bucket: RevMonthlyBucket): DraftConfidence | null {
+  if (bucket.total <= 0) return null
+  if (bucket.confirmed >= bucket.total) return "confirmed"
+  if (bucket.confirmed <= 0 && bucket.open <= 0) return "high-confidence"
+  if (bucket.confirmed <= 0 && bucket.high <= 0) return "expected"
+  return null
+}
+
+/**
+ * 주차 칸별 확도(표시·필터용). 월 확도 분해(bucket)가 정본이라 그 합을 넘겨 칠하지 않는다.
+ *  - 합계가 0 이하인 달(환불 · 상계)은 칠하지 않는다(D2 — 확도 색은 합계가 0 보다 클 때만).
+ *  - 그 달이 한 가지 확도뿐이면 값 있는 칸 전부 그 확도.
+ *  - 섞였으면 장부 입력 행은 저장된 주차별 확도, 시트 행은 칸 글자색(weeklyColors: r 빨강 · b 파랑 · k 그 밖)을
+ *    읽되, 빨강·파랑 칸은 그 달의 확정·고확도 금액이 남아 있을 때만 그 확도로 본다(아직 오지 않은 주차의 빨강은
+ *    정본에서 예정이다). 글자색을 모르면 그 달의 우세 확도.
+ */
+export function weekCellConfidences(
+  row: Pick<LedgerRevenueRow, "weeklyColors" | "draftMetadata" | "draftMonth">,
+  month: string,
+  displays: number[],
+  bucket: RevMonthlyBucket,
+): Array<DraftConfidence | null> {
+  const uniform = uniformConfidence(bucket)
+  if (bucket.total <= 0) return displays.map(() => null)
+  if (uniform) return displays.map((value) => (value > 0 ? uniform : null))
+  const stored = row.draftMonth === month ? weeklyConfidenceFromMetadata(row.draftMetadata) : null
+  const marks = row.weeklyColors?.[month] ?? ""
+  const dominant = dominantCellConfidence(bucket)
+  let confirmedLeft = bucket.confirmed
+  let highLeft = bucket.high
+  return displays.map((value, index) => {
+    if (value <= 0) return null
+    if (stored?.[index]) return stored[index]
+    const mark = marks[index]
+    if (mark === "r" && confirmedLeft >= value - 1) {
+      confirmedLeft -= value
+      return "confirmed"
+    }
+    if (mark === "b" && highLeft >= value - 1) {
+      highLeft -= value
+      return "high-confidence"
+    }
+    if (mark === "r" || mark === "b" || mark === "k") return "expected"
+    return dominant
+  })
+}
+
 // SL-6: 마지막으로 "명시 선택"한 확도 기억(localStorage). 빈 셀 편집 진입의 기본값으로만 쓰여
 // 확정 수납액이 기본 '예정' 버킷으로 새는 과소집계를 막는다. 값이 있는 셀은 기존 우세 확도 유지,
 // 커밋·집계(A1 확도 분배) 경로는 문자 단위 불변 — 기본 선택값만 바뀐다(팝오버에 항상 노출됨).
@@ -996,20 +1053,217 @@ export type MatrixEditorActions = MatrixEditor["actions"]
 // (display>0)만 잠그고, 빈 칸은 같은 달이어도 편집 가능하게 둔다 — 아직 안 지난 주차(예: 당월 W5)
 // 입력을 월 단위 잠금이 통째로 막던 문제를 잡는다. 이전 구현은 월 단위 잠금(monthLockedOf)과
 // isMatrixCellEditable(=!monthLocked)을 AND로 겹쳐 5칸을 통째로 잠갔다. display 산식은 월합계만 행
-// (W5에 monthOnlyAmount 얹기)까지 포함해 실제 렌더와 1:1로 맞춘다.
+// (마지막 주차에 monthOnlyAmount 얹기)까지 포함해 실제 렌더와 1:1로 맞춘다.
+//
+// 2026-11-25(시트 고정 전):
+//  - display 는 그대로 양수만이다. 시트 음수(환불) 주차는 refund(≤ 0)로 따로 싣고 잠근다(D2 '환불 — 시트 값'). 주차 값이
+//    하나도 없는 환불 달은 monthOnlyAmount 에 순액(음수)을 넘기면 마지막 주차의 refund 로 둔다(월합계만과 같은 자리).
+//  - weekCount(F-31): 그 달의 시트 주차 칸 수(ledgerMonthWeekCount — 2월 4). 5칸은 늘 돌려주되(표 정렬) 없는 주차는
+//    absent(표시 0 · 잠금)이고, 거기 놓일 값(월합계만·W5 값)은 마지막 주차로 합친다(시트 쓰기도 2월 W5 를 W4 에 쓴다).
+//    생략하면 5 — 예전과 같은 결과다.
 export function computeWeekCellStates(
   weeks: number[],
   monthOnlyAmount: number,
   monthLocked: boolean,
-): Array<{ display: number; isMonthOnly: boolean; locked: boolean }> {
+  weekCount = 5,
+): Array<{ display: number; isMonthOnly: boolean; locked: boolean; refund?: number; absent?: boolean }> {
+  const count = Math.min(Math.max(Math.floor(weekCount), 1), 5)
+  const last = count - 1
   const anyExplicit = weeks.some((w) => w > 0)
-  return Array.from({ length: 5 }, (_unused, index) => {
+  const anyValue = weeks.some((w) => Number(w) !== 0)
+  const displays = Array.from({ length: 5 }, (_unused, index) => {
     const value = weeks[index] ?? 0
-    // 월합계만 있는 행은 마지막(W5) 칸에 금액을 얹어 시트 검수 감각을 유지한다.
-    const display = value > 0 ? value : index === 4 && monthOnlyAmount > 0 && !anyExplicit ? monthOnlyAmount : 0
-    const isMonthOnly = display > 0 && value === 0
-    return { display, isMonthOnly, locked: monthLocked && display > 0 }
+    // 월합계만 있는 행은 마지막 칸에 금액을 얹어 시트 검수 감각을 유지한다.
+    return value > 0 ? value : index === last && monthOnlyAmount > 0 && !anyExplicit ? monthOnlyAmount : 0
   })
+  const monthOnly = displays.map((display, index) => display > 0 && !((weeks[index] ?? 0) > 0))
+  const refunds = Array.from({ length: 5 }, (_unused, index) => Math.min(Number(weeks[index] ?? 0) || 0, 0))
+  if (!anyValue && monthOnlyAmount < 0) {
+    refunds[last] = monthOnlyAmount
+    monthOnly[last] = true
+  }
+  // 그 달에 없는 주차의 값은 마지막 주차로 합친다.
+  for (let index = count; index < 5; index += 1) {
+    displays[last] += displays[index]
+    refunds[last] += refunds[index]
+    monthOnly[last] = monthOnly[last] || monthOnly[index]
+    displays[index] = 0
+    refunds[index] = 0
+    monthOnly[index] = false
+  }
+  // refund · absent 는 해당할 때만 싣는다(없으면 생략 — 예전 모양 { display, isMonthOnly, locked } 그대로).
+  return displays.map((display, index) => {
+    const absent = index >= count
+    const refund = refunds[index]
+    return {
+      display,
+      isMonthOnly: monthOnly[index] && (display > 0 || refund < 0),
+      locked: absent || refund < 0 || (monthLocked && display > 0),
+      ...(refund < 0 ? { refund } : {}),
+      ...(absent ? { absent } : {}),
+    }
+  })
+}
+
+// ── 주차 칸 커밋 병합(F-02 · F-05) ─────────────────────────────────────────────────────────────
+
+/** 대기 초안(서버 목록) 또는 응답 전 저장(pendingFromDraftInput)의 요약 — 병합 기준. */
+export type WeekCommitPending = Pick<MatrixPendingDraft, "amount" | "weekly" | "weeklyConfidence"> &
+  Partial<Pick<MatrixPendingDraft, "confidence" | "week">>
+
+export interface WeekCellCommitInput {
+  /** 같은 (행, 달)·같은 종류(pendingMatchesKind)의 대기 초안 — 서버 목록의 것이든, 아직 응답이 오지 않은 저장이든. 없으면 null. */
+  pendingDraft: WeekCommitPending | null | undefined
+  /** 칸이 있는 행 — 대기 초안이 싣지 않은 주차는 이 행의 시트 주차(rowWeeklySplit 의 explicit)로 채운다. */
+  sheetRow: LedgerRevenueRow
+  month: string
+  /** 고친 주차(0~4). 그 달에 없는 주차(2월 W5)는 마지막 주차로 놓는다. */
+  week: number
+  /** 그 주차의 새 금액(원). 음수는 0. */
+  amount: number
+  /** 고친 주차의 확도. 생략하면 예정. */
+  confidence?: DraftConfidence
+  /** 시트 주차 확도를 읽는 날(KST 'YYYY-MM-DD'). 생략하면 오늘(캐논 기본값). */
+  today?: string
+}
+
+export interface WeekCellCommitResult {
+  /** 그 달 금액 = 주차 합. */
+  amount: number
+  /** metadata.weekly — 늘 5칸(그 달에 없는 주차는 0). */
+  weekly: number[]
+  /** metadata.weeklyConfidence — 금액 > 0 주차만 확도, 나머지 null. */
+  weeklyConfidence: Array<DraftConfidence | null>
+  /** 금액이 실제로 놓인 주차(2월 W5 → W4). */
+  week: number
+  /** 무엇 위에 얹었나 — pending: 대기 초안의 주차 · sheet: 행의 시트 주차 · empty: 빈 달(놓을 주차 없음). */
+  base: "pending" | "sheet" | "empty"
+  /**
+   * 대기 초안이 주차 없는 월 금액 초안이었다 — 그 월 금액은 주차로 나눌 수 없어 이번 저장이 그 달을 주차 합으로 대체한다
+   * (호출부가 "이 달 전체가 주차 합으로 바뀝니다"라고 알린다).
+   */
+  replacedMonthDraft: boolean
+}
+
+function clampWeeks(weeks: readonly number[]): number[] {
+  return Array.from({ length: 5 }, (_unused, index) => Math.max(Number(weeks[index] ?? 0) || 0, 0))
+}
+
+function foldStates(states: ReadonlyArray<DraftConfidence | null> | null | undefined, weekCount: number): Array<DraftConfidence | null> | null {
+  if (!states) return null
+  const out = Array.from({ length: 5 }, (_unused, index) => states[index] ?? null)
+  for (let index = weekCount; index < 5; index += 1) {
+    out[weekCount - 1] = out[weekCount - 1] ?? out[index]
+    out[index] = null
+  }
+  return out
+}
+
+/**
+ * 주차 칸 커밋의 그 달 주차 5칸(F-02). 같은 (행, 달)에 대기 초안이 있으면 그 초안의 주차(metadata.weekly, 없으면 그 초안의 한
+ * 주차 금액)에서 시작하고, 초안이 싣지 않은 주차만 행의 시트 주차(explicit)로 채운 뒤 이번 주차를 얹는다 — 같은 달 두 번째 주차
+ * 입력이 첫 주차를 지우지 않는다. 응답이 오기 전에 다시 고친 경우(F-05)는 호출부가 그 저장의 입력을 pendingFromDraftInput 으로
+ * 바꿔 pendingDraft 로 넘긴다. 결과는 늘 metadata.weekly(5칸)다 — 큐는 주차 병합 초안으로 보이고 '월 전체 대체' 경고가 없다.
+ * 시트 주차가 일자 추정(inferred)·월합계만이면 지킬 실주차가 없어(지금과 같은 단일 주차 대체 규약) 그 달은 주차 합으로 바뀐다.
+ */
+export function mergeWeekCellCommit(input: WeekCellCommitInput): WeekCellCommitResult {
+  const { pendingDraft: pending, sheetRow, month } = input
+  const weekCount = ledgerMonthWeekCount(month)
+  const target = Math.min(Math.max(Math.floor(input.week), 0), weekCount - 1)
+  const split = rowWeeklySplit(sheetRow, month)
+  const explicit = split.source === "explicit"
+  const rowWeeks = explicit ? foldWeeksIntoMonth(clampWeeks(split.weeks), month) : [0, 0, 0, 0, 0]
+  // 행 쪽 주차 확도 — 적용 초안 행(장부 입력)의 자기 달은 저장된 주차별 확도, 그 밖의 시트 주차는 화면 칸과 같은 판정
+  // (weekCellConfidences). 시트 주차 확도를 null 로 실으면 반영 때 확정 주차가 예정으로 떨어진다(R-14).
+  const draftStates = sheetRow.draftMonth === month ? foldStates(weeklyConfidenceFromMetadata(sheetRow.draftMetadata), weekCount) : null
+  const sheetStates = explicit ? weekCellConfidences(sheetRow, month, rowWeeks, ledgerMonthBucket(sheetRow, month, input.today)) : null
+  const rowStates = draftStates || sheetStates ? rowWeeks.map((_value, index) => draftStates?.[index] ?? sheetStates?.[index] ?? null) : null
+  let weeks: number[]
+  let states: Array<DraftConfidence | null>
+  let base: WeekCellCommitResult["base"] = explicit ? "sheet" : "empty"
+  let replacedMonthDraft = false
+  if (pending?.weekly) {
+    weeks = foldWeeksIntoMonth(clampWeeks(pending.weekly), month)
+    const pendingStates = foldStates(pending.weeklyConfidence, weekCount)
+    states = weeks.map((_value, index) => pendingStates?.[index] ?? rowStates?.[index] ?? null)
+    base = "pending"
+  } else if (pending && pending.week != null) {
+    weeks = rowWeeks.slice()
+    const at = Math.min(Math.max(pending.week, 0), weekCount - 1)
+    weeks[at] = Math.max(Number(pending.amount) || 0, 0)
+    states = weeks.map((_value, index) =>
+      index === at ? pending.weeklyConfidence?.[index] ?? pending.confidence ?? null : rowStates?.[index] ?? null,
+    )
+    base = "pending"
+  } else {
+    weeks = rowWeeks.slice()
+    states = weeks.map((_value, index) => rowStates?.[index] ?? null)
+    replacedMonthDraft = Boolean(pending)
+  }
+  weeks[target] = Math.max(Math.round(Number(input.amount) || 0), 0)
+  const weeklyConfidence = weeks.map((value, index) => {
+    if (!(value > 0)) return null
+    return index === target ? input.confidence ?? "expected" : states[index] ?? null
+  })
+  return {
+    amount: weeks.reduce((sum, value) => sum + value, 0),
+    weekly: weeks,
+    weeklyConfidence,
+    week: target,
+    base,
+    replacedMonthDraft,
+  }
+}
+
+/**
+ * 아직 응답이 오지 않은(또는 방금 보낸) 칸 저장의 입력 → 병합 기준 요약(F-05). 호출부는 (행, 달)마다 마지막으로 보낸 입력을
+ * 들고 있다가, 그 응답이 목록(drafts)에 들어오기 전에 같은 달을 다시 고치면 이것을 mergeWeekCellCommit 의 pendingDraft 로 넘긴다.
+ */
+export function pendingFromDraftInput(
+  input: Pick<LedgerDraftInput, "kind" | "amount" | "metadata">,
+  id = "in-flight",
+): MatrixPendingDraft {
+  return {
+    id,
+    kind: input.kind,
+    amount: input.amount,
+    confidence: draftConfidenceFromMetadata(input.metadata),
+    weekly: mergedWeeklyFromMetadata(input.metadata),
+    weeklyConfidence: weeklyConfidenceFromMetadata(input.metadata),
+    confidenceTouched: input.metadata?.confidenceTouched === true,
+    weeklyConfidenceTouched: weeklyConfidenceTouchedFromMetadata(input.metadata),
+    week: weekIndexFromToken(metadataString(input.metadata, "week")),
+  }
+}
+
+/** 칸 저장의 (행, 달) 키 — 같은 달의 다른 주차 저장도 같은 기준(마지막 입력)을 잇도록 주차는 넣지 않는다. */
+export function cellCommitMonthKey(rowId: string, month: string, kind: DraftKind): string {
+  return `${kind}::${matrixCoordKey({ rowId, month })}`
+}
+
+/**
+ * 칸 저장 스냅샷의 행 요약(sourceSnapshot.row). 계약·경로·계약 목표·중요도(status · dealType · contractTarget · importance)를
+ * 함께 싣는다(F-17) — 12/1 뒤에는 시트 행을 다시 읽을 수 없어 정정·장부 행이 자기 분류를 들고 있어야 신규/갱신·직접/채널
+ * 합계와 DSH 실적 분해에서 '기타'로 빠지지 않는다. 장부에서 넣은 행(신규)의 칸을 고칠 때도 그 행의 분류를 잇는다(F-18).
+ */
+export function cellDraftSnapshotRow(
+  row: Pick<LedgerRevenueRow, "id" | "customer" | "manager" | "team" | "region" | "productVersion" | "firstPayment" | "status" | "dealType" | "contractTarget" | "importance">,
+  monthAmount: number,
+): Record<string, unknown> {
+  return {
+    id: row.id,
+    customer: row.customer,
+    manager: row.manager,
+    team: row.team,
+    region: row.region,
+    productVersion: row.productVersion,
+    firstPayment: row.firstPayment ?? null,
+    status: row.status ?? null,
+    dealType: row.dealType ?? null,
+    contractTarget: row.contractTarget ?? null,
+    importance: row.importance ?? null,
+    monthAmount,
+  }
 }
 
 // 콕핏/입력 레일의 주차 그리드(W1~W5) 칸별 잠금 마스크 — "확정 주차 읽기전용, 빈 주차 추가만 허용"

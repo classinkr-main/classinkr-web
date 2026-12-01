@@ -18,10 +18,12 @@ import type { RankedCreativeWithSpend } from "@/lib/marketing/compass-creative"
 // 모델명 해석·thinkingConfig 판정은 브리핑 호출과 공유하는 SSOT 에서 온다.
 import {
   DEFAULT_GEMINI_MODEL,
-  resolveMarketingGenerationModel,
+  GEMINI_FETCH_TIMEOUT_MS,
+  resolveGeminiModel,
+  rethrowGeminiFetchError,
   thinkingConfigFor,
+  withGeminiModelFallback,
 } from "@/lib/marketing/gemini-model"
-import { fetchMarketingGemini, parseMarketingGeminiJson } from "@/lib/marketing/gemini-transport"
 
 export interface CreativeSuggestion {
   headline: string
@@ -101,8 +103,21 @@ const RESPONSE_SCHEMA = {
 export async function callCreativeSuggestGemini(
   input: CreativeSuggestInput
 ): Promise<{ result: CreativeSuggestResult; model: string }> {
-  const model = resolveMarketingGenerationModel("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
-  // 기본 모델(2.5-pro)에서는 undefined — env 가 flash·3 계열을 가리킬 때만 붙는다.
+  const apiKey = process.env.GEMINI_API_KEY
+  if (!apiKey) throw new Error("GEMINI_API_KEY not set")
+
+  const primary = resolveGeminiModel("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+  // 모델 없음(404)이면 한 번 폴백 모델로 넘어간다.
+  return withGeminiModelFallback(primary, (model) => callOnce(apiKey, model, input))
+}
+
+async function callOnce(
+  apiKey: string,
+  model: string,
+  input: CreativeSuggestInput
+): Promise<{ result: CreativeSuggestResult; model: string }> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`
+  // 3.x pro 는 low, flash 는 minimal. 모델 계열을 모르면 undefined.
   const thinking = thinkingConfigFor(model)
   const body = {
     systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
@@ -115,11 +130,23 @@ export async function callCreativeSuggestGemini(
     },
   }
 
-  const json = (await fetchMarketingGemini(model, body)) as {
+  // 라우트 maxDuration(60)에만 기대면 플랫폼이 함수를 죽여 에러 응답조차 못 돌려준다.
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Connection: "close" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(GEMINI_FETCH_TIMEOUT_MS),
+  }).catch((e: unknown) => rethrowGeminiFetchError(e, model))
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(`Gemini ${res.status}: ${text}`)
+  }
+
+  const json = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
   }
   const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? ""
-  const parsed = parseMarketingGeminiJson(text) as CreativeSuggestResult
+  const parsed = JSON.parse(text) as CreativeSuggestResult
   if (!Array.isArray(parsed.patterns) || !Array.isArray(parsed.suggestions)) {
     throw new Error("invalid Gemini response shape")
   }

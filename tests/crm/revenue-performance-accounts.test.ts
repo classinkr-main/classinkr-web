@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { countFirstPaymentAccountsByMonth, getCrmRevenuePerformance, type FirstPaymentAccountRow } from "@/lib/crm/revenue-performance"
-import { readRevDealsPreferActive } from "@/lib/branch/read-rev-deals"
 import type { BranchRevDeal } from "@/lib/repositories/branch-deals"
 
-vi.mock("@/lib/branch/read-rev-deals", () => ({ readRevDealsPreferActive: vi.fn() }))
+// D1(2026-11-25): CRM 성과도 시트 행 + 장부 항목(lib/branch/ledger-revenue.ts readLedgerRevenueDeals)으로 읽는다.
+// 이 파일은 그 결과 딜을 어떻게 세는지만 본다 — 합치기 규칙은 tests/branch/ledger-revenue.test.ts.
+const mocks = vi.hoisted(() => ({ readDeals: vi.fn() }))
+vi.mock("@/lib/branch/ledger-revenue", () => ({
+  readLedgerRevenueDeals: async () => ({ deals: await mocks.readDeals() }),
+}))
+const readRevDealsPreferActive = mocks.readDeals
 
 afterEach(() => vi.useRealTimers())
 
@@ -91,7 +96,7 @@ describe("CRM revenue refund reconciliation", () => {
   it.each([120, -120])("preserves a confirmed %s offset when the monthly payment total is explicitly zero", async (confirmed) => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-10-15T00:00:00Z"))
-    vi.mocked(readRevDealsPreferActive).mockResolvedValueOnce([
+    readRevDealsPreferActive.mockResolvedValueOnce([
       {
         sheet_row: 3, customer_name: "Confidence offset account", team: "MKT", manager: "상계 담당",
         monthly_payments: { "2026-10": 0 }, monthly_confirmed: { "2026-10": confirmed },
@@ -114,12 +119,12 @@ describe("CRM revenue refund reconciliation", () => {
   })
 
   it("propagates a failed ledger read instead of returning a successful zero-revenue report", async () => {
-    vi.mocked(readRevDealsPreferActive).mockRejectedValueOnce(new Error("ledger unavailable"))
+    readRevDealsPreferActive.mockRejectedValueOnce(new Error("ledger unavailable"))
     await expect(getCrmRevenuePerformance()).rejects.toThrow("ledger unavailable")
   })
 
   it("keeps a successfully empty ledger distinct from a failed read", async () => {
-    vi.mocked(readRevDealsPreferActive).mockResolvedValueOnce([])
+    readRevDealsPreferActive.mockResolvedValueOnce([])
     const report = await getCrmRevenuePerformance()
     expect(report.total).toBe(0)
     expect(report.dealCount).toBe(0)
@@ -129,18 +134,19 @@ describe("CRM revenue refund reconciliation", () => {
   it("preserves canonical negative refunds and zero-net team/member histories", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-10-15T00:00:00Z"))
-    vi.mocked(readRevDealsPreferActive).mockResolvedValue([
+    readRevDealsPreferActive.mockResolvedValue([
       { sheet_row: 1, customer_name: "Refund account", team: "BD", manager: "환불 담당", monthly_payments: { "2026-10": -250 }, monthly_red: { "2026-10": true } },
       { sheet_row: 2, customer_name: "Renewal account", team: "MKT", manager: "조정 담당", monthly_payments: { "2026-09": 100, "2026-10": -100 } },
     ] as unknown as BranchRevDeal[])
 
     const report = await getCrmRevenuePerformance(3)
-    expect(report.total).toBe(-250)
-    expect(report.monthly.map((point) => point.revenue)).toEqual([0, 100, -350])
+    // 색 없는 행은 현재 KST 영업월(10월)보다 앞선 달만 확정이다(결정 — 읽는 시점 판정). 10월 −100 은 예정이라 빠진다.
+    expect(report.total).toBe(-150)
+    expect(report.monthly.map((point) => point.revenue)).toEqual([0, 100, -250])
     expect(report.byTeam.find((group) => group.name === "BD")?.total).toBe(-250)
-    expect(report.byTeam.find((group) => group.name === "MKT")).toMatchObject({ total: 0, monthly: [0, 100, -100] })
+    expect(report.byTeam.find((group) => group.name === "MKT")).toMatchObject({ total: 100, monthly: [0, 100, 0] })
     expect(report.byMember.find((group) => group.name === "환불 담당")?.total).toBe(-250)
-    expect(report.byMember.find((group) => group.name === "조정 담당")).toMatchObject({ total: 0, monthly: [0, 100, -100] })
+    expect(report.byMember.find((group) => group.name === "조정 담당")).toMatchObject({ total: 100, monthly: [0, 100, 0] })
     expect(report.byTeam.reduce((sum, group) => sum + group.total, 0)).toBe(report.total)
     expect(report.byMember.reduce((sum, group) => sum + group.total, 0)).toBe(report.total)
     expect(report.newAccountsByMonth.find((point) => point.month === "2026-10")?.count).toBe(0)

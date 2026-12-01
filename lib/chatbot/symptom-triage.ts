@@ -424,6 +424,26 @@ const BASE_SYMPTOM_TOPICS: SymptomTopic[] = [
     suggestedQuestions: ["녹화본이 안 보여요", "예전 녹화본이 사라졌어요", "녹화가 안 돼요"],
   },
   {
+    id: "replay-student-video",
+    subject:
+      /(?:학생|아이|수강생).{0,12}(?:녹화|영상|동영상).{0,12}(?:못\s*(?:보|봐|본)|안\s*(?:보|떠|뜨|나))|(?:녹화(?:본|\s*영상)?|다시\s*보기|복습\s*영상).{0,28}(?:학생|아이|수강생)(?:들)?\s*(?:한테|에게|쪽|화면).{0,12}(?:못\s*(?:보|봐|본)|안\s*(?:보|떠|뜨|나)|보이지\s*않)/,
+    exclude: /다운|내려받|로컬\s*녹화/,
+    requireSymptom: false,
+    category: "troubleshooting",
+    doc: { category: "admin", slug: "replay-troubleshooting" },
+    steps: [
+      { heading: "먼저 확인할 것", pick: [0, 1] },
+      { heading: "코스 설정에서 기간이나 횟수가 막혀 있을 때", pick: [1, 2] },
+    ],
+    intro: "방금 끝난 수업은 녹화본을 처리하는 데 시간이 걸릴 수 있어요. 잠시 뒤 학생 앱에서 다시 열어 보고, 계속 안 보이면 아래 순서로 확인해 주세요.",
+    branches: [
+      "녹화는 됐는데 코스에 등록된 학생에게도 안 보이면, 학원 관리자에게 [일반 설정] > [수업 다시보기]에서 정규 학생의 시청이 허용됐는지 확인해 달라고 하세요.",
+      "그래도 안 보이면 [실시간 상담 연결]을 눌러 수업 날짜와 학생 화면에 나온 문구를 알려 주세요.",
+    ],
+    handoff: true,
+    suggestedQuestions: ["다시보기 기간이 지났대요", "녹화본이 안 보여요", "수업 끝나고 코스에 가입한 학생이 이전 강의를 못 봐요"],
+  },
+  {
     id: "recording-file-missing",
     subject: /녹화본|녹화\s*(?:파일|영상|데이터|본)|녹화된\s*(?:영상|수업)|녹화\s*(?:가|이)?.{0,10}(?:사라|없어|안\s*보|못\s*찾)/,
     symptom: /안\s*(?:보|떠|뜨|나)|안보|안떠|안뜨|없|못\s*찾|사라|안\s*올라|안\s*생/,
@@ -438,17 +458,6 @@ const BASE_SYMPTOM_TOPICS: SymptomTopic[] = [
       },
     ],
     suggestedQuestions: ["녹화 다운로드가 안 돼요", "예전 녹화본이 사라졌어요", "학생이 다시보기를 못 봐요"],
-  },
-  {
-    id: "replay-student-video",
-    subject: /(?:학생|아이|수강생).{0,12}(?:녹화|영상|동영상).{0,12}(?:못\s*(?:보|봐|본)|안\s*(?:보|떠|뜨|나)|안보|안떠|안뜨)/,
-    requireSymptom: false,
-    exclude: /다운|내려받/,
-    category: "troubleshooting",
-    doc: { category: "admin", slug: "replay-troubleshooting" },
-    steps: [{ heading: "먼저 확인할 것", take: 4 }],
-    intro: "학생이 녹화 영상(다시보기)을 못 보면 녹화 여부, 학생이 코스에 들어온 시점, 로그인한 아이디를 차례로 확인해 주세요.",
-    suggestedQuestions: ["다시보기 기간이 지났대요", "녹화본이 안 보여요", "수업 끝나고 코스에 가입한 학생이 이전 강의를 못 봐요"],
   },
   {
     id: "replay-speed",
@@ -1049,7 +1058,9 @@ const BASE_SYMPTOM_TOPICS: SymptomTopic[] = [
     id: "class-disconnect",
     subject: /튕|끊(?:기|겨|김|어|겼|긴|깁|길)|나가져|나가집|(?:계속|자꾸|혼자|갑자기)\s*나가|나가요|나갑니다|강제\s*(?:로\s*)?(?:퇴장|종료)|연결\s*(?:이|가)?\s*(?:불안|끊|안)|접속\s*(?:이|가)?\s*(?:불안|끊)/,
     requireSymptom: false,
-    exclude: /녹화|미러링|무선\s*키보드|마우스/,
+    // "영상이 해외로 나가요?"는 수업에서 나가지는 증상이 아니라 데이터 이전을 묻는 말이다.
+    // "현금영수증 끊어주나요", "세금계산서 끊어 줘요"의 '끊다'는 증빙을 발행한다는 말이다.
+    exclude: /녹화|미러링|무선\s*키보드|마우스|(?:해외|국외|외부|밖)\s*(?:으)?로\s*나가|끊어\s*(?:주|줘|줄|드|달)|(?:영수증|계산서|증빙|전표)\S{0,3}\s*(?:도\s*)?끊/,
     category: "troubleshooting",
     doc: { category: "start", slug: "class-connection-troubleshooting" },
     steps: [{ heading: "자꾸 끊기거나 교실에서 튕길 때", pick: [0, 1, 3, 2, 4] }],
@@ -1252,7 +1263,8 @@ const BASE_SYMPTOM_TOPICS: SymptomTopic[] = [
   },
   {
     id: "schedule-missing",
-    subject: /일정|캘린더|할\s*일\s*(?:에|목록|탭)?/,
+    // "망할 일은 없겠죠"의 '할 일'은 할 일 목록이 아니다. 낱말 첫머리의 '할 일'만 본다.
+    subject: /일정|캘린더|(?<![가-힣])할\s*일\s*(?:에|목록|탭)?/,
     symptom: /안\s*(?:보|떠|뜨|나)|안보|안떠|안뜨|없|사라|보이지\s*않|안\s*올라/,
     exclude: /수업\s*일정\s*(?:을|를)?\s*(?:어떻게|정하|바꾸|변경)|도입\s*일정|설치\s*일정/,
     category: "troubleshooting",
@@ -1628,9 +1640,12 @@ function isGenericToken(token: string) {
   return GENERIC_TOKEN_PREFIX_RE.test(token)
 }
 
+const GENERAL_USE_PROBLEM_RE = /^(?:사용|이용)\s*중(?:에)?\s*(?:문제|오류)(?:가)?\s*(?:생겼|발생했|있)(?:어요|습니다)$/
+
 export function isVagueErrorQuestion(question: string) {
   const text = normalizeTriageText(question)
   if (!text) return false
+  if (GENERAL_USE_PROBLEM_RE.test(text)) return true
   if (!GENERIC_ERROR_RE.test(text) && !SYMPTOM_RE.test(text)) return false
   const tokens = text.split(" ").filter(Boolean)
   if (tokens.length > 8) return false
@@ -1638,6 +1653,10 @@ export function isVagueErrorQuestion(question: string) {
 }
 
 // "또 날아가면 안 되니까 저장해 두겠다", "보이지 않게 하려면"처럼 금지·목적을 말하는 표현은 증상이 아니다.
+// "일반 전자칠판은 학생 화면 공유 안 되죠"처럼 '안 되죠·안 되잖아요'로 확인을 구하는 말은 기능을 묻는 말이다.
+// 다만 "화면 공유 왜 안 되죠", "갑자기 마이크 안 되잖아요"처럼 고장을 알리는 낱말이 함께 있으면 증상 신고다.
+const CONFIRMING_NEGATION_RE = /안\s*(?:되|돼)(?:죠|지요|잖아요|잖아)(?=\s|$)/g
+const FAULT_REPORT_CUE_RE = /왜|갑자기|자꾸|계속|아까|또\s/
 const NON_SYMPTOM_NEGATION_RE =
   /(?:면|으면)\s*안\s*(?:돼|되)\S*|안\s*(?:되|돼)\s*(?:게|도록)|(?:지|보이지|들리지)\s*않\s*(?:게|도록)|\S*(?:지|진)\s*않(?:나요|을까요|을까|겠죠|겠지요|나|죠)/g
 // 공손한 요청 어미("알 수 있을까요", "여쭤봐도 될까요")는 기능·가능 여부 질문이 아니다.
@@ -1647,7 +1666,8 @@ const POLITE_REQUEST_RE =
 export function findSymptomTopic(question: string): SymptomTopic | null {
   const text = normalizeTriageText(question)
   if (!text) return null
-  const symptomText = text.replace(NON_SYMPTOM_NEGATION_RE, " ")
+  const withoutNegation = text.replace(NON_SYMPTOM_NEGATION_RE, " ")
+  const symptomText = FAULT_REPORT_CUE_RE.test(text) ? withoutNegation : withoutNegation.replace(CONFIRMING_NEGATION_RE, " ")
   const capabilityForm =
     CAPABILITY_QUESTION_RE.test(text.replace(POLITE_REQUEST_RE, " ").trim()) && !EXPLICIT_SYMPTOM_RE.test(symptomText)
 
@@ -1948,6 +1968,8 @@ export function resolveSymptomTriage(
       suggestedQuestions: [...new Set([secondaryFollowUp, ...result.suggestedQuestions].filter(Boolean))].slice(0, 3),
     }
   }
-  if (isVagueErrorQuestion(question)) return buildVagueErrorAnswer({ compact: options.upset })
+  if (isVagueErrorQuestion(question)) {
+    return buildVagueErrorAnswer({ compact: options.upset || GENERAL_USE_PROBLEM_RE.test(normalizeTriageText(question)) })
+  }
   return null
 }

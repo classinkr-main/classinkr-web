@@ -72,10 +72,14 @@ import type { AdminBlogOverviewSummary } from "@/lib/admin/overview/blog-summary
 import type { EmailCampaign } from "@/lib/marketing-types"
 import type { BugReport } from "@/lib/bugs-data"
 import type { PatchNote } from "@/lib/patch-notes-data"
-import { OverviewBriefing, OverviewOperationsPanels, OverviewScorecard, type OverviewMetric } from "@/components/admin/overview/OverviewWorkspace"
+import { OverviewOperationsPanels, OverviewPartnerSettlement, OverviewScorecard, type OverviewMetric } from "@/components/admin/overview/OverviewWorkspace"
+import type { PartnerSettlementSummary } from "@/lib/partner-settlement"
 import { OverviewNowBand } from "@/components/admin/overview/OverviewNowBand"
+import { OverviewTodayInquiries } from "@/components/admin/overview/OverviewTodayInquiries"
 import { useLiveIntake } from "@/components/admin/overview/useLiveIntake"
 import type { OverviewOperationsSummary } from "@/lib/admin/overview/operations-summary"
+import type { OverviewCumulativeSummary } from "@/lib/admin/overview/cumulative-summary"
+import { OverviewCumulativeHero, OverviewCumulativeMonthly } from "@/components/admin/overview/OverviewCumulativeHero"
 
 const OVERVIEW_FETCH_TIMEOUT_MS = 12_000
 
@@ -359,7 +363,9 @@ interface ChatbotStatsPayload {
 
 export default function OverviewClient({ initialData }: { initialData: OverviewInitialData }) {
   const [leadOverview, setLeadOverview] = useState<OverviewLeadSummary | null>(null)
-  const [subscriberCount, setSubscriberCount] = useState(0)
+  const [subscriberCount, setSubscriberCount] = useState<number | null>(null)
+  // 보조 소스(구독자·블로그·캠페인·일정·연동·버그·패치노트) 중 조회에 실패한 항목 — 실패를 0·빈 값으로 보이지 않게 한다.
+  const [failedSecondaryLabels, setFailedSecondaryLabels] = useState<string[]>([])
   const [blogOverview, setBlogOverview] = useState<AdminBlogOverviewSummary | null>(null)
   const [campaigns, setCampaigns] = useState<EmailCampaign[]>([])
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([])
@@ -382,10 +388,17 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
   const [loading, setLoading] = useState(true)
   const [chartRange, setChartRange] = useState<7 | 30>(7)
   const [alertsExpanded, setAlertsExpanded] = useState(false)
+  // 브리핑형 하단(퍼널·전체 지표·일정·콘텐츠·캠페인·연동·채널) 펼침 — 기본은 접힘.
+  const [moreOpen, setMoreOpen] = useState(false)
   const [operations, setOperations] = useState<OverviewOperationsSummary | null>(null)
   const [operationsLoading, setOperationsLoading] = useState(true)
   const [operationsRefreshKey, setOperationsRefreshKey] = useState(0)
   const retryOperations = () => { setOperationsLoading(true); setOperationsRefreshKey((value) => value + 1) }
+  // 히어로 누적 고객(REV 장부) · 누적 판매(하드웨어 원장) — 다른 레인을 기다리지 않고 독립 조회한다.
+  const [cumulative, setCumulative] = useState<OverviewCumulativeSummary | null>(null)
+  const [cumulativeLoading, setCumulativeLoading] = useState(true)
+  const [cumulativeRefreshKey, setCumulativeRefreshKey] = useState(0)
+  const retryCumulative = () => { setCumulativeLoading(true); setCumulativeRefreshKey((value) => value + 1) }
   // "지금" 띠의 오늘 문의 — 마케팅 허브 '오늘 유입'과 같은 응답·캐시 슬롯(전사, 1분 갱신).
   const liveIntake = useLiveIntake({ refreshKey })
   // 방문·문의 2단 추이의 30일 방문 — 첫 화면은 7일 방문(프리페치 레인)만 받으므로 30일을 고를 때만 따로 읽는다.
@@ -412,7 +425,8 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
   // 기존 스트리밍 레인을 기다리지 않고 운영 두 소스를 독립 조회한다.
   useEffect(() => {
     let cancelled = false
-    void adminFetchJsonCached<OverviewOperationsSummary>("/api/admin/overview/operations?owner=__me", {
+    // 데모·설치 패널은 전사다(2026-11-27) — owner= (명시적 빈 값)이 전체 담당자. 생략하면 서버가 내 담당으로 읽는다.
+    void adminFetchJsonCached<OverviewOperationsSummary>("/api/admin/overview/operations?owner=", {
       adminTimeoutMs: OVERVIEW_FETCH_TIMEOUT_MS,
     }, { ttlMs: 0, force: true, persist: false }).then((data) => {
       if (!cancelled) setOperations(data)
@@ -423,6 +437,32 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
     })
     return () => { cancelled = true }
   }, [refreshKey, operationsRefreshKey])
+
+  // 쿼드러닝 정산 잔액 — 스냅샷이 없거나(미적용·행 없음) 권한이 없으면(403) 카드를 그리지 않는다.
+  const [partnerSettlement, setPartnerSettlement] = useState<PartnerSettlementSummary | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    void adminFetchJsonCached<{ summary: PartnerSettlementSummary | null }>("/api/admin/partner-settlement?summary=1", {
+      adminTimeoutMs: OVERVIEW_FETCH_TIMEOUT_MS,
+    }, { ttlMs: 60_000, persist: false }).then((data) => {
+      if (!cancelled) setPartnerSettlement(data?.summary ?? null)
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [refreshKey])
+
+  useEffect(() => {
+    let cancelled = false
+    void adminFetchJsonCached<OverviewCumulativeSummary>("/api/admin/overview/cumulative", {
+      adminTimeoutMs: OVERVIEW_FETCH_TIMEOUT_MS,
+    }, { ttlMs: 0, force: true, persist: false }).then((data) => {
+      if (!cancelled) setCumulative(data)
+    }).catch(() => {
+      if (!cancelled) setCumulative(null)
+    }).finally(() => {
+      if (!cancelled) setCumulativeLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [refreshKey, cumulativeRefreshKey])
 
   // loadSourceQuiet의 안전판 — 언마운트 뒤 도착하는 레인/폴백 페치 결과가 setState를
   // 부르지 않게 한다(15초 ceiling까지 살아있는 레인이 있어, 사용자가 이미 다른 탭으로
@@ -655,7 +695,7 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
           for (const events of results) {
             for (const event of events ?? []) merged.set(event.id, event)
           }
-          return Array.from(merged.values())
+          return results.some((events) => events === null) ? null : Array.from(merged.values())
         }),
         // 연동 여부는 GET /api/admin/settings가 webhook URL을 마스킹하므로
         // env+DB 합성 health(integrations/status)를 사용한다. (ops/settings와 동일 소스)
@@ -671,13 +711,25 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
         setLeadOverview(leadsData?.overview ?? null)
         setSourceStates((current) => ({ ...current, leads: leadsData?.overview ? "ready" : "error" }))
       }
-      setSubscriberCount(subscribersData?.total ?? 0)
-      setBlogOverview(blogData?.overview ?? null)
-      setCampaigns(campaignData?.campaigns ?? [])
-      setCalendarEvents(calendarData ?? [])
-      setIntegrationStatus(integrationStatusData ?? null)
-      setBugs(bugsData ?? [])
-      setPatchNotes(patchNotesData ?? [])
+      // 실패(null)한 소스는 기본값(0·빈 배열)으로 덮지 않고 이전 값을 유지한 채 실패 목록에 올린다.
+      if (subscribersData) setSubscriberCount(subscribersData.total ?? 0)
+      if (blogData) setBlogOverview(blogData.overview ?? null)
+      if (campaignData) setCampaigns(campaignData.campaigns ?? [])
+      if (calendarData) setCalendarEvents(calendarData)
+      if (integrationStatusData) setIntegrationStatus(integrationStatusData)
+      if (bugsData) setBugs(bugsData)
+      if (patchNotesData) setPatchNotes(patchNotesData)
+      setFailedSecondaryLabels(
+        [
+          [subscribersData, "구독자"],
+          [blogData, "블로그"],
+          [campaignData, "캠페인"],
+          [calendarData, "일정"],
+          [integrationStatusData, "연동 상태"],
+          [bugsData, "버그"],
+          [patchNotesData, "패치노트"],
+        ].flatMap(([data, label]) => (data ? [] : [label as string]))
+      )
       setLoading(false)
     }
 
@@ -852,13 +904,16 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
   const failedOperationsLabels = !operationsLoading
     ? [operations?.demos.status !== "ready" ? "데모" : null, operations?.installations.status !== "ready" ? "설치·배송" : null].filter((label): label is string => Boolean(label))
     : []
-  const failedSourceLabels = [...failedRequestSourceLabels, ...failedOsSourceLabels, ...failedOperationsLabels]
+  const failedCumulativeLabels = !cumulativeLoading
+    ? [cumulative?.customers.status === "ready" || cumulative?.customers.status === "forbidden" ? null : "누적 고객", cumulative?.units.status === "ready" || cumulative?.units.status === "forbidden" ? null : "누적 판매"].filter((label): label is string => Boolean(label))
+    : []
+  const failedSourceLabels = [...failedRequestSourceLabels, ...failedOsSourceLabels, ...failedOperationsLabels, ...failedCumulativeLabels, ...failedSecondaryLabels]
   const osSourceState = (key: OsSummarySourceKey): OverviewSourceState => {
     if (sourceStates.os !== "ready") return sourceStates.os
     return osSummary?.sources?.[key]?.status === "ready" ? "ready" : "error"
   }
   const osSourceError = (key: OsSummarySourceKey) => osSummary?.sources?.[key]?.error ?? undefined
-  const retryOverview = () => { setOperationsLoading(true); setRefreshKey((current) => current + 1) }
+  const retryOverview = () => { setOperationsLoading(true); setCumulativeLoading(true); setRefreshKey((current) => current + 1) }
 
   // 위젯 단위 재시도 — retryOverview("전체 다시 시도")는 14개 소스를 전부 force로 다시 부르는
   // 넓은 폴백으로 상단 배너에만 남겨 두고, 개별 KPI 카드의 "다시 시도"는 실패한 소스 하나만
@@ -946,12 +1001,12 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
     metric({ id: "response", group: "리드", label: "24h+ 신규 상태", value: `${unrespondedSignal?.unresponded24hCount ?? 0}건`, note: "내 담당 · 응답 이벤트 대리 지표 · 운영 리드 · 테스트 제외", href: "/admin/crm/customers/leads?filter=unresponded_24h&focus=risk&owner=__me", state: unrespondedSignal ? "ready" : sourceStates.leadActions, reference: "24시간 이내 후속 확인", tone: (unrespondedSignal?.unresponded24hCount ?? 0) > 0 ? "danger" : "neutral" }, "leadActions"),
     metric({ id: "inflow", group: "리드", label: "이번 주 유입", value: `${companyThisWeekLeads}건`, note: `전사 · 오늘 ${companyTodayLeads}건 · 테스트 제외`, href: "/admin/crm/customers/leads?sort=newest&unconfirmed=1", state: sourceStates.leads, trend: <Sparkline data={sparkCompanyLeads.slice(7)} /> }, "leads"),
     metric({ id: "conversion", group: "리드", label: "리드 전환율", value: `${convRate}%`, note: `내 담당 · 현재 누적 · 전환 ${converted}건`, href: "/admin/crm/customers/leads?filter=converted&owner=__me", state: sourceStates.leads }, "leads"),
-    { id: "demos", group: "데모", label: "데모 예정", value: `${demos?.truncated ? "≥" : ""}${demos?.upcomingCount ?? 0}회`, note: `오늘부터 30일 · 오늘 ${demos?.todayCount ?? 0} / 7일 ${demos?.next7Count ?? 0}`, href: "https://mkt.classin.co.kr/leads", state: operationsState("demos"), onRetry: retryOperations },
-    { id: "demo-results", group: "데모", label: "데모 완료 기록", value: `${demos?.truncated ? "≥" : ""}${demos?.doneThisMonth ?? 0}회`, note: `이번 달 · 결과 미기록 ${demos?.unrecordedThisMonth ?? 0}회`, reference: "Compass done 상태만", href: "https://mkt.classin.co.kr/leads", state: operationsState("demos"), tone: (demos?.unrecordedThisMonth ?? 0) > 0 ? "warning" : "neutral", onRetry: retryOperations },
-    { id: "installations", group: "설치·배송", label: "설치·배송 예정", value: `${installations?.units ?? 0}대`, note: `미확정 출고 ${installations?.count ?? 0}건 · 품목 행 기준`, href: "/admin/hardware#hardware-section-planned", state: operationsState("installations"), onRetry: retryOperations },
-    { id: "installation-dates", group: "설치·배송", label: "예정일 점검", value: `${(installations?.overdueCount ?? 0) + (installations?.undatedCount ?? 0)}건`, note: `날짜 경과 ${installations?.overdueCount ?? 0} / 미지정 ${installations?.undatedCount ?? 0}`, reference: "원본 예정일 기준", href: "/admin/hardware#hardware-section-planned", state: operationsState("installations"), tone: (installations?.overdueCount ?? 0) + (installations?.undatedCount ?? 0) > 0 ? "warning" : "neutral", onRetry: retryOperations },
-    metric({ id: "revenue", group: "매출·운영", label: "내 FY 확정 매출", value: `${fmtCny(branchSummary?.revenue.confirmed ?? 0)} CNY`, note: "내 담당 · REV 확정 · 승인 개인 목표", reference: `연간 ${fmtCny(branchSummary?.revenue.goal ?? 0)} CNY`, progress: branchSummary?.revenue.goal ? branchSummary.revenue.confirmed / branchSummary.revenue.goal * 100 : undefined, href: "/admin/branch/ledger?period=Y", state: sourceStates.branch, trend: <Sparkline data={sparkRevenue} /> }, "branch"),
-    metric({ id: "pipeline", group: "매출·운영", label: "파이프 커버리지", value: pipelineCoverage == null ? "—" : `${pipelineCoverage.toFixed(1)}x`, note: "연간 예상 파이프 ÷ 잔여목표", reference: "2.0x 이상 권장", href: "/admin/branch/ledger?period=Y", state: sourceStates.branch, tone: pipelineCoverage != null && pipelineCoverage < 2 ? "warning" : "neutral" }, "branch"),
+    { id: "demos", group: "데모", label: "데모 예정", value: `${demos?.truncated ? "≥" : ""}${demos?.upcomingCount ?? 0}회`, note: `전사 · 오늘부터 30일 · 오늘 ${demos?.todayCount ?? 0} / 7일 ${demos?.next7Count ?? 0}`, href: "https://mkt.classin.co.kr/leads", state: operationsState("demos"), onRetry: retryOperations },
+    { id: "demo-results", group: "데모", label: "데모 완료 기록", value: `${demos?.truncated ? "≥" : ""}${demos?.doneThisMonth ?? 0}회`, note: `전사 · 이번 달 · 결과 미기록 ${demos?.unrecordedThisMonth ?? 0}회`, reference: "Compass done 상태만", href: "https://mkt.classin.co.kr/leads", state: operationsState("demos"), tone: (demos?.unrecordedThisMonth ?? 0) > 0 ? "warning" : "neutral", onRetry: retryOperations },
+    { id: "installations", group: "설치·배송", label: "설치·배송 예정", value: `${installations?.units ?? 0}대`, note: `전사 · 미확정 출고 ${installations?.count ?? 0}건 · 품목 행 기준`, href: "/admin/hardware#hardware-section-planned", state: operationsState("installations"), onRetry: retryOperations },
+    { id: "installation-dates", group: "설치·배송", label: "예정일 점검", value: `${(installations?.overdueCount ?? 0) + (installations?.undatedCount ?? 0)}건`, note: `전사 · 날짜 경과 ${installations?.overdueCount ?? 0} / 미지정 ${installations?.undatedCount ?? 0}`, reference: "원본 예정일 기준", href: "/admin/hardware#hardware-section-planned", state: operationsState("installations"), tone: (installations?.overdueCount ?? 0) + (installations?.undatedCount ?? 0) > 0 ? "warning" : "neutral", onRetry: retryOperations },
+    metric({ id: "revenue", group: "매출·운영", label: "내 FY 확정 매출", value: `${fmtCny(branchSummary?.revenue.confirmed ?? 0)} CNY`, note: "내 담당 · REV 확정 · 승인 개인 목표", reference: `연간 ${fmtCny(branchSummary?.revenue.goal ?? 0)} CNY`, progress: branchSummary?.revenue.goal ? branchSummary.revenue.confirmed / branchSummary.revenue.goal * 100 : undefined, href: "/admin/branch/ledger?period=Y&cf=none", state: sourceStates.branch, trend: <Sparkline data={sparkRevenue} /> }, "branch"),
+    metric({ id: "pipeline", group: "매출·운영", label: "파이프 커버리지", value: pipelineCoverage == null ? "—" : `${pipelineCoverage.toFixed(1)}x`, note: "연간 예상 파이프 ÷ 잔여목표", reference: "2.0x 이상 권장", href: "/admin/branch/ledger?period=Y&cf=none", state: sourceStates.branch, tone: pipelineCoverage != null && pipelineCoverage < 2 ? "warning" : "neutral" }, "branch"),
     metric({ id: "renewal", group: "매출·운영", label: "리뉴얼 D-60", value: `${osSummary?.renewal.expiringSoonCount ?? 0}건`, note: osSourceError("renewal") ?? "NEO · 60일 내 만료", href: "/admin/crm/customers/accounts?expiring=1", state: osSourceState("renewal"), tone: (osSummary?.renewal.expiringSoonCount ?? 0) > 0 ? "warning" : "neutral" }, "os"),
     metric({ id: "matching", group: "매출·운영", label: "링크 확정률", value: `${osSummary?.matching.coveragePct ?? 0}%`, note: osSourceError("matching") ?? `확정 ${osSummary?.matching.linked ?? 0}/${osSummary?.matching.total ?? 0} · 검토 ${osSummary?.matching.needsReview ?? 0}`, href: "/admin/crm/matching", state: osSourceState("matching"), progress: osSummary?.matching.coveragePct ?? undefined }, "os"),
     metric({ id: "hardware", group: "매출·운영", label: "86보드 실판매 출고", value: `${osSummary?.hw.boards86 ?? 0}대`, note: osSourceError("hw") ?? "세일즈만 · 프로모션·샘플·A/S·예정 제외", reference: `기존 운영 기준 ${osSummary?.hw.target ?? "—"}대`, href: "/admin/hardware", state: osSourceState("hw"), progress: osSummary?.hw.target ? (osSummary.hw.boards86 ?? 0) / osSummary.hw.target * 100 : undefined }, "os"),
@@ -962,21 +1017,6 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
     metric({ id: "content", group: "유입·콘텐츠", label: "공개 블로그", value: `${osSummary?.content.blogPublished ?? 0}건`, note: osSourceError("content") ?? "현재 공개 상태", reference: `기존 운영 기준 ${osSummary?.content.target ?? "—"}건`, href: "/admin/blog", state: osSourceState("content"), progress: osSummary?.content.target ? (osSummary.content.blogPublished ?? 0) / osSummary.content.target * 100 : undefined }, "os"),
     metric({ id: "events", group: "유입·콘텐츠", label: "공개 행사", value: `${osSummary?.events.count ?? 0}건`, note: osSourceError("events") ?? "현재 공개 상태", reference: `기존 운영 기준 ${osSummary?.events.target ?? "—"}건`, href: "/admin/events", state: osSourceState("events"), progress: osSummary?.events.target ? (osSummary.events.count ?? 0) / osSummary.events.target * 100 : undefined }, "os"),
   ]
-  const metricById = (id: string) => metrics.find((row) => row.id === id) as OverviewMetric
-  const visitorDays = visitorStats?.daily ?? []
-  const yesterdayVisitors = visitorDays.length > 1 ? visitorDays[visitorDays.length - 2].visitors : 0
-  // 방문자 → 리드 유입 줄. 방문·리드 모두 전사 기준(위 운영 지표는 내 담당 기준).
-  const company = companyMetrics
-  const inflowMetrics: OverviewMetric[] = [
-    { ...metricById("visitors"), id: "inflow-visitors-today", label: "오늘 방문자", value: `${(visitorStats?.today.visitors ?? 0).toLocaleString()}명`, note: `어제 ${yesterdayVisitors.toLocaleString()}명 · 홈(/) 오늘 ${(visitorStats?.today.homeVisitors ?? 0).toLocaleString()}명` },
-    metricById("visitors"),
-    { id: "inflow-leads", group: "유입", label: "이번 주 리드 · 전사", value: `${(company?.thisWeekLeads ?? 0).toLocaleString()}건`, note: `최근 7일 · 오늘 ${company?.todayLeads ?? 0}건 · 테스트 제외`, href: "/admin/crm/customers/leads?owner=", state: sourceStates.leads, onRetry: () => retrySource("leads") },
-    { id: "inflow-homepage", group: "유입", label: "홈페이지 문의 · 전사", value: `${(company?.homepageThisWeek ?? 0).toLocaleString()}건`, note: `최근 7일 · 홈페이지 경로 리드 · 오늘 ${company?.homepageToday ?? 0}건`, href: "/admin/crm/customers/leads?group=homepage&owner=", state: sourceStates.leads, onRetry: () => retrySource("leads") },
-  ]
-  const heroMetrics = [metrics[0], metrics[4], metrics[6], {
-    ...metrics[8], label: "연간 매출 달성", value: branchSummary?.revenue.goal ? `${Math.round(branchSummary.revenue.confirmed / branchSummary.revenue.goal * 100)}%` : "—",
-    note: `확정 ${fmtCny(branchSummary?.revenue.confirmed ?? 0)} / 승인 목표 ${fmtCny(branchSummary?.revenue.goal ?? 0)} · CNY`,
-  }]
 
   return (
     <div className="relative mx-auto max-w-[1440px] px-4 pt-6 pb-16 sm:px-6 sm:pt-8 lg:px-8 lg:pb-20 [&_a]:min-h-11 [&_button]:min-h-11 [&_a]:focus-visible:outline-none [&_a]:focus-visible:ring-2 [&_a]:focus-visible:ring-[#084734] [&_a]:focus-visible:ring-offset-2 [&_button]:focus-visible:outline-none [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-[#084734] [&_button]:focus-visible:ring-offset-2">
@@ -1011,7 +1051,7 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
       {/* 헤더 — eyebrow·소개문은 제거(사이드바가 위치를, 섹션이 내용을 이미 말한다).
           확보한 공간은 숫자에게 주고, 우측은 상시 바로가기만 남긴다. */}
       <div className="relative mb-7 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div><h1 className="text-2xl font-bold tracking-[-0.02em] text-[#111110]">Overview</h1><p className="mt-2 text-xs text-[#615D59]">새 문의·방문·유입 추이는 전사 · 진행 중 리드·데모·설치·매출은 내 담당</p></div>
+        <div><h1 className="text-2xl font-bold tracking-[-0.02em] text-[#111110]">Overview</h1><p className="mt-2 text-xs text-[#615D59]">전사 기준 · 전체 지표의 진행 중 리드·전환율·매출만 내 담당</p></div>
         <div className="flex flex-wrap items-center gap-2">
           {[
             { href: "/admin/crm/customers/leads?sort=newest&unconfirmed=1", label: "문의 목록" },
@@ -1052,7 +1092,11 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
         </div>
       ) : null}
 
+      {/* 1줄: 지금(왼쪽, 큰 숫자) + 누적(오른쪽) — 시안 ① 브리핑형 */}
+      <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
       <OverviewNowBand
+        className="flex flex-col lg:col-span-8"
+        showFeed={false}
         visitorState={sourceStates.visitor}
         visitorToday={visitorStats ? { visitors: visitorStats.today.visitors, homeVisitors: visitorStats.today.homeVisitors } : null}
         onVisitorRetry={() => retrySource("visitor")}
@@ -1061,12 +1105,12 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
         onLeadRetry={() => retrySource("leads")}
         intake={liveIntake}
       />
+      <OverviewCumulativeHero variant="compact" className="lg:col-span-4" summary={cumulative} loading={cumulativeLoading} onRetry={retryCumulative} />
+      </div>
 
-      <OverviewBriefing metrics={heroMetrics} inflow={{ title: "유입 · 방문자 → 리드", metrics: inflowMetrics }} summary={<>
-        {unrespondedSignal ? unrespondedSignal.unresponded24hCount > 0 ? <>24시간 넘게 신규 상태인 내 리드 <span className="text-[#B43E3E]">{unrespondedSignal.unresponded24hCount}건</span>을 확인하세요. </> : <>24시간 이상 신규 상태로 남은 내 담당 리드는 없습니다. </> : <>리드 후속 현황을 확인하고 있습니다. </>}
-        {demos ? <>앞으로 7일 데모 <span className="text-[#084734]">{demos.truncated ? "최소 " : ""}{demos.next7Count}회</span>, </> : <>{operationsLoading ? "데모 일정을 불러오는 중입니다. " : "데모 원천 확인이 필요합니다. "}</>}
-        {installations ? <>설치·배송 예정 <span className="text-[#084734]">{installations.units}대</span>가 대기 중입니다.</> : <>{operationsLoading ? "설치·배송 현황을 불러오는 중입니다." : "설치·배송 원천 확인이 필요합니다."}</>}
-      </>} />
+
+      {/* 2줄: 오늘 들어온 문의 — 직접 문의(홈페이지·쇼룸·도입) 먼저, 광고·자료 리드는 아래(시안 B) */}
+      <OverviewTodayInquiries intake={liveIntake} className="mb-10" />
 
       <section className="mb-10" aria-labelledby="overview-focus-heading">
         <div className="mb-4 flex items-center justify-between gap-3">
@@ -1088,6 +1132,10 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
       </section>
 
       <OverviewOperationsPanels leadState={sourceStates.leads} onLeadRetry={() => retrySource("leads")} leads={sourceStates.leads === "ready" ? { new: companyFunnel.newLeads, contacted: companyFunnel.contactedLeads, converted: companyFunnel.converted, closed: companyFunnel.closedLeads } : null} operations={operations} loading={operationsLoading} onRetry={retryOperations} />
+
+      {partnerSettlement ? <OverviewPartnerSettlement summary={partnerSettlement} /> : null}
+
+      <OverviewCumulativeMonthly summary={cumulative} loading={cumulativeLoading} onRetry={retryCumulative} />
 
       <div className="grid grid-cols-1 gap-6 mb-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section
@@ -1199,6 +1247,15 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
         </section>
       </div>
 
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[rgba(0,0,0,0.08)] bg-white px-5 py-3 sm:px-6">
+        <p className="text-[13px] text-[#615D59]">세일즈 퍼널 · 전체 지표 · 이번 주 일정 · 콘텐츠 · 캠페인 · 연동 · 채널 지표</p>
+        <button type="button" onClick={() => setMoreOpen((value) => !value)} aria-expanded={moreOpen} aria-controls="overview-more-sections" className="inline-flex items-center gap-1 rounded-md border border-[#E8E8E4] bg-white px-3 text-[12px] font-semibold text-[#111110] hover:border-[#C8C8C4]">
+          {moreOpen ? "접기" : "펼치기"}
+          {moreOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
+        </button>
+      </div>
+      {/* 브리핑형(시안 ①): 첫 두 줄 아래의 넓은 목록·지표판은 접어 두고, 펼치면 지금까지와 같은 화면을 그린다. */}
+      <div id="overview-more-sections" hidden={!moreOpen} className="mt-6">
       <div className="overflow-hidden rounded-2xl border border-[#e8e8e4] bg-white shadow-[0_1px_0_rgba(17,17,16,0.02)]">
         <div className="flex flex-col gap-3 border-b border-[#e8e8e4] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <h2 className="text-[14px] font-semibold text-[#111110]">세일즈 퍼널 / 최근 유입 <span className="text-[11px] font-normal text-[#615D59]">전사</span></h2>
@@ -1412,6 +1469,8 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
         >
           {loading ? (
             <SectionSkeleton rows={4} />
+          ) : failedSecondaryLabels.includes("캠페인") && recentCampaigns.length === 0 ? (
+            <KpiUnavailable label="캠페인 상태" onRetry={() => retryOverview()} />
           ) : recentCampaigns.length === 0 ? (
             <EmptyState
               title="아직 발송된 캠페인이 없습니다."
@@ -1463,10 +1522,10 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
           action={
             <span
               className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusToneClasses(
-                missingConnections.length > 0 ? "warning" : "success"
+                missingConnections.length > 0 || !integrationStatus ? "warning" : "success"
               )}`}
             >
-              {missingConnections.length > 0 ? `미연결 ${missingConnections.length}` : "연결됨"}
+              {!integrationStatus && !loading ? "확인 필요" : missingConnections.length > 0 ? `미연결 ${missingConnections.length}` : "연결됨"}
             </span>
           }
         >
@@ -1517,7 +1576,7 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
               <StatCard
                 icon={<Mail className="h-4 w-4" />}
                 label="구독자"
-                value={subscriberCount}
+                value={subscriberCount ?? "조회 실패"}
                 sub="활성 구독자"
                 tone="neutral"
                 href="/admin/campaigns"
@@ -1544,6 +1603,7 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
             </div>
           )}
         </SectionCard>
+      </div>
       </div>
     </div>
   )

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 
-import { CRM_STAFF_ADMIN_API_ROLES, requireVerifiedAdminContext } from "@/lib/admin-auth"
+import { CS_COPILOT_API_ROLES, requireVerifiedAdminContext } from "@/lib/admin-auth"
 import {
   analyzeInternalCsImage,
   type InternalCsVisionMimeType,
@@ -8,21 +8,24 @@ import {
 import {
   createInternalCsAsset,
   findInternalCsAssetByHash,
+  isInternalCsAssetStorageDeleted,
   getInternalCsAsset,
   getInternalCsConversation,
   isInternalCsChatNotReadyError,
   updateInternalCsAssetAnalysis,
 } from "@/lib/repositories/internal-cs-chat"
+import { safeInternalCsFileName } from "@/lib/internal-cs-chat/privacy"
 import { checkRateLimitDistributed, getClientIp } from "@/lib/server/rate-limit"
-import { RequestDeadlineError, withinRequestBudget } from "@/lib/request-budget"
+import { stripImageMetadata } from "@/lib/storage/image-metadata"
 import {
   INTERNAL_CS_ASSET_MAX_BYTES,
   uploadInternalCsAsset,
 } from "@/lib/storage/internal-cs-assets"
 
+// 큰 사진은 이미지 크기에 비례해 분석 시간이 늘어난다(vision.ts, 최대 40초).
+export const maxDuration = 60
+
 type Context = { params: Promise<{ id: string }> }
-export const maxDuration = 90
-const REQUEST_BUDGET_MS = 80_000
 
 const MAX_MULTIPART_BYTES = INTERNAL_CS_ASSET_MAX_BYTES + 512 * 1024
 const REQUESTED_MODES = new Set(["auto", "fast", "deep"])
@@ -39,7 +42,7 @@ function uploadErrorResponse(error: { kind: string; maxBytes?: number; message?:
     )
   }
   if (error.kind === "storage_error") {
-    console.error("[internal-cs asset upload]", { classification: "storage_error" })
+    console.error("[internal-cs asset upload]", error.message)
     return NextResponse.json({ error: "Failed to store image" }, { status: 502 })
   }
   if (error.kind === "bad_conversation_id") {
@@ -56,21 +59,15 @@ function errorStatus(error: unknown) {
 }
 
 export async function POST(req: NextRequest, context: Context) {
-  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(REQUEST_BUDGET_MS)])
-  let admin: Awaited<ReturnType<typeof requireVerifiedAdminContext>>
-  try {
-    admin = await withinRequestBudget(() => requireVerifiedAdminContext(req, CRM_STAFF_ADMIN_API_ROLES), signal)
-  } catch {
-    return NextResponse.json({ error: "인증을 확인하지 못했습니다. 다시 시도해 주세요." }, { status: signal.aborted ? 504 : 503 })
-  }
+  const admin = await requireVerifiedAdminContext(req, CS_COPILOT_API_ROLES)
   if (admin instanceof NextResponse) return admin
 
-  const { allowed } = await withinRequestBudget(() => checkRateLimitDistributed(
-    getClientIp(req),
+  // 같은 사무실 IP 를 여럿이 나눠 쓰므로 계정 기준으로 센다. 계정 id 가 없으면 이름, 그것도 없으면 IP.
+  const { allowed } = await checkRateLimitDistributed(
+    admin.userId?.trim() || admin.name?.trim() || getClientIp(req),
     "admin-internal-cs-asset-upload",
     { windowMs: 60_000, max: 20 }
-  ), signal).catch(() => ({ allowed: false }))
-  if (signal.aborted) return NextResponse.json({ error: "요청 시간이 초과되었습니다." }, { status: 504 })
+  )
   if (!allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 })
 
   const contentLength = Number(req.headers.get("content-length") ?? 0)
@@ -78,22 +75,14 @@ export async function POST(req: NextRequest, context: Context) {
     return NextResponse.json({ error: "Upload is too large" }, { status: 413 })
   }
 
-  let id: string
-  try {
-    ;({ id } = await withinRequestBudget(() => context.params, signal))
-  } catch {
-    return NextResponse.json({ error: "요청 시간이 초과되었습니다." }, { status: 504 })
-  }
+  const { id } = await context.params
   const actor = actorName(admin)
 
   try {
-    const loaded = await withinRequestBudget(() => getInternalCsConversation(id), signal)
+    const loaded = await getInternalCsConversation(id)
     if (!loaded) return NextResponse.json({ error: "Conversation not found" }, { status: 404 })
 
-    const formData = await withinRequestBudget(() => req.formData(), signal).catch((error) => {
-      if (error instanceof RequestDeadlineError) throw error
-      return null
-    })
+    const formData = await req.formData().catch(() => null)
     if (!formData) return NextResponse.json({ error: "Invalid multipart body" }, { status: 400 })
     const fileValue = formData.get("file")
     const file = fileValue instanceof File ? fileValue : null
@@ -112,44 +101,45 @@ export async function POST(req: NextRequest, context: Context) {
       )
     }
 
-    const upload = await withinRequestBudget(() => uploadInternalCsAsset(file, { conversationId: id, signal }), signal)
+    const upload = await uploadInternalCsAsset(file, { conversationId: id })
     if (!upload.ok) return uploadErrorResponse(upload.error)
 
-    const duplicate = await withinRequestBudget(() => findInternalCsAssetByHash(id, upload.sha256), signal)
-    if (duplicate) {
-      const asset = await withinRequestBudget(() => getInternalCsAsset(duplicate.id, id), signal)
+    const duplicate = await findInternalCsAssetByHash(id, upload.sha256, { signUrls: false })
+    if (duplicate && !isInternalCsAssetStorageDeleted(duplicate)) {
+      const asset = await getInternalCsAsset(duplicate.id, id)
       return NextResponse.json({ asset: asset ?? duplicate, duplicate: true }, { status: 200 })
     }
 
-    const asset = await withinRequestBudget(() => createInternalCsAsset({
+    const asset = await createInternalCsAsset({
       conversationId: id,
       kind: "screenshot",
       source: "admin_upload",
       storagePath: upload.path,
-      originalFileName: upload.fileName,
+      originalFileName: safeInternalCsFileName(upload.fileName),
       mimeType: upload.mimeType,
       sizeBytes: upload.sizeBytes,
       sha256: upload.sha256,
       metadata: { uploadReused: upload.reused },
       actor,
-    }), signal)
-    await withinRequestBudget(() => updateInternalCsAssetAnalysis({
+    }, { signUrls: false })
+    await updateInternalCsAssetAnalysis({
       conversationId: id,
       assetId: asset.id,
       status: "analyzing",
       actor,
-    }), signal)
+    }, { signUrls: false })
 
-    const bytes = new Uint8Array(await withinRequestBudget(() => file.arrayBuffer(), signal))
-    const analysis = await withinRequestBudget(() => analyzeInternalCsImage({
+    // 비전 모델에도 EXIF·GPS 를 뺀 바이트를 보낸다(저장본과 같은 처리). 정리에 실패하면 원본을 보내지 않고 분석을 건너뛴다.
+    const rawBytes = new Uint8Array(await file.arrayBuffer())
+    const bytes = stripImageMetadata(rawBytes, upload.mimeType) ?? new Uint8Array(0)
+    const analysis = await analyzeInternalCsImage({
       bytes,
       mimeType: upload.mimeType as InternalCsVisionMimeType,
-      fileName: upload.fileName,
+      fileName: safeInternalCsFileName(upload.fileName),
       instruction,
       requestedMode: requestedMode as "auto" | "fast" | "deep",
-      signal,
-    }), signal)
-    const updated = await withinRequestBudget(() => updateInternalCsAssetAnalysis({
+    })
+    const updated = await updateInternalCsAssetAnalysis({
       conversationId: id,
       assetId: asset.id,
       status: analysis.origin === "model" ? "ready" : "failed",
@@ -163,14 +153,16 @@ export async function POST(req: NextRequest, context: Context) {
         origin: analysis.origin,
         fallbackUsed: analysis.fallbackUsed,
         attemptedModels: analysis.attemptedModels,
+        failureKinds: analysis.failureKinds,
         guardrails: analysis.guardrails,
       },
       modelProvider: analysis.model ? "google" : null,
       modelName: analysis.model,
       errorMessage: analysis.origin === "deterministic" ? "Automatic image analysis unavailable" : null,
       actor,
-    }), signal)
-    const responseAsset = await withinRequestBudget(() => getInternalCsAsset(updated?.id ?? asset.id, id), signal)
+    }, { signUrls: false })
+    // 응답에 실리는 최종 한 번만 서명 URL 을 만든다(업로드 한 건에 4~5번 만들던 것).
+    const responseAsset = await getInternalCsAsset(updated?.id ?? asset.id, id)
 
     return NextResponse.json(
       {
@@ -183,14 +175,14 @@ export async function POST(req: NextRequest, context: Context) {
       { status: 201 }
     )
   } catch (error) {
-    console.error("[internal-cs-asset]", { classification: error instanceof RequestDeadlineError ? "request_deadline" : isInternalCsChatNotReadyError(error) ? "database_not_ready" : "asset_failed" })
+    console.error(`[POST /api/admin/cs-chat/conversations/${id}/assets]`, error)
     return NextResponse.json(
       {
         error: isInternalCsChatNotReadyError(error)
           ? error.message
-          : error instanceof RequestDeadlineError ? "이미지 처리 시간이 초과되었습니다. 대화에서 저장 상태를 확인해 주세요." : "Failed to store and analyze image",
+          : "Failed to store and analyze image",
       },
-      { status: error instanceof RequestDeadlineError ? 504 : errorStatus(error) }
+      { status: errorStatus(error) }
     )
   }
 }

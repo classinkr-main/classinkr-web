@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/admin/viz"
 import { compassLeadUrl } from "@/lib/compass/normalize"
 import type { OverviewLeadMetrics } from "@/lib/admin/overview/lead-summary"
 import {
+  INTAKE_SOURCE_KIND_DOT,
   INTAKE_SOURCE_KIND_LABEL,
   INTAKE_SOURCE_KIND_ORDER,
   type IntakeFeedItem,
@@ -31,14 +32,6 @@ type SourceState = "loading" | "ready" | "error"
 const COUNT = new Intl.NumberFormat("ko-KR")
 const KST_HHMM = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Seoul" })
 
-// 유입 그룹 색점 — lib/crm/lead-attribution SOURCE_GROUP_DOT 과 같은 값(홈페이지·메타·접수·자료실·기타).
-const SOURCE_DOT: Record<IntakeSourceKind, string> = {
-  homepage: "#1D9E75",
-  ad: "#378ADD",
-  intake: "#17868F",
-  resources: "#BA7517",
-  other: "#888780",
-}
 
 export const LEADS_BOARD_HREF = "/admin/crm/customers/leads"
 const TRAFFIC_HREF = "/admin/traffic"
@@ -66,9 +59,9 @@ function Cell({ label, href, linkLabel, children }: { label: string; href: strin
 
 function BigValue({ value, unit, tone = "text-[#111110]" }: { value: string; unit: string; tone?: string }) {
   return (
-    <p className={`text-[40px] font-bold leading-none tracking-[-0.03em] tabular-nums ${tone}`}>
+    <p className={`text-[44px] font-bold leading-none tracking-[-0.035em] tabular-nums sm:text-[56px] ${tone}`}>
       {value}
-      <span className="ml-1 text-[16px] font-semibold tracking-normal">{unit}</span>
+      <span className="ml-1 text-[18px] font-semibold tracking-normal">{unit}</span>
     </p>
   )
 }
@@ -161,7 +154,7 @@ function FeedRow({ item }: { item: IntakeFeedItem }) {
         <span className="truncate text-[14px] font-semibold text-[#111110]">{who}</span>
         {detail ? <span className="truncate text-[12px] text-[#615D59] sm:text-[13px]">{detail}</span> : null}
         <span className="inline-flex items-center gap-1.5 text-[12px] text-[#31302E]">
-          <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: SOURCE_DOT[kind] }} />
+          <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: INTAKE_SOURCE_KIND_DOT[kind] }} />
           {INTAKE_SOURCE_KIND_LABEL[kind]}
         </span>
         {item.reinflow ? <span className="text-[12px] font-bold text-[#7A520F]">재유입</span> : null}
@@ -181,6 +174,46 @@ function FeedRow({ item }: { item: IntakeFeedItem }) {
   )
 }
 
+function IntakeFeed({ intake, maxItems }: { intake: LiveIntakeState; maxItems: number }) {
+  const intakeData = intake.data
+  const intakeMeasured = intakeData ? intakeData.adminMeasured || intakeData.compassMeasured : false
+  const feed = intakeData?.items.slice(0, maxItems) ?? []
+  return (
+      <div className="border-t border-[rgba(0,0,0,0.08)]">
+        <div className="flex items-center justify-between gap-3 px-5 pb-1.5 pt-3.5 sm:px-6">
+          <h3 className="text-[13px] font-bold text-[#111110]">오늘 들어온 문의</h3>
+          <span className="text-[12px] text-[#615D59]">최근순</span>
+        </div>
+        {!intakeData && !intake.error ? (
+          <div className="space-y-2 px-5 pb-4 pt-1 sm:px-6">
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+          </div>
+        ) : !intakeData || !intakeMeasured ? (
+          <p className="px-5 pb-5 pt-1 text-[13px] text-[#615D59] sm:px-6">오늘 문의 목록을 불러오지 못했습니다.</p>
+        ) : feed.length === 0 ? (
+          <p className="px-5 pb-5 pt-1 text-[13px] text-[#615D59] sm:px-6">오늘 들어온 문의가 아직 없습니다.</p>
+        ) : (
+          <ul>
+            {feed.map((item) => (
+              <FeedRow key={item.key} item={item} />
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-[rgba(0,0,0,0.08)] bg-[#FAFAF8] px-5 py-2 sm:px-6">
+          <span className="text-[12px] text-[#615D59]">
+            {intakeData && !intakeData.compassMeasured
+              ? "Compass 연결이 끊겨 어드민 리드만 셉니다 · 연결되면 자동으로 다시 셉니다"
+              : `어드민 리드 + Compass 리드 · 전화번호가 같으면 1건으로 셉니다${intakeData && intakeData.overlapCount > 0 ? ` (겹침 ${COUNT.format(intakeData.overlapCount)}건)` : ""}`}
+          </span>
+          <Link href={`${LEADS_BOARD_HREF}?sort=newest&unconfirmed=1`} className="inline-flex items-center text-[13px] font-semibold text-[#084734] hover:underline">
+            리드 목록 모두 보기 →
+          </Link>
+        </div>
+      </div>
+  )
+}
+
 export interface OverviewNowBandProps {
   visitorState: SourceState
   visitorToday: { visitors: number; homeVisitors: number } | null
@@ -191,6 +224,9 @@ export interface OverviewNowBandProps {
   onLeadRetry: () => void
   intake: LiveIntakeState
   maxItems?: number
+  /** false 면 "오늘 들어온 문의" 피드를 띠 안에 그리지 않는다 — Overview 는 직접 문의·광고 리드를 나눈 별도 칸(OverviewTodayInquiries)에 둔다. */
+  showFeed?: boolean
+  className?: string
 }
 
 export function OverviewNowBand({
@@ -202,13 +238,14 @@ export function OverviewNowBand({
   onLeadRetry,
   intake,
   maxItems = 5,
+  showFeed = true,
+  className = "mb-7",
 }: OverviewNowBandProps) {
   const intakeData = intake.data
   const intakeMeasured = intakeData ? intakeData.adminMeasured || intakeData.compassMeasured : false
   const intakePartial = intakeData ? !intakeData.adminMeasured || !intakeData.compassMeasured || intakeData.compassTruncated : false
   const breakdown = intakeData && intakeMeasured ? sourceBreakdown(intakeData) : null
   const asOf = intakeData?.windows.nowIso ?? null
-  const feed = intakeData?.items.slice(0, maxItems) ?? []
   const leadsReady = leadState === "ready" && companyMetrics != null
   const unresponded = companyMetrics?.unrespondedCount ?? 0
   const late = companyMetrics?.unresponded24hCount ?? 0
@@ -218,7 +255,7 @@ export function OverviewNowBand({
   return (
     <section
       aria-labelledby="overview-now-heading"
-      className="relative mb-7 overflow-hidden rounded-2xl border border-[rgba(0,0,0,0.08)] bg-white shadow-[rgba(0,0,0,0.04)_0px_4px_18px,rgba(0,0,0,0.027)_0px_2px_7.8px,rgba(0,0,0,0.02)_0px_0.8px_2.9px]"
+      className={`relative ${className} overflow-hidden rounded-2xl border border-[rgba(0,0,0,0.08)] bg-white shadow-[rgba(0,0,0,0.04)_0px_4px_18px,rgba(0,0,0,0.027)_0px_2px_7.8px,rgba(0,0,0,0.02)_0px_0.8px_2.9px]`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[rgba(0,0,0,0.08)] px-5 py-3 sm:px-6">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -246,7 +283,7 @@ export function OverviewNowBand({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-px bg-[rgba(0,0,0,0.08)] lg:grid-cols-4">
+      <div className="grid flex-1 grid-cols-2 gap-px bg-[rgba(0,0,0,0.08)] lg:grid-cols-4">
         <Cell label="오늘 방문" href={TRAFFIC_HREF} linkLabel="트래픽">
           {visitorState === "loading" && !visitorToday ? (
             <ValueSkeleton />
@@ -312,38 +349,7 @@ export function OverviewNowBand({
         </Cell>
       </div>
 
-      <div className="border-t border-[rgba(0,0,0,0.08)]">
-        <div className="flex items-center justify-between gap-3 px-5 pb-1.5 pt-3.5 sm:px-6">
-          <h3 className="text-[13px] font-bold text-[#111110]">오늘 들어온 문의</h3>
-          <span className="text-[12px] text-[#615D59]">최근순</span>
-        </div>
-        {!intakeData && !intake.error ? (
-          <div className="space-y-2 px-5 pb-4 pt-1 sm:px-6">
-            <Skeleton className="h-9 w-full" />
-            <Skeleton className="h-9 w-full" />
-          </div>
-        ) : !intakeData || !intakeMeasured ? (
-          <p className="px-5 pb-5 pt-1 text-[13px] text-[#615D59] sm:px-6">오늘 문의 목록을 불러오지 못했습니다.</p>
-        ) : feed.length === 0 ? (
-          <p className="px-5 pb-5 pt-1 text-[13px] text-[#615D59] sm:px-6">오늘 들어온 문의가 아직 없습니다.</p>
-        ) : (
-          <ul>
-            {feed.map((item) => (
-              <FeedRow key={item.key} item={item} />
-            ))}
-          </ul>
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-[rgba(0,0,0,0.08)] bg-[#FAFAF8] px-5 py-2 sm:px-6">
-          <span className="text-[12px] text-[#615D59]">
-            {intakeData && !intakeData.compassMeasured
-              ? "Compass 연결이 끊겨 어드민 리드만 셉니다 · 연결되면 자동으로 다시 셉니다"
-              : `어드민 리드 + Compass 리드 · 전화번호가 같으면 1건으로 셉니다${intakeData && intakeData.overlapCount > 0 ? ` (겹침 ${COUNT.format(intakeData.overlapCount)}건)` : ""}`}
-          </span>
-          <Link href={`${LEADS_BOARD_HREF}?sort=newest&unconfirmed=1`} className="inline-flex items-center text-[13px] font-semibold text-[#084734] hover:underline">
-            리드 목록 모두 보기 →
-          </Link>
-        </div>
-      </div>
+      {showFeed ? <IntakeFeed intake={intake} maxItems={maxItems} /> : null}
     </section>
   )
 }

@@ -5,7 +5,9 @@ import Link from "next/link"
 import { ArrowUpRight, RotateCw } from "lucide-react"
 import { compassLeadUrl } from "@/lib/compass/normalize"
 import type { OverviewOperationsSummary } from "@/lib/admin/overview/operations-summary"
+import type { PartnerSettlementSummary } from "@/lib/partner-settlement"
 import { SectionSkeleton } from "@/components/admin/viz"
+import { man, snapshotTime, won } from "@/components/admin/documents/partner-settlement/format"
 
 const BORDER = "border-[rgba(0,0,0,0.08)]"
 const TONES = { neutral: "text-[#615D59]", success: "text-[#084734]", warning: "text-[#A8741A]", danger: "text-[#B43E3E]" }
@@ -103,7 +105,7 @@ export function OverviewOperationsPanels({ leads, leadState, onLeadRetry, operat
         </Link>)}</div>
       </> : leadState === "loading" ? <SectionSkeleton rows={4} /> : <div role="alert" className="py-8 text-sm text-[#615D59]">리드 조회 실패 · 0건이 아닙니다.<div><Retry label="리드" onRetry={onLeadRetry} /></div></div>}
     </Panel>
-    <Panel title="데모 현황" href="https://mkt.classin.co.kr/leads" note="Compass 실제 데모 회차 · 예정은 오늘부터 30일 · 완료는 이번 달 done 기록만 집계. 날짜 추정은 별도 표시합니다.">
+    <Panel title="데모 현황" href="https://mkt.classin.co.kr/leads" note="전사 · Compass 실제 데모 회차 · 예정은 오늘부터 30일 · 완료는 이번 달 done 기록만 집계. 날짜 추정은 별도 표시합니다.">
       {loading && !operations ? <SectionSkeleton rows={3} /> : demos ? <>
         <div className="flex items-end justify-between gap-3"><p className="text-[32px] font-bold tracking-[-0.04em] tabular-nums text-[#111110]">{demos.truncated ? "≥" : ""}{demos.upcomingCount}<span className="ml-2 text-xs font-normal tracking-normal text-[#615D59]">예정 회차</span></p><span className="pb-1 text-xs text-[#615D59]">오늘 {demos.todayCount} · 7일 {demos.next7Count}</span></div>
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#615D59]"><span>월 완료 {demos.doneThisMonth}</span><span className={demos.unrecordedThisMonth ? TONES.warning : ""}>결과 미기록 {demos.unrecordedThisMonth}</span><span>노쇼 {demos.noShowThisMonth} · 취소 {demos.canceledThisMonth}</span></div>
@@ -113,7 +115,7 @@ export function OverviewOperationsPanels({ leads, leadState, onLeadRetry, operat
         {demos.truncated && <p role="status" className="mt-2 text-xs text-[#A8741A]">조회 상한에 도달해 일부 회차만 표시합니다.</p>}
       </> : <div role="status" className="py-7 text-sm text-[#615D59]">{operations?.demos.status === "forbidden" ? "CRM 읽기 권한이 필요합니다." : "데모 조회 실패 · 0건이 아닙니다."}{operations?.demos.status !== "forbidden" && <div><Retry label="데모" onRetry={onRetry} /></div>}</div>}
     </Panel>
-    <Panel title="설치·배송 예정" href="/admin/hardware#hardware-section-planned" note="재고 원본에 남은 미확정 출고 전량 · 건수는 품목 행 기준. 예정일은 원본 기록이며 설치 확정일을 뜻하지 않습니다.">
+    <Panel title="설치·배송 예정" href="/admin/hardware#hardware-section-planned" note="전사 · 재고 원본에 남은 미확정 출고 전량 · 건수는 품목 행 기준. 예정일은 원본 기록이며 설치 확정일을 뜻하지 않습니다.">
       {loading && !operations ? <SectionSkeleton rows={3} /> : installations ? <>
         <div className="flex items-end justify-between gap-3"><p className="text-[32px] font-bold tracking-[-0.04em] tabular-nums text-[#111110]">{installations.units.toLocaleString()}<span className="ml-2 text-xs font-normal tracking-normal text-[#615D59]">대 예정</span></p><span className="pb-1 text-xs text-[#615D59]">{installations.count}건 · 7일 {installations.next7Count}건</span></div>
         <p className="mt-3 text-xs text-[#A8741A]">예정일 경과 {installations.overdueCount} · 날짜 미지정 {installations.undatedCount}</p>
@@ -121,6 +123,25 @@ export function OverviewOperationsPanels({ leads, leadState, onLeadRetry, operat
           <span className="min-w-0"><span className="block truncate text-sm font-semibold text-[#111110]">{row.customer || "도착지 미정"}</span><span className="mt-0.5 block truncate text-xs text-[#615D59]">{row.product} · {row.owner || "담당 미지정"}</span></span><span className="shrink-0 text-right"><span className="block text-sm font-semibold tabular-nums text-[#111110]">{row.quantity}대</span><span className={`text-[11px] ${row.overdue ? TONES.warning : TONES.neutral}`}>{row.date ? `${row.date}${row.overdue ? " · 경과" : ""}` : "날짜 미지정"}</span></span>
         </Link>) : <p className="py-6 text-sm text-[#615D59]">미확정 출고 예정이 없습니다.</p>}</div>
       </> : <div role="status" className="py-7 text-sm text-[#615D59]">설치·배송 조회 실패 · 0건이 아닙니다.<div><Retry label="설치·배송" onRetry={onRetry} /></div></div>}
+    </Panel>
+  </div>
+}
+
+/** 쿼드러닝 계정 잔액 — 정산 스냅샷 기준. 스냅샷이 없거나 권한이 없으면 부르는 쪽이 그리지 않는다. */
+export function OverviewPartnerSettlement({ summary }: { summary: PartnerSettlementSummary }) {
+  const rows: Array<[string, number]> = [
+    ["청구", summary.billed],
+    ["− 쿼드 이체", summary.transfers],
+    ["− 고객 카드", summary.card],
+    ...(summary.ledger ? [["− 장부 기준", summary.ledger] as [string, number]] : []),
+  ]
+  return <div className="mb-10 grid gap-5 xl:grid-cols-3">
+    <Panel title="쿼드러닝 정산 잔액" href="/admin/quotes?tab=receivables" note={`스냅샷 ${snapshotTime(summary.generatedAt)} · 양수는 쿼드러닝이 더 보내야 할 돈입니다.`}>
+      <p className="text-[32px] font-bold tracking-[-0.04em] tabular-nums text-[#111110]">{man(summary.balance)}<span className="ml-2 text-xs font-normal tracking-normal text-[#615D59]">원</span></p>
+      <dl className="mt-4 space-y-1.5 text-xs text-[#615D59]">
+        {rows.map(([label, value]) => <div key={label} className="flex justify-between gap-3"><dt>{label}</dt><dd className="tabular-nums text-[#111110]">{won(value)}</dd></div>)}
+        <div className={`flex justify-between gap-3 border-t ${BORDER} pt-1.5 font-semibold text-[#111110]`}><dt>= 잔액</dt><dd className="tabular-nums">{won(summary.balance)}</dd></div>
+      </dl>
     </Panel>
   </div>
 }

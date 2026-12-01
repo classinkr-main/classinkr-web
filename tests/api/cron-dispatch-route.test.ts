@@ -10,7 +10,6 @@ async function loadRoute(
     settingsError?: Error
     hardwareReport?: Record<string, unknown> | Error
     compassReport?: Record<string, unknown> | Error
-    trafficError?: Error
   } = {}
 ) {
   vi.resetModules()
@@ -94,15 +93,13 @@ async function loadRoute(
         }),
   }))
 
-  const refreshPublicPageRequests = vi.fn(async () => {
-    if (options.trafficError) throw options.trafficError
-    return { status: "updated", generatedAt: "2026-11-24T02:00:00.000Z" }
-  })
-  vi.doMock("@/lib/admin/public-page-requests", () => ({ refreshPublicPageRequests }))
+  const purgeExpiredRequestCaptures = vi.fn().mockResolvedValue(2)
+  vi.doMock("@/lib/repositories/admin-requests", () => ({ purgeExpiredRequestCaptures }))
 
   const { GET } = await import("@/app/api/cron/dispatch/[slot]/route")
   return {
     GET,
+    purgeExpiredRequestCaptures,
     sendLeadMorningBrief,
     previewLeadMorningBrief,
     runCrmSegmentDaily,
@@ -110,7 +107,6 @@ async function loadRoute(
     runHardwareProcessAlerts,
     hardwareModuleLoaded,
     reconcileCompassLeadPush,
-    refreshPublicPageRequests,
   }
 }
 
@@ -152,6 +148,23 @@ describe("시간 슬롯 크론 디스패처", () => {
 
     expect(response.status).toBe(401)
     expect(sendLeadMorningBrief).not.toHaveBeenCalled()
+  })
+
+  it("expires request captures only in the designated production slot", async () => {
+    process.env.CRON_SECRET = "test-cron-secret"
+    vi.stubEnv("VERCEL_ENV", "preview")
+    const { GET, purgeExpiredRequestCaptures } = await loadRoute()
+    await GET(request("03"), context("03"))
+    vi.stubEnv("VERCEL_ENV", "production")
+    await GET(request("04"), context("04"))
+    const dryRun = new NextRequest("https://classin.co.kr/api/cron/dispatch/03?dryRun=true", {
+      headers: { authorization: "Bearer test-cron-secret" },
+    })
+    await GET(dryRun, context("03"))
+    expect(purgeExpiredRequestCaptures).not.toHaveBeenCalled()
+    const response = await GET(request("03"), context("03"))
+    expect(await response.json()).toMatchObject({ requestCaptureCleanup: { status: "ok", purged: 2 } })
+    expect(purgeExpiredRequestCaptures).toHaveBeenCalledOnce()
   })
 
   it("슬롯이 0-23 밖이면 400", async () => {
@@ -208,43 +221,6 @@ describe("시간 슬롯 크론 디스패처", () => {
     expect(await response.json()).toMatchObject({ dryRun: true, ran: [], preview: { maxDeliveries: 1 } })
     expect(previewLeadMorningBrief).toHaveBeenCalledOnce()
     expect(sendLeadMorningBrief).not.toHaveBeenCalled()
-  })
-
-  it("refreshes the public traffic snapshot in production for each hourly slot", async () => {
-    vi.stubEnv("VERCEL_ENV", "production")
-    process.env.CRON_SECRET = "test-cron-secret"
-    const { GET, refreshPublicPageRequests } = await loadRoute()
-
-    const response = await GET(request("05"), context("05"))
-
-    expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({ publicPageRequests: { status: "updated" } })
-    expect(refreshPublicPageRequests).toHaveBeenCalledOnce()
-  })
-
-  it("skips traffic writes during a production dry run and in preview", async () => {
-    vi.stubEnv("VERCEL_ENV", "production")
-    process.env.CRON_SECRET = "test-cron-secret"
-    const { GET, refreshPublicPageRequests } = await loadRoute()
-
-    const dryRun = await GET(request("05?dryRun=true"), context("05"))
-    expect(await dryRun.json()).toMatchObject({ publicPageRequests: { status: "skipped", reason: "dry_run" } })
-    vi.stubEnv("VERCEL_ENV", "preview")
-    const preview = await GET(request("05"), context("05"))
-    expect(await preview.json()).toMatchObject({ publicPageRequests: { status: "skipped", reason: "non_production" } })
-    expect(refreshPublicPageRequests).not.toHaveBeenCalled()
-  })
-
-  it("reports a traffic refresh failure without preventing the scheduled report", async () => {
-    vi.stubEnv("VERCEL_ENV", "production")
-    process.env.CRON_SECRET = "test-cron-secret"
-    const { GET, sendLeadMorningBrief } = await loadRoute(undefined, undefined, { trafficError: new Error("provider failure") })
-
-    const response = await GET(request("02"), context("02"))
-
-    expect(response.status).toBe(500)
-    expect(await response.json()).toMatchObject({ publicPageRequests: { status: "failed" } })
-    expect(sendLeadMorningBrief).toHaveBeenCalledOnce()
   })
 
   // 한 잡이 죽어도 같은 슬롯의 다른 잡과 크론 자체를 끌고 내려가면 안 된다.
@@ -390,7 +366,7 @@ describe("고정 슬롯 잡 — 저장 세그먼트 매일 평가·자동 태그
     const response = await GET(request("02"), context("02"))
 
     expect(response.status).toBe(503)
-    expect(await response.json()).toMatchObject({
+    expect(await response.json()).toEqual({
       ok: false,
       error: "Notification settings unavailable.",
       compassLeadReconcile: expect.objectContaining({ job: "compassLeadReconcile" }),
@@ -429,7 +405,6 @@ describe("고정 슬롯 잡 — 저장 세그먼트 매일 평가·자동 태그
       ok: false,
       error: "Report preview unavailable.",
       compassLeadReconcile: expect.objectContaining({ job: "compassLeadReconcile", status: "preview" }),
-      publicPageRequests: { status: "skipped", reason: "dry_run" },
     })
     expect(otherSlot.runCrmSegmentDaily).not.toHaveBeenCalled()
   })

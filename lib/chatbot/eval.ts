@@ -15,8 +15,9 @@ import "server-only"
 import fs from "node:fs"
 import path from "node:path"
 
-import { getVertexGenerateRequest } from "@/lib/server/vertex-ai"
+import { resolveModelChain } from "./llm"
 import { evaluateChatbotQuery, listChatbotRegressionEvalCases } from "./service"
+import { getGroundingText } from "./source-grounding"
 
 const ANSWER_MODES = new Set(["direct_answer", "doc_suggestion"])
 const DEFAULT_JUDGE_MODEL = "gemini-3.5-flash"
@@ -128,13 +129,9 @@ function getGeminiApiKey() {
   return process.env.GEMINI_API_KEY?.trim() || null
 }
 
-function hasJudgeProvider() {
-  const provider = process.env.CHATBOT_EVAL_GENERATION_PROVIDER?.trim() || "gemini"
-  return provider !== "gemini" || Boolean(getGeminiApiKey())
-}
-
 function getJudgeModel() {
-  return process.env.GEMINI_FAST_MODEL?.trim() || DEFAULT_JUDGE_MODEL
+  // 답변 생성과 같은 해석을 쓴다. env 에 종료된 모델명이 남아 있어도 심판 호출이 404 로 통째로 빠지지 않는다.
+  return resolveModelChain("basic")[0] ?? DEFAULT_JUDGE_MODEL
 }
 
 function boundedIntegerEnv(name: string, fallback: number, min: number, max: number) {
@@ -229,7 +226,8 @@ async function judge(
   sources: { title: string; excerpt: string }[],
   deadline: number
 ): Promise<Judgement | null> {
-  if (!hasJudgeProvider()) return null
+  const apiKey = getGeminiApiKey()
+  if (!apiKey) return null
 
   const context = sources
     .map((source, index) => `[${index + 1}] ${source.title}: ${source.excerpt}`)
@@ -275,27 +273,15 @@ async function judge(
 
     const controller = new AbortController()
     const res = await withTimeoutValue(
-      (async () => {
-        const provider = process.env.CHATBOT_EVAL_GENERATION_PROVIDER?.trim() || "gemini"
-        let request: { url: string; headers: Record<string, string> }
-        if (provider === "vertex") {
-          request = await getVertexGenerateRequest(getJudgeModel(), false, controller.signal)
-        } else if (provider === "gemini") {
-          request = {
-            url: `https://generativelanguage.googleapis.com/v1beta/models/${getJudgeModel()}:generateContent?key=${getGeminiApiKey()}`,
-            headers: { "Content-Type": "application/json" },
-          }
-        } else {
-          throw new Error("Unknown chatbot evaluation provider")
-        }
-        if (controller.signal.aborted) return null
-        return fetch(request.url, {
+      fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${getJudgeModel()}:generateContent?key=${apiKey}`,
+        {
           method: "POST",
-          headers: request.headers,
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
           signal: controller.signal,
-        })
-      })(),
+        }
+      ),
       Math.min(getJudgeTimeoutMs(), remainingMs),
       () => null,
       () => controller.abort()
@@ -369,7 +355,8 @@ async function evaluateGoldenCase(
     judgement = await judge(
       testCase.question,
       result.answer,
-      result.sources.map((source) => ({ title: source.title, excerpt: source.excerpt })),
+      // 모델이 실제로 받은 근거(문서 본문)로 채점한다. 220자 요약만 보여 주면 본문에 있는 내용까지 환각으로 센다.
+      result.sources.map((source) => ({ title: source.title, excerpt: getGroundingText(source) ?? source.excerpt })),
       deadline
     )
     if (judgement) {
@@ -459,7 +446,7 @@ export async function runGoldenEval(
 ): Promise<GoldenEvalReport> {
   const startedAt = Date.now()
   const deadline = startedAt + getEvalTimeoutMs()
-  const useJudge = options.judge !== false && hasJudgeProvider()
+  const useJudge = options.judge !== false && Boolean(getGeminiApiKey())
   const allCases = loadGoldenCases()
   let regressionCasesTimedOut = false
   const dbCases = await withTimeoutValue(

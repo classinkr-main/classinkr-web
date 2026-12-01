@@ -8,6 +8,7 @@ import { KPI_METRICS, type KpiBlocks, type KpiMetric, type KpiPair, type KpiRow 
 import { normalizeBranchMemberName } from "@/lib/branch/member-names"
 import type { BranchRevDeal } from "@/lib/repositories/branch-deals"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
+import { shareInFlightByArgs } from "@/lib/server/share-in-flight"
 
 export const SALES_LEDGER_IMPORTS_CACHE_TAG = "sales-ledger-imports"
 
@@ -50,7 +51,7 @@ interface KpiDbRow {
   metrics: Record<string, unknown> | null
 }
 
-interface RevLineDbRow {
+export interface RevLineDbRow {
   id: string
   source_row: number
   source_record_key: string
@@ -71,7 +72,7 @@ interface RevLineDbRow {
   created_at: string
 }
 
-interface RevPeriodEntryDbRow {
+export interface RevPeriodEntryDbRow {
   rev_line_id: string
   period_month: string
   amount: number | string
@@ -297,14 +298,20 @@ export async function readDshFromActiveImport(fiscalYear: number, knownRunId?: s
   return readCachedDshContentForImportRun(importRunId)
 }
 
-const REV_LINE_COLUMNS =
+// 임포트 줄·월 엔트리 select 열 — 대조 스크립트(lib/branch/reconcile/read-sources.ts)의 캐시 없는 읽기도 같은 열을 쓴다.
+export const REV_LINE_COLUMNS =
   "id,source_row,source_record_key,account_name,branch_contact,location,scale,importance,team,manager,status,deal_type,product,first_payment,remark,total_amount,raw,created_at"
-const REV_PERIOD_ENTRY_COLUMNS = "rev_line_id,period_month,amount,confidence,source_week"
+export const REV_PERIOD_ENTRY_COLUMNS = "rev_line_id,period_month,amount,confidence,source_week"
 
 // 임포트 라인 1건 + 그 라인의 월별 엔트리를 BranchRevDeal(시트 미러 shape)로 복원한다.
 // 전량 읽기(readRevDealsForImportRun)와 단건 상세(readRevDealFromActiveImportById)가 같은
 // 함수를 거쳐야 두 경로의 응답 shape·확도 의미가 갈라지지 않는다.
-function mapRevLineToDeal(line: RevLineDbRow, entries: RevPeriodEntryDbRow[]): BranchRevDeal {
+//
+// 확도 없는 줄(엔트리가 전부 format_unavailable — v3 캡처의 무색상 행, CSV 임포트)은 색 맵을 하나도 만들지 않는다.
+// 그래야 캐논이 미러 행과 똑같이 "색 데이터 없음"으로 보고 읽는 시점의 KST 영업월로 무색상 폴백을 판정한다
+// (F-09 — 예전에는 monthly_red=false 키를 만들어 폴백이 꺼지고, 캡처한 달 기준으로 굳은 확정/예상만 남았다).
+// 빨간 예정 칸(line.raw.pendingCells)은 raw 에 그대로 남아 캐논이 읽을 때 확정으로 올린다(F-08).
+export function mapRevLineToDeal(line: RevLineDbRow, entries: RevPeriodEntryDbRow[]): BranchRevDeal {
   const monthlyPayments: Record<string, number> = {}
   const monthlyConfirmed: Record<string, number> = {}
   const monthlyHighConfidence: Record<string, number> = {}
@@ -329,7 +336,8 @@ function mapRevLineToDeal(line: RevLineDbRow, entries: RevPeriodEntryDbRow[]): B
     } else if (entry.confidence === "high_confidence") {
       addToNumberMap(monthlyHighConfidence, entry.period_month, amount)
       if (monthlyRed[entry.period_month] !== true) monthlyRed[entry.period_month] = false
-    } else if (entry.confidence === "expected" || entry.confidence === "format_unavailable" || hasExplicitConfidence) {
+    } else if (hasExplicitConfidence) {
+      // 예상 엔트리(또는 확도 있는 줄에 섞인 format_unavailable)는 "색 데이터 있음, 이 달은 확정 아님"이다.
       if (monthlyRed[entry.period_month] !== true) monthlyRed[entry.period_month] = false
     }
   }
@@ -369,6 +377,19 @@ function mapRevLineToDeal(line: RevLineDbRow, entries: RevPeriodEntryDbRow[]): B
 
 async function readRevDealsForImportRun(importRunId: string, team: string): Promise<BranchRevDeal[] | null> {
   const supabase = createSupabaseAdminClient()
+  // 엔트리 조회는 importRunId 만 필요하므로 라인 조회와 동시에 시작한다. 판정 순서는 그대로
+  // (라인 오류 → 라인 0건 → 엔트리 오류)이며, 라인 단계에서 일찍 반환/throw 해도 엔트리 promise 의
+  // reject 가 unhandled 로 새지 않게 noop catch 를 붙여 둔다(정상 경로에선 아래에서 그대로 await).
+  const entriesRead = fetchAllRows<RevPeriodEntryDbRow>((from, to) =>
+    supabase
+      .from("branch_rev_period_entries")
+      .select(REV_PERIOD_ENTRY_COLUMNS)
+      .eq("import_run_id", importRunId)
+      .order("id")
+      .range(from, to),
+  )
+  entriesRead.catch(() => {})
+
   const { rows: lines, error: lineError } = await fetchAllRows<RevLineDbRow>((from, to) => {
     let lineQuery = supabase
       .from("branch_rev_lines")
@@ -384,14 +405,7 @@ async function readRevDealsForImportRun(importRunId: string, team: string): Prom
 
   if (lines.length === 0) return null
 
-  const { rows: entryData, error: entryError } = await fetchAllRows<RevPeriodEntryDbRow>((from, to) =>
-    supabase
-      .from("branch_rev_period_entries")
-      .select(REV_PERIOD_ENTRY_COLUMNS)
-      .eq("import_run_id", importRunId)
-      .order("id")
-      .range(from, to),
-  )
+  const { rows: entryData, error: entryError } = await entriesRead
 
   if (entryError) {
     if (isMissingSalesLedgerImportTableError(entryError)) return null
@@ -414,7 +428,8 @@ async function readRevDealsForImportRun(importRunId: string, team: string): Prom
 // 자연히 갈리고, 캡처/활성화 경로의 revalidateTag(SALES_LEDGER_IMPORTS_CACHE_TAG)
 // (activateRevImportRun에서 호출)가 태그로도 즉시 무효화한다.
 const readCachedRevDealsForImportRun = unstable_cache(
-  async (importRunId: string, team: string) => readRevDealsForImportRun(importRunId, team),
+  // 같은 인스턴스의 동시 미스·재검증은 shareInFlightByArgs 로 한 번만 읽는다(unstable_cache 는 인스턴스 안 동시 호출을 합치지 않는다).
+  shareInFlightByArgs("sales-ledger-rev-import-run", readRevDealsForImportRun),
   ["sales-ledger-rev-import-run"],
   { revalidate: 300, tags: [SALES_LEDGER_IMPORTS_CACHE_TAG] },
 )

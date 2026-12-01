@@ -30,6 +30,7 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url)
   const team = readTeamParam(url); if (team instanceof NextResponse) return team
   const period = readPeriodParam(url); if (period instanceof NextResponse) return period
+  // 기준일은 KST 영업일(resolvePeriodDate) — 캐시 키는 그 영업월이라 페이지 프리페치와 같은 엔트리를 쓴다(F-50).
   const periodDate = period ? resolvePeriodDate(period, url.searchParams.get("month"), new Date()) : null
   if (period && !periodDate) return NextResponse.json({ error: "Invalid month query" }, { status: 400 })
   try {
@@ -41,6 +42,8 @@ export async function GET(req: NextRequest) {
       periodDate,
       manager: await branchManagerFromRequest(url, req),
       region: url.searchParams.get("region") ?? undefined,
+      // ledger=1 — 시트 행 + 장부 항목(D1, R-01). KR Team 화면이 붙인다. 장부 워크벤치는 붙이지 않는다(화면에서 직접 얹는다).
+      withLedger: url.searchParams.get("ledger") === "1",
     })
     return adminCachedJson({ rows })
   } catch (e) {
