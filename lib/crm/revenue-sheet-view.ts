@@ -9,6 +9,8 @@ import type {
   RevenueSheetLinkStatus,
 } from "@/lib/admin-crm-revenue-sheet-types"
 import type { DelimitedCell } from "@/lib/export/delimited"
+import { getBusinessDateParts } from "@/lib/business-time"
+import { resolveRevSheetLock, revSheetLockNotice, type RevSheetLockView } from "@/lib/branch/rev-sheet-lock"
 
 export type RevenueSheetStatusFilter = "all" | "review" | "confirmed" | "candidate" | "stale" | "rejected" | "unmatched"
 
@@ -162,7 +164,19 @@ export function buildRevenueSheetCsvRows(rows: ReadonlyArray<AdminCrmRevenueShee
 // 사이가 16시간이라, 여유를 둔 26시간을 넘기면 "하루치 크론이 모두 실패했다"는 뜻 — 기준 시각을 경고 톤으로 보인다.
 export const REVENUE_SHEET_STALE_AFTER_MS = 26 * 60 * 60 * 1000
 
-export function isRevenueSheetSyncStale(latestSyncedAt: string | null | undefined, now: number): boolean {
+/**
+ * 시트 고정(lib/branch/rev-sheet-lock.ts) 중이면 기준 줄에 보일 문구, 아니면 null(R-10). 워크스페이스는 60초 캐시라
+ * 응답의 active 대신 화면의 now(KST 날짜)로 다시 판정한다 — 자정 직전에 만든 응답도 0시부터 고정으로 읽힌다.
+ */
+export function revenueSheetFrozenNotice(lock: RevSheetLockView | null | undefined, now: number): string | null {
+  if (!lock) return null
+  const resolved = resolveRevSheetLock(lock.lockedAt, getBusinessDateParts(new Date(now)).date)
+  return resolved.state === "active" ? revSheetLockNotice(lock.lockedAt) : null
+}
+
+// 고정 중에는 REV 를 일부러 다시 읽지 않는다 — 오래됨이 아니다(SyncStatusBar 의 frozenLabel 과 같은 규칙).
+export function isRevenueSheetSyncStale(latestSyncedAt: string | null | undefined, now: number, lock?: RevSheetLockView | null): boolean {
+  if (revenueSheetFrozenNotice(lock, now)) return false
   if (!latestSyncedAt) return true
   const synced = Date.parse(latestSyncedAt)
   if (!Number.isFinite(synced)) return true

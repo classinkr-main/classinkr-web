@@ -1,3 +1,5 @@
+import type { RevSheetLockView } from "@/lib/branch/rev-sheet-lock"
+
 export type RevenueSheetLinkStatus = "candidate" | "confirmed" | "rejected" | "stale" | null
 
 export interface AdminCrmRevenueSheetRow {
@@ -119,4 +121,6 @@ export interface AdminCrmRevenueSheetWorkspace {
   compass: AdminCrmRevenueSheetCompassCompare
   manualLedgerGap: AdminCrmRevenueSheetManualLedgerGap
   warnings: string[]
+  /** 시트 고정 상태(scheduled·active, 없으면 null) — 화면이 오래됨 경고 대신 고정 문구를 보인다(R-10). 옛 캐시 응답에는 없다. */
+  revSheetLock?: RevSheetLockView | null
 }

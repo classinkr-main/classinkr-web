@@ -39,6 +39,7 @@ import {
   buildRevenueSheetCsvRows,
   formatPendingTransition,
   isRevenueSheetSyncStale,
+  revenueSheetFrozenNotice,
   parseRevenueSheetUrlState,
   recountRevenueSheetLinkSummary,
   serializeRevenueSheetUrlState,
@@ -653,15 +654,16 @@ export default function AdminCrmRevenueSheetPage() {
           </p>
           {/* 기준 시각(S-6) — 이 화면의 모든 숫자는 REV 시트 동기화본 기준이다. 크론은 하루 3번이라 26시간을
               넘기면 "하루치 크론이 모두 실패했다"는 뜻 — 경고 톤으로 보인다(행마다 반복되던 동기화 시각의 요약). */}
+          {/* 시트 고정(12/1) 중에는 REV 를 일부러 다시 읽지 않는다 — 오래됨 경고 대신 고정 문구(R-10). */}
           {data ? (
             <p
               className={`mt-1.5 text-[12px] ${
-                isRevenueSheetSyncStale(data.summary.latestSyncedAt, now) ? "font-semibold text-amber-800" : "text-[#1a1a1a]/45"
+                isRevenueSheetSyncStale(data.summary.latestSyncedAt, now, data.revSheetLock) ? "font-semibold text-amber-800" : "text-[#1a1a1a]/45"
               }`}
               title={`시트 동기화 ${formatDate(data.summary.latestSyncedAt)} · 화면 생성 ${formatDate(data.generatedAt)}`}
             >
-              시트 동기화 {formatRelative(data.summary.latestSyncedAt, now)} 기준
-              {isRevenueSheetSyncStale(data.summary.latestSyncedAt, now)
+              {revenueSheetFrozenNotice(data.revSheetLock, now) ?? `시트 동기화 ${formatRelative(data.summary.latestSyncedAt, now)} 기준`}
+              {isRevenueSheetSyncStale(data.summary.latestSyncedAt, now, data.revSheetLock)
                 ? " — 하루 넘게 동기화되지 않았습니다. 장부 상단 상태 줄에서 동기화 실패 사유를 확인하세요."
                 : null}
             </p>
