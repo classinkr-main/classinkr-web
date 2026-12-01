@@ -5,7 +5,7 @@ import { createHash } from "node:crypto"
 import { revalidateTag, unstable_cache } from "next/cache"
 
 import { normalizedAccountKey } from "@/lib/branch/account-key"
-import { dealHasColorData, readRevMonthWeekMismatch, splitMonthConfidence } from "@/lib/branch/computations/rev-confirmed"
+import { dealHasColorData, readRevMonthWeekMismatch, readRevPendingCells, splitMonthConfidence } from "@/lib/branch/computations/rev-confirmed"
 import { businessFy } from "@/lib/branch/fiscal"
 import { describeSyncRuntime } from "@/lib/branch/sync/write-guard"
 import { listBranchRevDealsFresh, type BranchRevDeal } from "@/lib/repositories/branch-deals"
@@ -34,10 +34,12 @@ const INSERT_CHUNK = 400
 //     무색상 폴백을 판정한다(v2 는 캡처한 달 기준 확정/예상을 굳혀 미러 경로와 달이 바뀌면 어긋났다).
 //   - 빨간 예정 칸은 캡처 시점에 확정으로 올리지 않는다(raw.pendingCells 가 줄에 남아 읽을 때 올린다).
 //   - checksum 이 파싱 날짜·캡처 달에 따라 바뀌지 않는다(revImportChecksum) — 얼린 시트를 다시 읽으면 dedupe 된다.
+// v4(2026-12-01, R-31): 빨간 예정 칸(raw.pendingCells)이 있는 달은 파서 맵을 자르지 않고 그대로 남긴다 — v3 는 확정을
+//   순액으로 잘라 둔 뒤 읽을 때 예정 칸을 또 더해 뒤 주차 환불을 두 번 뺐다. v3 run 을 같은 checksum 으로 재사용하지 않는다.
 //
 // 이 라벨 이전에 만들어진 run 은 전부 컬럼 기본값 'sales-ledger-import-v1'(v2 데이터로 캡처했어도)이라
 // captureVersionRank 가 1 로 읽는다 — 하위 호환: 그 run 위로는 언제나 활성화할 수 있다.
-export const REV_IMPORT_CAPTURE_VERSION = "rev-native:v3"
+export const REV_IMPORT_CAPTURE_VERSION = "rev-native:v4"
 
 /**
  * 캡처 버전 라벨의 순위. "rev-native:v2" → 2, 컬럼 기본값 "sales-ledger-import-v1" → 1,
@@ -178,6 +180,9 @@ export interface RevImportEntryDraft {
  *    캐논이 그때의 KST 영업월로 무색상 폴백을 판정한다(sales-ledger-imports.ts mapRevLineToDeal).
  *  - 색 있는 행: 캐논 분해(확정맵 → red-불리언 전액)를 쓰되 빨간 예정 칸(raw.pendingCells)은 넘기지 않는다 —
  *    예정은 예정으로 남기고, 줄 raw 에 남은 pendingCells 를 읽을 때 캐논이 올린다. 월≠주 합 표시는 넘긴다.
+ *  - 빨간 예정 칸이 있는 달: 파서 맵(확정 · 고확도)을 부호 그대로, 자르지 않고 남기고 나머지를 예정으로 둔다 —
+ *    mapRevLineToDeal 이 미러와 같은 맵을 복원하고 읽는 시점 캐논이 한 번만 자른다(R-31: 여기서 확정을 순액으로 자르면
+ *    읽을 때 예정 칸이 또 더해져 뒤 주차 환불이 두 번 빠진다).
  *  - 환불·순액 0 상계의 색별 금액은 순액보다 클 수 있다. 양수로 다시 클램프하지 않는다.
  */
 export function revImportEntriesForDeal(deal: BranchRevDeal): RevImportEntryDraft[] {
@@ -190,11 +195,21 @@ export function revImportEntriesForDeal(deal: BranchRevDeal): RevImportEntryDraf
     monthly_high_conf: deal.monthly_high_conf,
     ...(mismatch ? { raw: { monthWeekMismatch: mismatch } } : {}),
   }
+  const pendingCells = readRevPendingCells(deal.raw)
   for (const [month, rawAmount] of Object.entries(deal.monthly_payments ?? {})) {
     if (!FISCAL_MONTH_RE.test(month)) continue
     const amount = toNumber(rawAmount)
     if (!hasColor) {
       entries.push({ period_month: month, amount, confidence: "format_unavailable" })
+      continue
+    }
+    if (pendingCells?.[month]) {
+      const confirmed = toNumber(deal.monthly_confirmed?.[month] ?? 0)
+      const highRaw = deal.monthly_high_conf?.[month]
+      const high = highRaw == null ? 0 : toNumber(highRaw)
+      entries.push({ period_month: month, amount: confirmed, confidence: "confirmed" })
+      if (highRaw != null) entries.push({ period_month: month, amount: high, confidence: "high_confidence" })
+      if (amount - confirmed - high !== 0) entries.push({ period_month: month, amount: amount - confirmed - high, confidence: "expected" })
       continue
     }
     // 금액맵만 보면 색 금액 도입 전 동기화분(red=true, 맵 비어 있음)의 확정이 expected로 강등되므로 캐논을 쓴다.

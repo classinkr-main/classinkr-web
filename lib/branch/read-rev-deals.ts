@@ -59,7 +59,12 @@ export async function readRevDealsPreferActiveWithSource(
 // 임포트 모드에서 전부 404였고(2026-10-28 감사), 화면 문구("재동기화로 원천이 바뀌었을 수 있어요")는
 // 일시 경합으로 오인하게 했다. 먼저 미러 id, 없으면 활성 run의 라인 id로 푼다 — 둘 다 UUID라
 // 충돌하지 않고, 응답 shape(BranchRevDeal)는 양쪽이 같다.
+// 장부 딜('ledger-…'·'draft-…', lib/branch/ledger-overlay.ts)은 UUID 가 아니다 — 그대로 .eq("id") 에 넣으면 Postgres 22P02 로 500 이다.
+// 두 원천 모두 UUID 라 UUID 가 아니면 찾을 것이 없다(404).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export async function readRevDealById(id: string): Promise<BranchRevDeal | null> {
+  if (!UUID_RE.test(id)) return null
   const mirror = await getBranchRevDeal(id)
   if (mirror) return mirror
   return readRevDealFromActiveImportById(id)

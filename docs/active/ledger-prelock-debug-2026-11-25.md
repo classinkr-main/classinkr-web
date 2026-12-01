@@ -91,7 +91,7 @@
 
 | id | 심각도 | 내용 |
 |---|---|---|
-| R-01 | blocker | KR Team surfaces still read sheet-only /api/admin/branch/pipeline rows: the goal chart, week chart, hero 'remaining 고확도', HQ weekly report 本月收款 and the pipeline table, kanban and action board never include ledger entries. After 12/1 they show only the snapshot, while the hero 확정 next to them is D1 (F-01 only partly fixed) |
+| R-01 | blocker | KR Team surfaces still read sheet-only /api/admin/branch/pipeline rows: the goal chart, week chart, hero 'remaining 고확도', HQ weekly report 本月收款 and the pipeline table, kanban and action board never include ledger entries. After 12/1 they show only the snapshot, while the hero 확정 next to them is D1 (F-01 only partly fixed) **→ 고침**(7926a8ba): `/api/admin/branch/pipeline?ledger=1` 이 readLedgerRevenueDeals(D1)로 행을 만든다(별도 캐시 `branch-pipeline-rows-ledger-v1`). KR Team 다섯 소비처가 붙이고, 장부 워크벤치는 화면 오버레이라 시트만 그대로 |
 | R-02 | important | Ledger head tiles (확정 매출 / 장부 가감 / Gap / 달성률 / 전기 대비) are not refetched after apply or reverse. They disagree with the sheet, sum row and board on the same screen until a manual refresh |
 | R-03 | important | REV rail customer detail: '실적 합계' and the '구성 행' amounts use the stale row.revenue. A corrected month is counted twice (sheet pre-correction 확정 + correction), and 예정/고확도 ledger entries are counted as 실적 |
 | R-04 | minor | Opening a corrected row in the rail pre-fills the amount with the pre-correction sheet value (deals/[id] is sheet-only). Re-saving silently reverts the correction |
@@ -99,13 +99,13 @@
 | R-06 | minor | Server tiles and monthly_series use the raw canon (confirmedMonthAmount). The screen, goal chart and DSH 실적 use ledgerMonthBucket, which folds a negative 예정 out of 확정. Mixed-sign months give different 확정 |
 | R-07 | important | Team-filtered view: when a correction's team differs from its (re-synced) sheet row's team, the server tile and the client table disagree |
 | R-08 | minor | Rail copy for ledger rows says corrections are not in 확정 매출 and new rows are '별도 합산' — the opposite of D1 |
-| R-09 | important | Insights cron stops running from the lock day: its gate only accepts sync runs recorded as 'all' or 'rev' |
-| R-10 | important | CRM 매출시트 shows an amber 'not synced for over a day' warning on every day of the lock (no lock awareness; the frozenLabel plumbing is never used) |
-| R-11 | important | Ledger status rail shows a permanent '정합 이슈' (DQ-10 '재동기화 확인') from the lock day, because the frozen mirror is compared with a live parse at today's date |
+| R-09 | important | Insights cron stops running from the lock day: its gate only accepts sync runs recorded as 'all' or 'rev' **→ 고침**(9e51c148): 게이트가 all · rev · dsh · dsh+hw 를 받는다(HW 단독 · insights 는 계속 거절) |
+| R-10 | important | CRM 매출시트 shows an amber 'not synced for over a day' warning on every day of the lock (no lock awareness; the frozenLabel plumbing is never used) **→ 고침**(5b72daaf): 워크스페이스에 revSheetLock 을 싣고 화면이 KST now 로 다시 판정 — 고정 중에는 경고 대신 '시트는 12월 1일 기준으로 고정' 문구 |
+| R-11 | important | Ledger status rail shows a permanent '정합 이슈' (DQ-10 '재동기화 확인') from the lock day, because the frozen mirror is compared with a live parse at today's date **→ 고침**(6757d444): 고정 중에는 라이브 REV 를 읽지 않고 DQ-10 을 건너뛴다(checkSources.revColors = frozen) |
 | R-12 | minor | An open ledger tab never picks up the lock at midnight: lock state is read only from the drafts GET at mount |
-| R-13 | minor | scripts/run-branch-sync.ts bypasses the lock: it re-reads REV, replaces the mirror without font colours and records source 'all' |
-| R-14 | blocker | A week-cell commit drops the confidence of the row's other sheet weeks, so applying a forecast week turns the month's 확정 into 예정 (screen tiles, server D1 totals and post-lock DSH 실적) |
-| R-15 | blocker | Empty week cells of an applied ledger row's own month are editable: on a manual-new row the commit re-sends the entry's weeks as a new-row draft and double counts; on a correction row it makes a draft the server always refuses |
+| R-13 | minor | scripts/run-branch-sync.ts bypasses the lock: it re-reads REV, replaces the mirror without font colours and records source 'all' **→ 고침(12-01): 스크립트도 planSyncParts 로 판정 — 고정 중 REV 건너뜀, --rev-snapshot-reread 때만 읽음** |
+| R-14 | blocker | A week-cell commit drops the confidence of the row's other sheet weeks, so applying a forecast week turns the month's 확정 into 예정 (screen tiles, server D1 totals and post-lock DSH 실적) — **고침**(2026-12-01, 2a15cdcb): mergeWeekCellCommit 이 나머지 시트 주차 확도를 화면 칸과 같은 판정(weekCellConfidences)으로 잇는다 · `tests/branch/rev-matrix-week-commit-sheet-confidence.test.ts` |
+| R-15 | blocker | Empty week cells of an applied ledger row's own month are editable: on a manual-new row the commit re-sends the entry's weeks as a new-row draft and double counts; on a correction row it makes a draft the server always refuses — **고침**(2026-12-01, 615fe403): 'ledger' 를 달 전체 잠금(isWholeMonthLock)에 넣고 건별 시트(buildSheetWeekCells)도 자기 달 빈 칸을 잠근다 · `tests/branch/ledger-own-month-lock.test.ts` |
 | R-16 | important | A month-level pending draft becomes the start value of every week cell in that month; a confidence key (E/H/C) or Ctrl+D on an empty week silently raises the month |
 | R-17 | important | F-05 not fully fixed: a lost POST plus a failed reload, then a re-edit of another week, makes the resend create a second draft for the same (deal, month) |
 | R-18 | important | F-06 regression: unsent local drafts are now resent from shared browser storage, so two open tabs each POST the same unsent rail draft |
@@ -121,7 +121,7 @@
 | R-28 | important | If the ledger can't be read, DSH 실적 for 12월+ quietly drops every ledger entry but is still labelled '장부 확정' (no banner). The KPI route has the same gap. |
 | R-29 | minor | DSH 실적 and the 확정 tile use two different 'confirmed' formulas, so Team KR's month can differ from the tile for the same month and scope |
 | R-30 | minor | No route-level test runs the real D4 splice under the lock: both summary and kpi route tests mock applyLedgerStatusToDsh |
-| R-31 | blocker | The 12/1 snapshot re-read stores a red refund in a later week twice. 확정 then reads too low from that week to FY end, the 12/1 reconcile says 같음, and later runs blame '동기화 뒤 시트 변경' |
+| R-31 | blocker | The 12/1 snapshot re-read stores a red refund in a later week twice. 확정 then reads too low from that week to FY end, the 12/1 reconcile says 같음, and later runs blame '동기화 뒤 시트 변경' — **고침**(2026-12-01, 69e41c42): 예정 칸이 있는 달은 파서 맵을 자르지 않고 저장, 캡처 버전 rev-native:v4(v3 run 재사용 막음) · `tests/branch/rev-import-pending-refund.test.ts` |
 
 ## 5. 검증하지 못한 검토 결과 23건
 

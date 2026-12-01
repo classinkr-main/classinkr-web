@@ -9,6 +9,7 @@ import { getCompassRevenue } from "@/lib/compass/bridge"
 import { nextPendingTransition, pendingMonthAmount } from "@/lib/crm/revenue-sheet-pending"
 import { absorptionCutoff, isSheetWriteAbsorbed, oldestSyncedAt } from "@/lib/branch/sheet-writeback/ledger-rules"
 import { businessFy } from "@/lib/branch/fiscal"
+import { currentRevSheetLock, revSheetLockView } from "@/lib/branch/rev-sheet-lock"
 import {
   isLedgerRevenueDeal,
   LEDGER_REVENUE_CACHE_TAGS,
@@ -642,6 +643,7 @@ async function computeAdminCrmRevenueSheetWorkspace(): Promise<AdminCrmRevenueSh
     compass,
     manualLedgerGap,
     warnings,
+    revSheetLock: revSheetLockView(currentRevSheetLock()),
   }
 }
 

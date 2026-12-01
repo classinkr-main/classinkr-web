@@ -30,6 +30,8 @@ import { loadQuoteContext, notifyDistributorSettlementRevised } from "@/lib/serv
 //          (200 {settlement, revised: true}) — 방식·발행 시점은 그대로 두고, 총판 확인을 해제하고, 자동 메일이면
 //          수정 메일을 보낸다. 422 수정 불가(원가 빈칸·0원·받은 입금보다 작음), 409 취소·H방식 완료·동시 입금, 503 표 미적용.
 //          lines 에는 고객 견적에 없는 직접 추가 줄(sourceLineNumber 0)을 넣을 수 있다.
+//          createOnly:true(고객 견적 저장이 붙여 부르는 기본 초안) — 정산이 없을 때만 만든다. 이미 있으면(취소·발행 포함)
+//          아무것도 바꾸지 않고 200 {settlement: null, kept: true}. 발행 후 수정·수정 메일로 넘어가지 않는다.
 // DELETE — 취소(공유 링크 차단). 입금이 있는 건은 409.
 
 type RouteParams = { params: Promise<{ id: string }> }
@@ -58,6 +60,7 @@ export async function PUT(req: NextRequest, { params }: RouteParams) {
   if (!body) return NextResponse.json({ error: "요청 본문이 올바르지 않습니다." }, { status: 400 })
   const validated = validateDistributorSettlementInput(body)
   if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 })
+  const createOnly = body.createOnly === true
 
   try {
     const context = await loadQuoteContext(id)
@@ -76,8 +79,11 @@ export async function PUT(req: NextRequest, { params }: RouteParams) {
       input: validated.value,
       totals,
       actor: distributorActor(admin),
+      createOnly,
     })
-    if (!settlement) return reviseIssued(req, admin, id, validated.value)
+    if (!settlement) {
+      return createOnly ? NextResponse.json({ settlement: null, kept: true }) : reviseIssued(req, admin, id, validated.value)
+    }
 
     await logAdminAudit({
       admin,

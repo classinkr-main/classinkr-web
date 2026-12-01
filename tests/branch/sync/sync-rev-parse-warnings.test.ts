@@ -20,11 +20,12 @@ vi.mock("@/lib/repositories/branch-deals", () => ({ replaceBranchRevDeals }))
 vi.mock("@/lib/repositories/branch-dsh-kpi-mirror", () => ({ replaceBranchDshMirror, replaceBranchKpiMirror }))
 vi.mock("@/lib/branch/parsers/dsh", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/branch/parsers/dsh")>()),
-  parseDshWithStats: () => ({ output: { rows: [], members: {} }, stats: dshStats.current }),
+  // 팀 행 하나 — 0행이면 DSH·KPI 가드가 던진다(sync-dsh-kpi-zero-guard.test.ts).
+  parseDshWithStats: () => ({ output: { rows: [{ level: "team", team: "BD" }], members: {} }, stats: dshStats.current }),
 }))
 vi.mock("@/lib/branch/parsers/kpi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/branch/parsers/kpi")>()),
-  parseKpiBlocks: () => [],
+  parseKpiBlocks: () => ({ fy: [], months: {} }),
 }))
 
 const plain = (value: string | number | null): FormattedCell => ({ value, bg: null, fg: null })

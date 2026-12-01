@@ -2,7 +2,7 @@ import "server-only"
 
 import { unstable_cache } from "next/cache"
 
-import { readRevDealsPreferActiveWithSource } from "@/lib/branch/read-rev-deals"
+import { readLedgerRevenueDeals } from "@/lib/branch/ledger-revenue"
 import { HARDWARE_INVENTORY_CACHE_TAG } from "@/lib/repositories/hardware-inventory"
 import {
   classifySalesDashboardMovement,
@@ -21,11 +21,12 @@ import {
   type OverviewCumulativeSummary,
 } from "./cumulative-summary"
 
-// 누적 고객 — REV 장부(액티브 임포트 우선, 없으면 시트 미러). 이번 회계연도 장부 하나를 읽는다:
+// 누적 고객 — REV 장부(액티브 임포트 우선, 없으면 시트 미러) + 매출 장부 항목(D1, KR Team 요약과 같은 정의).
+// 12/1 시트 고정 뒤 새 딜은 장부에만 있으므로 시트만 읽으면 '이번 달 +0곳'에 멈춘다. 이번 회계연도 장부 하나를 읽는다:
 // 장부가 회계연도마다 하나라, 그 해 장부에 남지 않은 과거 기관은 셀 수 없다(화면에 "FY 장부 기준"으로 밝힌다).
 async function loadCustomers(now: Date): Promise<CumulativeSection<CumulativeCustomersData>> {
   const fiscalYear = currentSalesFy(now)
-  const { deals, source } = await readRevDealsPreferActiveWithSource(fiscalYear)
+  const { deals, source } = await readLedgerRevenueDeals({ fiscalYear, now })
   return {
     status: "ready",
     data: summarizeCumulativeCustomers(deals, now, fiscalYear),

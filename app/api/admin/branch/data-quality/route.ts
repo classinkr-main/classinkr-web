@@ -14,6 +14,7 @@ import { readCompassKrTeam } from "@/lib/compass/kr-team"
 import { getBusinessDateParts } from "@/lib/business-time"
 import { listHardwareItems } from "@/lib/repositories/hardware-inventory"
 import { parseRev, REV_RANGE } from "@/lib/branch/parsers/rev"
+import { currentRevSheetLock, isRevSheetLockActive } from "@/lib/branch/rev-sheet-lock"
 
 // ── 시트 QC 레인 ──────────────────────────────────────────────────────────────
 // 이 라우트의 점검(DQ-2/3/4/10: REV 색·월 헤더 추출, DQ-7/13: DSH/KPI 구조)은
@@ -62,11 +63,14 @@ export async function GET(req: NextRequest) {
     const now = new Date()
     const today = getBusinessDateParts(now).date
     const month = today.slice(0, 7)
+    // 시트 고정(12/1) 중에는 REV 가 얼어 있다 — 얼린 미러를 오늘 날짜의 라이브 파싱과 비교하면 DQ-10 이 영영 남는다(R-11).
+    // 라이브 REV 를 읽지 않고(undefined = DQ-10 건너뜀) checkSources 에 frozen 으로 알린다.
+    const revFrozen = isRevSheetLockActive(currentRevSheetLock(now))
     const [dsh, seg, kpi, deals, hwInbound, hwOutbound, hwStock, compass, hardwareCatalog, revColors] = await Promise.all([
       readDsh(), readSeg(), readKpi(), listBranchRevDealsFresh(), listHwInbound(), listHwOutbound(), listHwStock(),
       readCompassKrTeam(month),
       listHardwareItems().catch(() => null),
-      readRevColors(fyOf(now), today).catch(() => null),
+      revFrozen ? undefined : readRevColors(fyOf(now), today).catch(() => null),
     ])
     // 원본이 비었는데 기존 미러의 색상 검사가 성공한 것처럼 보이지 않게 한다.
     const revColorSource = revColors?.length === 0 && deals.length > 0 ? null : revColors
@@ -81,7 +85,7 @@ export async function GET(req: NextRequest) {
       // 검사값은 시트 레인이며 현재 대상 여부만 Compass 명부와 대조한다.
       lane: "sheet-qc",
       currentRosterState: compass.state,
-      checkSources: { hardwareCatalog: hardwareCatalog ? "ready" : "unavailable", revColors: revColorSource ? "ready" : "unavailable" },
+      checkSources: { hardwareCatalog: hardwareCatalog ? "ready" : "unavailable", revColors: revFrozen ? "frozen" : revColorSource ? "ready" : "unavailable" },
       sourceCounts: {
         deals: deals.length,
         dshRows: dsh.rows.length,

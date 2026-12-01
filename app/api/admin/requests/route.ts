@@ -25,9 +25,11 @@ function reportFailure(cause: unknown) {
   return error("요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.", 503)
 }
 
+// FormData 는 textarea 줄바꿈을 \r\n 으로 보낸다. 브라우저 maxLength 는 줄바꿈을 1자로 세므로(DB char_length 도 \n 기준)
+// 길이를 재기 전에 \n 으로 맞춘다 — 안 그러면 한도까지 붙여 넣은 여러 줄 로그가 400 으로 거절된다.
 function field(body: FormData, key: string) {
   const value = body.get(key)
-  return typeof value === "string" ? value.trim() : ""
+  return typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim() : ""
 }
 
 function canManageRequests(role: string) {

@@ -2080,7 +2080,7 @@ export default function SalesLedgerWorkbench({
       let mergedWeeklyConfidence: Array<DraftConfidence | null> | null = null
       let placedWeek: number | null = null
       if (week != null) {
-        const merged = mergeWeekCellCommit({ pendingDraft: pending, sheetRow: row, month, week, amount, confidence })
+        const merged = mergeWeekCellCommit({ pendingDraft: pending, sheetRow: row, month, week, amount, confidence, today: businessToday })
         mergedWeekly = merged.weekly
         mergedWeeklyConfidence = merged.weeklyConfidence
         draftAmount = merged.amount
@@ -2170,7 +2170,7 @@ export default function SalesLedgerWorkbench({
         sheetBlock: sheetHint?.tone === "block" ? sheetHint.text : null,
       }
     },
-    [lens, matrixCellConfidence, pendingByCell, period, rowById, sheetRowById, sheetWriteOn, team],
+    [businessToday, lens, matrixCellConfidence, pendingByCell, period, rowById, sheetRowById, sheetWriteOn, team],
   )
 
   // 실행 취소(입력 속도 라운드 4 P1-6) — cancelDraft(useLedgerDraftQueue)는 drafts를 의존성으로 갖고
