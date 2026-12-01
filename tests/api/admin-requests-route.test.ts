@@ -149,6 +149,22 @@ describe("homepage admin requests", () => {
     }))
   })
 
+  it("counts a form line break as one character, like the textarea limit and the DB", async () => {
+    mocks.insert.mockResolvedValue({ request: { id: ID }, replayed: false })
+    const lines = Array.from({ length: 800 }, () => "123456789").join("\r\n") // 화면 기준 7,999자, \r\n 이면 8,798자
+    const body = new FormData()
+    body.set("kind", "bug")
+    body.set("title", "로그 첨부")
+    body.set("description", "첫 줄\r\n둘째 줄")
+    body.set("logs", lines)
+    const response = await POST(new NextRequest(URL, { method: "POST", body }))
+
+    expect(response.status).toBe(201)
+    const saved = mocks.insert.mock.calls.at(-1)?.[0]
+    expect(saved.description).toBe("첫 줄\n둘째 줄")
+    expect(saved.logs).toHaveLength(7999)
+  })
+
   it("rejects oversized submissions before decoding the form", async () => {
     const response = await POST(new NextRequest(URL, { method: "POST", body: "bad form", headers: { "content-length": "3000000" } }))
     expect(response.status).toBe(413)
