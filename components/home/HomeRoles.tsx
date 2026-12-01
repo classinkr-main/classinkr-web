@@ -10,9 +10,6 @@ export function HomeRoles() {
     <section className="bg-surface-paper pb-20 pt-8 md:pb-32 md:pt-16">
       <Reveal className="mx-auto max-w-[1040px] px-4 sm:px-6">
         <h2 className="text-h2 text-fg-ink break-keep text-balance">{roles.heading}</h2>
-        <p className="mt-4 max-w-2xl text-body-l text-fg-muted break-keep">
-          {roles.empathy}
-        </p>
 
         {/* 실제 표 — 페이지에서 헤어라인을 쓰는 유일한 곳. md 아래는 같은 내용을 역할별 블록으로 */}
         <table className="mt-10 hidden w-full table-fixed text-left md:table">

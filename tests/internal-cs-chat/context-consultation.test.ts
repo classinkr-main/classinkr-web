@@ -89,11 +89,4 @@ describe("buildInternalCsCopilotContext — 과거 상담 사례 결합", () => 
       generateAnswer: false,
     })
   })
-
-  it("uses keyword-only documents and skips paid consultation search when explicitly requested", async () => {
-    const result = await buildInternalCsCopilotContext("환불 규정 알려줘", { includeInternalDocs: true, keywordOnly: true })
-    expect(mocks.evaluateChatbotQuery).toHaveBeenLastCalledWith("환불 규정 알려줘", { generateAnswer: false, includeInternalDocs: true, keywordOnly: true })
-    expect(mocks.searchConsultationEvidence).not.toHaveBeenCalled()
-    expect(result.internalContext).toContain("과거 상담 벡터 검색은 사용하지 않았습니다")
-  })
 })

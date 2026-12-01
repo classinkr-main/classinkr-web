@@ -91,16 +91,9 @@ export function HomeGains() {
               </figure>
 
               <div className="lg:flex-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <p className="text-caption font-medium text-fg-muted">
-                    {row.phase} · {row.product}
-                  </p>
-                  {"highlightBadge" in row && row.highlightBadge && (
-                    <span className="text-note font-semibold text-fg-muted">
-                      {row.highlightBadge}
-                    </span>
-                  )}
-                </div>
+                <p className="text-caption font-medium text-fg-muted">
+                  {row.phase} · {row.product}
+                </p>
                 <h3 className="mt-3 text-h3 text-fg-ink break-keep text-balance">
                   {before}
                   {row.titleEmphasis && (
