@@ -176,6 +176,13 @@ describe("F-32 · F-31 — 정정 행 # 와 2월 W5 머리", () => {
     expect(html).toMatch(/bg-\[#084734\][^>]*>\s*<button[^>]*data-sheet-filter-key="m0.w1"/)
   })
 
+  it("이후 월 묶음 머리 — 기본은 한 열, 호버 때만 보이는 펼치기 화살표 버튼", () => {
+    const html = render(sheetProps([plain]))
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*title="1–3월 펼치기/)
+    expect(html).toMatch(/opacity-0[^"]*group-hover\/later:opacity-70/)
+    expect(html).not.toContain(">2027년 1월<")
+  })
+
   it("2월 W5 는 필터 메뉴가 없는 흐린 머리 — W4 까지는 그대로 메뉴", () => {
     const html = render(sheetProps([plain], {}, buildSheetColumns(MONTHS, "2027-02")))
     expect(html).toContain('data-sheet-filter-key="m0.w4"')
