@@ -81,7 +81,7 @@ describe("readBranchPipelineRows — unstable_cache 배선", () => {
     // 모듈에는 D1 변형(branch-pipeline-rows-ledger-v1, R-01)과 장부 입력 캐시도 있다 — 시트만 조립 캐시를 이름으로 고른다.
     const cacheKey = Object.keys(capturedTags).find((key) => /^branch-pipeline-rows-v\d+$/.test(key))
     expect(cacheKey).toBeDefined()
-    expect(capturedTags[cacheKey]).toEqual(["sales-ledger-imports", "branch-rev-deals"])
+    expect(capturedTags[cacheKey!]).toEqual(["sales-ledger-imports", "branch-rev-deals"])
   })
 
   it("같은 인자로 두 번 부르면 소스 재조회 없이 재사용한다(콜드 인스턴스 재계산 제거)", async () => {
