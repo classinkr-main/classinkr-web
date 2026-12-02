@@ -127,8 +127,15 @@ export function OverviewOperationsPanels({ leads, leadState, onLeadRetry, operat
   </div>
 }
 
-/** 쿼드러닝 계정 잔액 — 정산 스냅샷 기준. 스냅샷이 없거나 권한이 없으면 부르는 쪽이 그리지 않는다. */
-export function OverviewPartnerSettlement({ summary }: { summary: PartnerSettlementSummary }) {
+/** 쿼드러닝 계정 잔액 — 정산 스냅샷 기준. 스냅샷이 없어도 총판 미수금으로 가는 링크는 남긴다. 권한이 없으면 부르는 쪽이 그리지 않는다. */
+export function OverviewPartnerSettlement({ summary }: { summary: PartnerSettlementSummary | null }) {
+  if (!summary) {
+    return <div className="mb-10 grid gap-5 xl:grid-cols-3">
+      <Panel title="쿼드러닝 정산 잔액" href="/admin/quotes?tab=receivables" note="견적·문서 › 총판 미수금">
+        <p className="text-sm text-[#615D59]">정산 스냅샷이 아직 올라오지 않았습니다.</p>
+      </Panel>
+    </div>
+  }
   const rows: Array<[string, number]> = [
     ["청구", summary.billed],
     ["− 쿼드 이체", summary.transfers],

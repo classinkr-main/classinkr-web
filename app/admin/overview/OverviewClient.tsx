@@ -438,14 +438,14 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
     return () => { cancelled = true }
   }, [refreshKey, operationsRefreshKey])
 
-  // 쿼드러닝 정산 잔액 — 스냅샷이 없거나(미적용·행 없음) 권한이 없으면(403) 카드를 그리지 않는다.
-  const [partnerSettlement, setPartnerSettlement] = useState<PartnerSettlementSummary | null>(null)
+  // 쿼드러닝 정산 잔액 — undefined(불러오기 전·실패·403)면 카드를 그리지 않고, null(스냅샷 없음)이면 링크 카드만.
+  const [partnerSettlement, setPartnerSettlement] = useState<PartnerSettlementSummary | null | undefined>(undefined)
   useEffect(() => {
     let cancelled = false
     void adminFetchJsonCached<{ summary: PartnerSettlementSummary | null }>("/api/admin/partner-settlement?summary=1", {
       adminTimeoutMs: OVERVIEW_FETCH_TIMEOUT_MS,
     }, { ttlMs: 60_000, persist: false }).then((data) => {
-      if (!cancelled) setPartnerSettlement(data?.summary ?? null)
+      if (!cancelled && data) setPartnerSettlement(data.summary ?? null)
     }).catch(() => undefined)
     return () => { cancelled = true }
   }, [refreshKey])
@@ -1133,7 +1133,7 @@ export default function OverviewClient({ initialData }: { initialData: OverviewI
 
       <OverviewOperationsPanels leadState={sourceStates.leads} onLeadRetry={() => retrySource("leads")} leads={sourceStates.leads === "ready" ? { new: companyFunnel.newLeads, contacted: companyFunnel.contactedLeads, converted: companyFunnel.converted, closed: companyFunnel.closedLeads } : null} operations={operations} loading={operationsLoading} onRetry={retryOperations} />
 
-      {partnerSettlement ? <OverviewPartnerSettlement summary={partnerSettlement} /> : null}
+      {partnerSettlement !== undefined ? <OverviewPartnerSettlement summary={partnerSettlement} /> : null}
 
       <OverviewCumulativeMonthly summary={cumulative} loading={cumulativeLoading} onRetry={retryCumulative} />
 
