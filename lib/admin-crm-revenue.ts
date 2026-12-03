@@ -415,7 +415,7 @@ function buildExternalCrmSource(
               ? `Xiaoshouyi credential 미설정으로 최근 sync ${skippedRuns}건을 건너뛰었습니다.`
               : "Xiaoshouyi/eeoCRM은 read-only snapshot sync부터 연결합니다.",
     actionLabel: configured || loadedRecordCount > 0 ? "Snapshot 상태 확인" : "환경변수 연결 필요",
-    actionHref: "/admin/settings",
+    actionHref: "/admin/settings?tab=integrations",
   }
 }
 

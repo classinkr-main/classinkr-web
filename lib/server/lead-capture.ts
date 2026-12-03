@@ -887,7 +887,7 @@ export async function runLeadCaptureEffects(
         .filter(Boolean)
         .slice(0, 3)
         .join(" | "),
-      routeUrl: "/admin/settings",
+      routeUrl: "/admin/settings?tab=integrations",
       source: "lead",
       sourceId: savedLeadId,
       payload: {

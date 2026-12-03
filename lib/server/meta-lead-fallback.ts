@@ -476,7 +476,7 @@ export async function runMetaLeadFallback(options: RunMetaLeadFallbackOptions = 
         scopeTag: "critical_control",
         title: "Meta 리드 폴백 — 같은 leadgen 이 리드 2행일 수 있음",
         message: `폴백이 저장한 뒤 원장이 이미 다른 경로로 넘어간 leadgen ${duplicates.length}건 — 뒤 행을 사람이 정리(건강 H4 확인)`,
-        routeUrl: "/admin/settings",
+        routeUrl: "/admin/settings?tab=integrations",
         source: "meta_lead_fallback",
         payload: {
           count: duplicates.length,
