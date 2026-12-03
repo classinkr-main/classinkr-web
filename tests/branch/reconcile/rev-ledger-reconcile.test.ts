@@ -16,7 +16,7 @@ import {
   type ReconcileReport,
 } from "@/lib/branch/reconcile/rev-ledger-reconcile"
 import type { ReconcileLedgerInput, ReconcileSheetInput } from "@/lib/branch/reconcile/rev-ledger-inputs"
-import { colToA1 } from "@/lib/branch/sheet-writeback/layout"
+import { colToA1, resolveRevLayout } from "@/lib/branch/sheet-writeback/layout"
 import {
   AS_OF,
   BASE_ROWS,
@@ -58,6 +58,16 @@ function baseCase(rows: FixtureRow[] = BASE_ROWS, today = AS_OF) {
 }
 
 describe("T1 같음 — 시트 = 장부 DB, 장부 항목 없음", () => {
+  it("주차 확인 열을 금액에서 제외하고 쓰기 검사는 그대로 적용한다", () => {
+    const { grid, deals } = baseCase()
+    const col = grid[1].findIndex(c => c?.value === "w1") + 1
+    expect(col).toBeGreaterThan(1)
+    for (const [index, row] of grid.entries()) row.splice(col, 0, { value: index === 1 ? "✓" : "TRUE", bg: null })
+    const report = run(sheetInput(grid), ledgerInput(deals))
+    expect(report.status).toBe("same")
+    expect(resolveRevLayout(grid[1].map(c => c?.value ?? null), 2026)).toHaveProperty("error", "layout_changed")
+  })
+
   it("모든 칸 차이 0, 건별 차이 없음, same · 종료 코드 0", () => {
     const { sheet, deals } = baseCase()
     const report = run(sheet, ledgerInput(deals))
