@@ -82,6 +82,8 @@ Admin 관련 작업은 [Admin 지침 맵](./active/admin-guidance-map.md)에서 
   - **매출 장부 편의 기능 · 덜어낼 것 기획(결정 대기).** 지금 화면 실측(1440 · 1920, 가명 데이터), 같은 것이 여러 곳에 있는 목록(대기 건수 4곳 · 확인/반영 3곳 · 체크/확인 · 적용/반영 이름 섞임), 시트 · 그리드 도구 조사 대조표, 덜어낼 것 T-1~T-11(하단 띠 겹침 · 접힘 정리 · 잠금 뒤 동기화 · 주차 검수 표 · 시트 쓰기 코드 은퇴), 편의 K-1~K-9(`/` 검색 · Ctrl+Z · 고른 칸 합계 · 칸 메모 · 칸 이력), 결정 D1~D8
 - [active/ledger-daily-workflow-review-2026-12-03.md](./active/ledger-daily-workflow-review-2026-12-03.md)
   - **매출 장부 일상 업무 점검 · 디벨롭 시안(결정 대기).** 운영 DB 읽기 전용 사용 실측(장부 초안 3건 · 반영 0 · 12/1 잠금 뒤 입력 0), 조례 · 매니저별 주/월 · 모아보기 필터 · 입력 · 콕핏 · 보드 판단, 줄마다 A/B/C 시안 18장(Design 캔버스) · 추천, 결정 D1~D5
+- [active/ledger-my-accounts-default-plan-2026-12-03.md](./active/ledger-my-accounts-default-plan-2026-12-03.md)
+  - **매출 장부 첫 화면 = 매니저별 내 고객사 × 월 · 필터 · 로직 점검(결정 대기).** 지금 기본값, 시안 D1~D5, 기본 전환 전 고칠 로직(새 고객 행 담당 빈칸 · 월 칸 입력이 주차를 지움 · 여러 건 칸 입력 · 0행 안내 · 필터가 보기마다 다름), 곧/나중 항목, 결정 D1~D5
 - [active/ledger-prelock-debug-2026-11-25.md](./active/ledger-prelock-debug-2026-11-25.md)
   - **매출 장부 12월 1일 시트 고정 전 미리 디버깅 — 구현 3단계 커밋됨, 검토 확인 31건(막는 것 4) 미수정 · 배포 보류.** 찾은 문제 48건 상태표, 채택한 결정(매출 하나 = 시트 + 장부, 환불 포함, 고정 스위치 `BRANCH_REV_SHEET_LOCKED_AT`, 확도 읽을 때 판정, KST 날짜, DSH 실적 장부 계산), 검토 결과 R-01~R-31, 검증 못 한 23건, 남은 일 순서
 - [active/admin-usage-triage-2026-09-25.md](./active/admin-usage-triage-2026-09-25.md)
