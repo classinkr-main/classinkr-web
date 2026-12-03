@@ -9,7 +9,7 @@
 //  - 전체 사이드바: SUPER_ADMIN 역할, 또는 admin_profiles.nav_preset 이 "super" 인 지정 계정
 //    (hasFullAdminNav). 2026-09-10 ~ 11-19 의 사이드바와 완전히 같다(아래 단락들이 그 규칙이다).
 //  - 간소 사이드바: 그 밖의 모든 계정. 기본값이 Overview + 매출 장부 + 견적·문서 + 하드웨어 재고만 상시이고
-//    (SIMPLE_NAV_PRIMARY_HREFS) 나머지는 전부 기본 숨김이다.
+//    (SIMPLE_NAV_PRIMARY_HREFS), 요청·설정은 역할에 따라 접힘에 표시한다.
 //
 // 왜 바꿨나 — 팀원이 계속 가입하는데 처음 보는 화면이 관리자용 Overview 와 16개 탭이었다.
 // 지금 팀이 실제로 쓰는 표면은 장부와 견적이고(2026-11-23 부터 견적 산출물을 검증하는 하드웨어 재고까지
@@ -345,10 +345,11 @@ function resolveDefaultNavPlacement(href: string): NavPlacement {
  * 오버라이드가 없을 때 그 계정의 기본값. setNavOverride 의 "기본과 같으면 키 삭제" 기준이기도 하다.
  *  - 착지 화면은 항상 보인다(숨김 불가).
  *  - 전체 계정: 기본 숨김(DEFAULT_HIDDEN_HREFS) → 상시 → 접힘.
- *  - 간소 계정: SIMPLE_NAV_PRIMARY_HREFS와 접수 권한이 있는 요청 메뉴를 표시한다.
+ *  - 간소 계정: 상시 업무 메뉴와 역할에 따른 요청·설정 메뉴를 표시한다.
  */
 export function resolveDefaultNavPreference(href: string, ctx: NavAudienceContext): NavPreference {
   if (href === ADMIN_REQUESTS_HREF) return canSubmitAdminRequest(ctx.role) ? "folded" : "hidden"
+  if (href === "/admin/settings" && normalizeAdminRole(ctx.role) === "ADMIN") return "folded"
   if (!isNavHideable(href, ctx)) return resolveDefaultNavPlacement(href)
   const hiddenByDefault = hasFullAdminNav(ctx)
     ? DEFAULT_HIDDEN_HREFS.includes(href)

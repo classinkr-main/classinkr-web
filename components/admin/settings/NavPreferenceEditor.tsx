@@ -141,7 +141,7 @@ export default function NavPreferenceEditor({
         </p>
         {preview.fullNav ? null : (
           <p className="mt-1.5 text-[12px] leading-relaxed text-[#1a1a1a]/55">
-            {`간소 사이드바 계정입니다. 기본으로 ${getSimpleNavPrimaryLabels().join(" · ")}만 보이고 나머지는 숨김입니다.`}
+            {`간소 사이드바 계정입니다. 기본 상시 메뉴는 ${getSimpleNavPrimaryLabels().join(" · ")}입니다.`}
           </p>
         )}
       </div>

@@ -68,10 +68,11 @@ describe("NavPreferenceEditor — 전체 / 간소 사이드바(2026-11-20)", () 
 
   it("간소 계정 미리보기는 공통 업무 메뉴 네 개를 실제 사이드바 순서로 보여 준다", () => {
     const html = render({}, { role: "ADMIN" })
-    expect(html).toContain("간소 사이드바 계정입니다. 기본으로 Overview · 매출 장부 · 견적·문서 · 하드웨어 재고만 보이고")
+    expect(html).toContain("간소 사이드바 계정입니다. 기본 상시 메뉴는 Overview · 매출 장부 · 견적·문서 · 하드웨어 재고입니다.")
     expect(html).toContain(">상시 4</span>")
     expect(html).toContain("Overview · 매출 장부 · 견적·문서 · 하드웨어 재고</span>")
-    expect(html).toContain("숨김 12 — 캘린더")
+    expect(html).toContain("접힘 2 — 시스템 2")
+    expect(html).toContain("숨김 11 — 캘린더")
     expect(html).not.toContain("▸ 기타")
     expect(optionPressed(html, "매출 장부", "상시")).toEqual({ pressed: true, disabled: false })
     expect(optionPressed(html, "Overview", "숨김")).toEqual({ pressed: false, disabled: true })

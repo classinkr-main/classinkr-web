@@ -21,11 +21,14 @@ import {
   UserCog,
   KeyRound,
   Contact,
+  History,
+  Search,
 } from "lucide-react"
 
 import { MembersPanel } from "@/components/admin/settings/MembersPanel"
 import { SecurityPanel } from "@/components/admin/settings/SecurityPanel"
 import { TeamContactsPanel } from "@/components/admin/settings/TeamContactsPanel"
+import { UpdatesPanel } from "@/components/admin/settings/UpdatesPanel"
 import { NotificationIcon } from "@/components/notifications/NotificationIcon"
 import { adminFetch, adminFetchJson, adminFetchJsonCached } from "@/lib/admin-client"
 import {
@@ -56,6 +59,7 @@ import {
 } from "@/lib/notifications/types"
 import { NOTIFICATION_TONE_STYLES } from "@/lib/notifications/ui"
 import type { SiteSettings } from "@/lib/site-settings-types"
+import { SITE_URL, toAbsoluteUrl } from "@/lib/seo"
 import {
   WEBHOOK_SETTING_KEYS,
   isWebhookEnabled,
@@ -655,6 +659,7 @@ function WebhookRow({
 // 플레이스홀더만 있었고 nav 에서도 이미 빠져 있었다. 옛 ?tab=cta·?tab=history 로 들어오면
 // 아래 activeTab 판정(SECTION_FIELDS 키 기준)이 기본 탭(외부 연동)으로 받는다.
 type SettingsTab =
+  | "updates"
   | "general"
   | "lead"
   | "links"
@@ -691,17 +696,18 @@ const NAV_ITEMS: Array<{
   // 켜고 꺼도 홈페이지가 바뀌지 않는데 "즉시 반영" 배지가 붙어 있었다.
   // 타입/SECTION_FIELDS/렌더 블록과 DB 컬럼은 유지 — ?tab=general 직접 진입과
   // 나중에 배너를 실제로 구현할 때를 위해 남긴다.
+  { key: "updates", label: "업데이트 로그", desc: "팀에 게시된 패치노트", icon: <History className="size-4" /> },
+  {
+    key: "links",
+    label: "랜딩페이지 주소",
+    desc: "공개 URL 복사 모음",
+    icon: <Globe className="w-4 h-4" />,
+  },
   {
     key: "lead",
     label: "리드·폼",
     desc: "데모 신청, 문의, 구독 경로",
     icon: <ShieldCheck className="w-4 h-4" />,
-  },
-  {
-    key: "links",
-    label: "주소",
-    desc: "공개 URL 복사 모음",
-    icon: <Globe className="w-4 h-4" />,
   },
   {
     key: "integrations",
@@ -754,16 +760,22 @@ const SITE_LINK_GROUPS: SiteLinkGroup[] = [
         description: "브랜드와 회사 소개 페이지",
       },
       {
-        label: "OMO 랜딩",
-        path: "/l/omo1",
-        description: "별도 제작된 OMO 캠페인 랜딩",
-        badge: "캠페인",
-      },
-      {
         label: "도입 문의",
         path: "/contact",
         description: "상담 문의와 리드 수집 페이지",
       },
+      { label: "쇼룸 방문 예약", path: "/showroom", description: "클래스인 제품 체험 및 방문 신청" },
+    ],
+  },
+  {
+    title: "캠페인 랜딩",
+    description: "학원 유형에 맞춰 제품과 운영 방식을 소개하는 고객 공유용 페이지입니다.",
+    links: [
+      { label: "OMO 랜딩", path: "/l/omo1", description: "온·오프라인을 연결하는 클래스인 교육 운영 방식" },
+      { label: "다지점 학원", path: "/l/enterprise", description: "본사 기준으로 수업과 지점 운영을 관리하는 학원" },
+      { label: "관리형 학원", path: "/l/managed", description: "수업 이후의 학습 과정까지 관리하는 학원" },
+      { label: "온라인 학원", path: "/l/online", description: "온라인 수업과 수업 전후 운영을 연결하는 학원" },
+      { label: "유아·초등 학원", path: "/l/kids", description: "유아·초등 수업 기록과 학부모 공유가 필요한 학원" },
     ],
   },
   // 서비스 소개서 랜딩(2026-11-06). 대표 1개 + 상황별 전달 자료 2개 + 문서형 원문 + 사례.
@@ -860,6 +872,9 @@ const SITE_LINK_GROUPS: SiteLinkGroup[] = [
         path: "/product/hw",
         description: "HW 구성과 설치 안내",
       },
+      { label: "수업 녹화", path: "/product/recording", description: "자동 녹화와 다시보기 안내" },
+      { label: "AI 강의 평가", path: "/product/ai-report", description: "수업 녹화 기반 AI 강의 평가와 리포트 소개" },
+      { label: "앱 다운로드", path: "/download", description: "PC 및 모바일 클래스인 앱 설치" },
       {
         label: "자료실",
         path: "/resources",
@@ -967,9 +982,7 @@ const SITE_LINK_GROUPS: SiteLinkGroup[] = [
   },
 ]
 
-const SITE_LINK_COUNT = SITE_LINK_GROUPS.reduce((count, group) => count + group.links.length, 0)
-
-// 일반 탭을 접었으므로 기본 진입은 실제로 값이 살아 있는 외부 연동이다.
+// 삭제된 탭 주소와 알 수 없는 주소의 기존 목적지를 유지한다.
 const DEFAULT_SETTINGS_TAB: SettingsTab = "integrations"
 
 function isIntegrationSection(value: string): value is IntegrationSection {
@@ -977,6 +990,7 @@ function isIntegrationSection(value: string): value is IntegrationSection {
 }
 
 const SECTION_FIELDS: Record<SettingsTab, SettingsKey[]> = {
+  updates: [],
   general: [
     "demoFormEnabled",
     "demoBannerEnabled",
@@ -1043,29 +1057,15 @@ function PanelCard({
   )
 }
 
-function buildSiteUrl(origin: string, path: string) {
-  return origin ? `${origin}${path}` : path
-}
-
-function formatSiteLinkGroupForCopy(origin: string, group: SiteLinkGroup) {
+function formatSiteLinkGroupForCopy(group: SiteLinkGroup) {
   return [
     `[${group.title}]`,
-    ...group.links.map((link) => `${link.label}: ${buildSiteUrl(origin, link.path)}`),
+    ...group.links.map((link) => `${link.label}: ${toAbsoluteUrl(link.path)}`),
   ].join("\n")
 }
 
-function formatAllSiteLinksForCopy(origin: string) {
-  return SITE_LINK_GROUPS.map((group) => formatSiteLinkGroupForCopy(origin, group)).join("\n\n")
-}
-
-function SiteLinkRow({
-  link,
-  currentOrigin,
-}: {
-  link: SiteLinkItem
-  currentOrigin: string
-}) {
-  const siteUrl = buildSiteUrl(currentOrigin, link.path)
+function SiteLinkRow({ link }: { link: SiteLinkItem }) {
+  const siteUrl = toAbsoluteUrl(link.path)
 
   return (
     <div className="grid gap-3 border-b border-[#e8e8e4] py-4 last:border-0 lg:grid-cols-[minmax(0,1fr)_minmax(240px,0.9fr)_auto] lg:items-center">
@@ -1105,8 +1105,49 @@ function SiteLinkRow({
   )
 }
 
+function SiteLinksPanel() {
+  const [query, setQuery] = useState("")
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const groups = SITE_LINK_GROUPS.map((group) => ({
+    ...group,
+    links: group.links.filter((link) => {
+      const searchable = `${group.title} ${link.label} ${link.description} ${link.badge ?? ""} ${toAbsoluteUrl(link.path)}`.toLowerCase()
+      return terms.every((term) => searchable.includes(term))
+    }),
+  })).filter((group) => group.links.length > 0)
+  const count = groups.reduce((total, group) => total + group.links.length, 0)
+
+  return (
+    <>
+      <PanelCard title="랜딩페이지 주소" description={`고객 공유용 주소 · ${SITE_URL}`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="relative min-w-0 flex-1">
+            <span className="sr-only">랜딩페이지 주소 검색</span>
+            <Search aria-hidden="true" className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#1a1a1a]/45" />
+            <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="페이지 이름 또는 주소 검색" className="pl-9" />
+          </label>
+          {count > 0 && (
+            <CopyValueButton value={groups.map(formatSiteLinkGroupForCopy).join("\n\n")} label={terms.length ? "검색 결과 복사" : "전체 복사"} />
+          )}
+        </div>
+        <p role="status" className="mt-2 text-[12px] text-[#1a1a1a]/60">
+          {count > 0 ? `${count}개 주소` : "검색 조건에 맞는 주소가 없습니다."}
+        </p>
+      </PanelCard>
+      {groups.map((group) => (
+        <PanelCard key={group.title} title={group.title} description={group.description}>
+          <div className="mb-1 flex justify-end">
+            <CopyValueButton value={formatSiteLinkGroupForCopy(group)} label="그룹 복사" />
+          </div>
+          {group.links.map((link) => <SiteLinkRow key={link.path} link={link} />)}
+        </PanelCard>
+      ))}
+    </>
+  )
+}
+
 export default function SettingsPage() {
-  const [tabParam, setTabParam] = useUrlState("tab", DEFAULT_SETTINGS_TAB)
+  const [tabParam, setTabParam] = useUrlState("tab", "updates")
   const [integrationSectionParam, setIntegrationSectionParam] = useUrlState("section", "status")
   const [settings, setSettings] = useState<SiteSettings | null>(null)
   const [initialSettings, setInitialSettings] = useState<SiteSettings | null>(null)
@@ -1126,6 +1167,7 @@ export default function SettingsPage() {
   const activeTab = Object.prototype.hasOwnProperty.call(SECTION_FIELDS, tabParam)
     ? (tabParam as SettingsTab)
     : DEFAULT_SETTINGS_TAB
+  const needsSiteSettings = SECTION_FIELDS[activeTab].length > 0
   const activeIntegrationSection = isIntegrationSection(integrationSectionParam)
     ? (integrationSectionParam as IntegrationSection)
     : "status"
@@ -1186,14 +1228,12 @@ export default function SettingsPage() {
   }, [])
 
   useEffect(() => {
-    void loadSettings()
-  }, [loadSettings])
+    if (needsSiteSettings && !settings) void loadSettings()
+  }, [needsSiteSettings, settings, loadSettings])
 
   useEffect(() => {
-    if (activeTab !== "integrations") return
-    if (integrationStatus || integrationStatusLoading) return
-    void loadIntegrationStatus()
-  }, [activeTab, integrationStatus, integrationStatusLoading, loadIntegrationStatus])
+    if (activeTab === "integrations") void loadIntegrationStatus()
+  }, [activeTab, loadIntegrationStatus])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -1362,11 +1402,6 @@ export default function SettingsPage() {
   const pageWebhookUrl = currentOrigin
     ? `${currentOrigin}${pageWebhookPath}`
     : pageWebhookPath
-  const allSiteLinksText = useMemo(
-    () => formatAllSiteLinksForCopy(currentOrigin),
-    [currentOrigin]
-  )
-
   const pageWebhookFetchExample = useMemo(
     () =>
       `await fetch("${pageWebhookUrl}", {
@@ -1484,100 +1519,78 @@ export default function SettingsPage() {
     showToast("저장 전 변경사항을 되돌렸습니다.")
   }
 
-  if (loading) {
-    return <div className="px-4 pt-8 text-[13px] text-[#1a1a1a]/30 sm:px-6 sm:pt-10 lg:px-8">불러오는 중...</div>
-  }
-
-  if (loadError || !settings || !initialSettings) {
-    return (
-      <div className="max-w-[1320px] px-4 pt-8 sm:px-6 sm:pt-10 lg:px-8">
-        <div className="rounded-2xl border border-[#F6D5C5] bg-[#FEF3EE] px-5 py-4 text-[13px] text-[#B85C33]">
-          <p className="font-medium">설정 로드 실패</p>
-          <p className="mt-1 text-[12px] leading-5 text-[#9A4A27]/80">{loadError ?? "설정을 불러오지 못했습니다."}</p>
-          <Button className="mt-4 gap-1.5" variant="outline" onClick={() => void loadSettings()}>
-            다시 시도
-          </Button>
-        </div>
-      </div>
-    )
-  }
-
   return (
     <div className="max-w-[1320px] px-4 pt-8 pb-16 sm:px-6 sm:pt-10 sm:pb-20 lg:px-8">
       <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <p className="text-[11px] font-medium text-[#1a1a1a]/30 uppercase tracking-widest mb-1">Admin</p>
-          <h1 className="text-2xl font-bold text-[#111110] tracking-[-0.02em]">Settings</h1>
-          <p className="text-[13px] text-[#1a1a1a]/45 mt-2 max-w-2xl">
-            배포 없이 저장 즉시 반영되는 운영 제어판
-          </p>
+          <h1 className="text-2xl font-bold text-[#111110] tracking-[-0.02em]">설정</h1>
         </div>
-        <div className="flex flex-col gap-3 sm:min-w-[280px]">
-          <div className={`rounded-2xl border px-4 py-3 ${hasDirtyChanges ? "border-amber-200 bg-amber-50" : "border-[#e8e8e4] bg-white"}`}>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[13px] font-medium text-[#111110]">
-                  {hasDirtyChanges ? `미저장 변경 ${dirtyCount}개` : "변경사항 없음"}
-                </p>
-                <p className="text-[12px] text-[#1a1a1a]/45 mt-1">
-                  {hasDirtyChanges
-                    ? "저장 전에 되돌릴 수 있습니다."
-                    : lastSavedAt
-                      ? `최근 저장 · ${formatTime(lastSavedAt)}`
-                      : "아직 저장한 기록이 없습니다."}
-                </p>
+        {(hasDirtyChanges || (needsSiteSettings && settings !== null)) && (
+          <div className="flex flex-col gap-3 sm:min-w-[280px]">
+            <div className={`rounded-2xl border px-4 py-3 ${hasDirtyChanges ? "border-amber-200 bg-amber-50" : "border-[#e8e8e4] bg-white"}`}>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[13px] font-medium text-[#111110]">
+                    {hasDirtyChanges ? `미저장 변경 ${dirtyCount}개` : "변경사항 없음"}
+                  </p>
+                  <p className="text-[12px] text-[#1a1a1a]/45 mt-1">
+                    {hasDirtyChanges
+                      ? "저장 전에 되돌릴 수 있습니다."
+                      : lastSavedAt
+                        ? `최근 저장 · ${formatTime(lastSavedAt)}`
+                        : "아직 저장한 기록이 없습니다."}
+                  </p>
+                </div>
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                    hasDirtyChanges ? "bg-amber-100 text-amber-800" : "bg-[#f0f0ec] text-[#1a1a1a]/55"
+                  }`}
+                >
+                  {saving ? "저장 중" : hasDirtyChanges ? "검토 필요" : "안정"}
+                </span>
               </div>
-              <span
-                className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-medium ${
-                  hasDirtyChanges ? "bg-amber-100 text-amber-800" : "bg-[#f0f0ec] text-[#1a1a1a]/55"
-                }`}
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => window.open(SITE_URL, "_blank", "noopener,noreferrer")}
+                title="공개 홈을 새 탭에서 열어 배너·기능 반영 상태를 확인합니다."
+                className="w-full gap-1.5 bg-white sm:w-auto"
               >
-                {saving ? "저장 중" : hasDirtyChanges ? "검토 필요" : "안정"}
-              </span>
+                <Sparkles className="w-4 h-4" />
+                공개 홈 미리보기
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleReset}
+                disabled={!hasDirtyChanges || saving}
+                className="w-full gap-1.5 bg-white sm:w-auto"
+              >
+                되돌리기
+              </Button>
+              <Button size="sm" onClick={handleSave} disabled={!hasDirtyChanges || saving} className="w-full gap-1.5 sm:w-auto">
+                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                {saving ? "저장 중..." : hasDirtyChanges ? `저장 (${dirtyCount})` : "저장"}
+              </Button>
             </div>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => window.open("/", "_blank", "noopener,noreferrer")}
-              title="공개 홈을 새 탭에서 열어 배너·기능 반영 상태를 확인합니다."
-              className="w-full gap-1.5 bg-white sm:w-auto"
-            >
-              <Sparkles className="w-4 h-4" />
-              공개 홈 미리보기
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleReset}
-              disabled={!hasDirtyChanges || saving}
-              className="w-full gap-1.5 bg-white sm:w-auto"
-            >
-              되돌리기
-            </Button>
-            <Button size="sm" onClick={handleSave} disabled={!hasDirtyChanges || saving} className="w-full gap-1.5 sm:w-auto">
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              {saving ? "저장 중..." : hasDirtyChanges ? `저장 (${dirtyCount})` : "저장"}
-            </Button>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* 미저장 상태 표시는 우측 상단 상태 카드 한 곳으로 통합 — 동일 정보의 풀폭 배너 중복 제거(AS-1). */}
       <div className="grid gap-6 xl:grid-cols-[240px_minmax(0,1fr)] items-start">
         <aside className="space-y-3 xl:sticky xl:top-6">
-          <div className="hidden rounded-2xl border border-[#e8e8e4] bg-white px-4 py-4 xl:block">
-            <p className="text-[12px] font-semibold text-[#111110]">설정 카테고리</p>
-            <p className="text-[12px] text-[#1a1a1a]/40 mt-1">현재는 {NAV_ITEMS.length}개 핵심 영역만 열어둡니다.</p>
-          </div>
-          <nav className="admin-scroll-snap-x no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0 xl:block xl:space-y-1 xl:overflow-visible xl:pb-0">
+          <nav aria-label="설정 메뉴" className="admin-scroll-snap-x no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0 xl:block xl:space-y-1 xl:overflow-visible xl:pb-0">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.key
               const sectionDirty = sectionDirtyTotals?.[item.key] ?? 0
               return (
                 <button
                   key={item.key}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
                   onClick={() => setActiveTab(item.key)}
                   className={`flex min-w-[148px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-all sm:gap-3 sm:px-4 sm:py-3 xl:w-full xl:min-w-0 ${
                     active
@@ -1607,8 +1620,21 @@ export default function SettingsPage() {
           </nav>
         </aside>
 
-        <main className="space-y-6 min-w-0">
-          {activeTab === "general" && (
+        <div className="space-y-6 min-w-0">
+          {needsSiteSettings && !settings && (
+            loading ? (
+              <p role="status" className="py-4 text-[13px] text-[#1a1a1a]/60">설정을 불러오는 중입니다.</p>
+            ) : (
+              <div role="alert" className="rounded-2xl border border-[#F6D5C5] bg-[#FEF3EE] px-5 py-4 text-[13px] text-[#B85C33]">
+                <p>{loadError ?? "설정을 불러오지 못했습니다."}</p>
+                <Button className="mt-3" variant="outline" onClick={() => void loadSettings()}>다시 시도</Button>
+              </div>
+            )
+          )}
+
+          {activeTab === "updates" && <UpdatesPanel />}
+
+          {activeTab === "general" && settings && (
             <>
               <PanelCard
                 title="사이트 기능"
@@ -1700,61 +1726,9 @@ export default function SettingsPage() {
             </>
           )}
 
-          {activeTab === "links" && (
-            <>
-              <PanelCard
-                title="주소 복사 허브"
-                description="랜딩, 가격, 제품, 자료, 정책 페이지 주소를 운영자가 바로 복사할 수 있게 모았습니다."
-                badge={`${SITE_LINK_COUNT}개 주소`}
-              >
-                <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
-                  <div className="rounded-2xl border border-[#e8e8e4] bg-[#fafaf8] px-4 py-3">
-                    <p className="text-[12px] font-medium text-[#111110]">현재 기준 도메인</p>
-                    <code className="mt-1 block truncate text-[13px] text-[#1a1a1a]/60">
-                      {currentOrigin || "브라우저 기준 도메인 확인 중"}
-                    </code>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-                    <CopyValueButton value={allSiteLinksText} label="전체 복사" />
-                    <span className="rounded-full bg-[#f0f0ec] px-3 py-2 text-[12px] font-medium text-[#1a1a1a]/50">
-                      고정 공개 경로만 포함
-                    </span>
-                  </div>
-                </div>
-                <div className="mt-4 rounded-2xl border border-dashed border-[#e0e0dc] bg-white px-4 py-3 text-[12px] leading-relaxed text-[#1a1a1a]/45">
-                  블로그/자료/이벤트 상세처럼 slug가 필요한 동적 주소는 각 콘텐츠 상세 화면에서
-                  복사하는 흐름으로 남겨둡니다.
-                </div>
-              </PanelCard>
+          {activeTab === "links" && <SiteLinksPanel />}
 
-              {SITE_LINK_GROUPS.map((group) => (
-                <PanelCard
-                  key={group.title}
-                  title={group.title}
-                  description={group.description}
-                  badge={`${group.links.length}개`}
-                >
-                  <div className="mb-1 flex justify-end">
-                    <CopyValueButton
-                      value={formatSiteLinkGroupForCopy(currentOrigin, group)}
-                      label="그룹 복사"
-                    />
-                  </div>
-                  <div>
-                    {group.links.map((link) => (
-                      <SiteLinkRow
-                        key={link.path}
-                        link={link}
-                        currentOrigin={currentOrigin}
-                      />
-                    ))}
-                  </div>
-                </PanelCard>
-              ))}
-            </>
-          )}
-
-          {activeTab === "integrations" && (
+          {activeTab === "integrations" && settings && (
             <IntegrationControlPanel
               active={activeIntegrationSection}
               onChange={setActiveIntegrationSection}
@@ -1917,7 +1891,7 @@ export default function SettingsPage() {
             </IntegrationControlPanel>
           )}
 
-          {activeTab === "notifications" && (
+          {activeTab === "notifications" && settings && (
             <>
               <PanelCard
                 title="발송 시간"
@@ -2141,7 +2115,7 @@ export default function SettingsPage() {
           {activeTab === "members" && <MembersPanel />}
 
           {activeTab === "contacts" && <TeamContactsPanel />}
-        </main>
+        </div>
       </div>
 
       {toast ? <Toast msg={toast.msg} type={toast.type} /> : null}
