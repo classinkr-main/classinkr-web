@@ -616,7 +616,7 @@ export const GOLDEN_EFFECT_LOGS: Record<string, unknown[]> = {
         "scopeTag": "critical_control",
         "title": "리드 저장 또는 전달 실패",
         "message": "Failed to store the lead record.",
-        "routeUrl": "/admin/settings",
+        "routeUrl": "/admin/settings?tab=integrations",
         "source": "lead",
         "payload": {
           "source": "contact_page",
@@ -839,7 +839,7 @@ export const GOLDEN_EFFECT_LOGS: Record<string, unknown[]> = {
         "scopeTag": "critical_control",
         "title": "리드 전달 경고가 발생했습니다",
         "message": "Webhook: 500 | golden subscriber down",
-        "routeUrl": "/admin/settings",
+        "routeUrl": "/admin/settings?tab=integrations",
         "source": "lead",
         "sourceId": "lead-golden-delivery",
         "payload": {
