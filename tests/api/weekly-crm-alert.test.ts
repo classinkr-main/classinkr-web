@@ -1,0 +1,80 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
+import { NextRequest } from "next/server"
+import { GET, POST } from "@/app/api/cron/weekly-crm-alert/route"
+import { compareSalesKpi, weeklyCard, weeklyMonths } from "@/lib/branch/weekly-crm-alert"
+import { KPI_METRICS, type KpiRow } from "@/lib/branch/parsers/kpi"
+
+const h = vi.hoisted(() => ({ receipt: new Map<string, string>(), collect: vi.fn() }))
+vi.mock("@/lib/branch/weekly-crm-alert", async (getActual) => ({
+  ...await getActual<typeof import("@/lib/branch/weekly-crm-alert")>(), readWeeklyChecks: h.collect,
+}))
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ from: () => ({
+  insert: async (row: { period: string; mode: string; status: string }) => {
+    const key = row.period + row.mode
+    if (h.receipt.has(key)) return { error: { code: "23505" } }
+    h.receipt.set(key, row.status)
+    return {}
+  },
+  update: ({ status }: { status: string }) => ({ match: (q: { period: string; mode: string; status: string }) => {
+    const key = q.period + q.mode, matched = h.receipt.get(key) === q.status
+    if (matched) h.receipt.set(key, status)
+    const result = () => ({ data: matched ? { status } : null, error: null })
+    return { select: () => ({ single: result, maybeSingle: result }) }
+  } }),
+  select: () => ({ match: (q: { period: string; mode: string }) => ({
+    single: () => ({ data: { status: h.receipt.get(q.period + q.mode) } }),
+  }) }),
+}) }) }))
+const req = (path = "", token = "cron") => new NextRequest("https://example.org/cron" + path, { headers: { Authorization: "Bearer " + token } })
+const send = vi.fn()
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-12-04T08:00:00Z"))
+  vi.stubEnv("CRON_SECRET", "cron")
+  vi.stubEnv("WECOM_NEO_SYNC_WEBHOOK_URL", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=example")
+  h.receipt.clear()
+  h.collect.mockResolvedValue([{ label: "매출", counts: { "확정 매출": 2 } }])
+  send.mockReset().mockImplementation(async () => Response.json({ errcode: 0 }))
+  vi.stubGlobal("fetch", send)
+})
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals() })
+
+describe("홈페이지 주간 대조", () => {
+  it("대조 주간의 두 달을 KST로 고른다", () => {
+    expect(weeklyMonths(new Date("2026-12-04T08:00Z"))).toEqual(["2026-11", "2026-12"])
+  })
+  it("동일 담당·지표의 목표와 실적이 모두 달라도 한 건이다", () => {
+    const pairs = Object.fromEntries(KPI_METRICS.map(k => [k, { actual: 1, goal: 2 }])) as KpiRow["pairs"]
+    const expected = { member: "박한", pairs }
+    const actual = { member: "Han", pairs: { ...pairs, VST: { actual: 2, goal: 3 } } }
+    expect(compareSalesKpi([expected], [actual]).counts).toEqual({ 방문: 1 })
+    expect(compareSalesKpi([], [actual]).unavailable).toBe(true)
+    expect(compareSalesKpi([expected, expected], [actual]).unavailable).toBe(true)
+  })
+  it("확인 불가를 0건과 구분한다", () => {
+    expect(weeklyCard("2026-12-04", [{ label: "매출", counts: {} }])).toBeNull()
+    expect(weeklyCard("2026-12-04", [{ label: "매출", counts: {}, unavailable: true }])?.template_card.sub_title_text).toContain("확인 불가")
+  })
+  it("권한과 요일을 검사하고 미리보기는 발송하지 않는다", async () => {
+    expect((await POST(req("", "wrong"))).status).toBe(401)
+    vi.setSystemTime(new Date("2026-12-03T08:00Z"))
+    expect((await (await GET(req())).json()).status).toBe("outside_schedule")
+    expect((await (await GET(req("?dryRun=1"))).json()).status).toBe("preview")
+    expect(send).not.toHaveBeenCalled()
+    expect(h.receipt.size).toBe(0)
+  })
+  it("테스트와 실발송을 독립적으로 한 번만 보낸다", async () => {
+    await Promise.all([POST(req()), POST(req()), GET(req()), GET(req())])
+    expect(send).toHaveBeenCalledTimes(2)
+    expect([...h.receipt.values()]).toEqual(["sent", "sent"])
+  })
+  it("전달 여부가 불명확하면 반복하지 않고 명시적인 거절만 재시도한다", async () => {
+    send.mockRejectedValueOnce(new Error("timeout"))
+    expect((await POST(req())).status).toBe(502)
+    expect((await POST(req())).status).toBe(409)
+    send.mockResolvedValueOnce(Response.json({ errcode: 93000 }))
+    expect((await GET(req())).status).toBe(502)
+    expect((await GET(req())).status).toBe(200)
+    expect(send).toHaveBeenCalledTimes(3)
+  })
+})
