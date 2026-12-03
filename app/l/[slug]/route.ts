@@ -2,30 +2,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { NextRequest, NextResponse } from "next/server"
 
-const LANDING_SLUGS: Record<string, string> = {
-  enterprise: "enterprise",
-  bigs: "enterprise",
-  landing_bigs: "enterprise",
-  "landing-bigs": "enterprise",
-  managed: "managed",
-  medium: "managed",
-  landing_medium: "managed",
-  "landing-medium": "managed",
-  kids: "kids",
-  landing_kids: "kids",
-  "landing-kids": "kids",
-  online: "online",
-  landing_online: "online",
-  "landing-online": "online",
-  "meets-july": "meets-july",
-  meets: "meets-july",
-  meets7: "meets-july",
-  meets_july: "meets-july",
-  "0730-31": "meets-july",
-  "0730_31": "meets-july",
-  landing_meets: "meets-july",
-  "landing-meets": "meets-july",
-}
+import { resolveLandingSlug } from "@/lib/landing-pages"
 
 export const runtime = "nodejs"
 
@@ -39,7 +16,7 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params
-  const landingSlug = LANDING_SLUGS[slug]
+  const landingSlug = resolveLandingSlug(slug)
 
   if (!landingSlug) {
     return new Response("Landing not found", { status: 404 })

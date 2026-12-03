@@ -3,32 +3,31 @@
 import { useState, useEffect, useCallback, useMemo } from "react"
 import type { ReactNode } from "react"
 import dynamic from "next/dynamic"
-import { INTRO_CASES, INTRO_CASES_PATH, INTRO_PATH, getIntroCasePath } from "@/lib/introduction/content"
 import {
   Save,
   CheckCircle2,
-  Check,
   XCircle,
-  Loader2,
   ExternalLink,
+  Loader2,
   Zap,
   ShieldCheck,
   LayoutGrid,
   Sparkles,
-  Copy,
   Code2,
   Globe,
   UserCog,
   KeyRound,
   Contact,
   History,
-  Search,
 } from "lucide-react"
 
 import { MembersPanel } from "@/components/admin/settings/MembersPanel"
 import { SecurityPanel } from "@/components/admin/settings/SecurityPanel"
 import { TeamContactsPanel } from "@/components/admin/settings/TeamContactsPanel"
 import { UpdatesPanel } from "@/components/admin/settings/UpdatesPanel"
+import { SiteLinksPanel } from "@/components/admin/settings/SiteLinksPanel"
+import { CopyValueButton } from "@/components/admin/settings/CopyValueButton"
+import { PanelCard } from "@/components/admin/settings/PanelCard"
 import { NotificationIcon } from "@/components/notifications/NotificationIcon"
 import { adminFetch, adminFetchJson, adminFetchJsonCached } from "@/lib/admin-client"
 import {
@@ -59,7 +58,7 @@ import {
 } from "@/lib/notifications/types"
 import { NOTIFICATION_TONE_STYLES } from "@/lib/notifications/ui"
 import type { SiteSettings } from "@/lib/site-settings-types"
-import { SITE_URL, toAbsoluteUrl } from "@/lib/seo"
+import { SITE_URL } from "@/lib/seo"
 import {
   WEBHOOK_SETTING_KEYS,
   isWebhookEnabled,
@@ -114,33 +113,6 @@ function splitEmails(value: string) {
   )]
 }
 
-async function copyTextToClipboard(value: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    return true
-  } catch {
-    if (typeof document === "undefined") return false
-  }
-
-  const textarea = document.createElement("textarea")
-  textarea.value = value
-  textarea.setAttribute("readonly", "")
-  textarea.style.position = "fixed"
-  textarea.style.left = "-9999px"
-  textarea.style.top = "0"
-  document.body.appendChild(textarea)
-
-  try {
-    textarea.focus()
-    textarea.select()
-    return document.execCommand("copy")
-  } catch {
-    return false
-  } finally {
-    document.body.removeChild(textarea)
-  }
-}
-
 function Toast({ msg, type }: { msg: string; type: "success" | "error" }) {
   return (
     <div
@@ -178,52 +150,6 @@ function Section({
       </div>
       {children}
     </div>
-  )
-}
-
-function CopyValueButton({
-  value,
-  label = "복사",
-}: {
-  value: string
-  label?: string
-}) {
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle")
-
-  const handleCopy = async () => {
-    const copied = await copyTextToClipboard(value)
-    setCopyState(copied ? "copied" : "failed")
-    window.setTimeout(() => setCopyState("idle"), 1800)
-  }
-  const copyStateClassName =
-    copyState === "copied"
-      ? "border-[#D1FAE5] bg-[#ECFDF5] text-[#084734]"
-      : copyState === "failed"
-        ? "border-[#F6D5C5] bg-[#FEF3EE] text-[#B85C33]"
-        : "border-[#e8e8e4] bg-white text-[#1a1a1a]/60 hover:border-[#c8c8c4] hover:text-[#111110]"
-  const copyStateIcon =
-    copyState === "copied" ? (
-      <Check className="h-3.5 w-3.5" />
-    ) : copyState === "failed" ? (
-      <XCircle className="h-3.5 w-3.5" />
-    ) : (
-      <Copy className="h-3.5 w-3.5" />
-    )
-  const copyStateLabel =
-    copyState === "copied" ? "복사됨" : copyState === "failed" ? "복사 실패" : label
-
-  return (
-    <button
-      type="button"
-      onClick={() => void handleCopy()}
-      className={cn(
-        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-2 text-[12px] font-medium transition-all",
-        copyStateClassName
-      )}
-    >
-      {copyStateIcon}
-      {copyStateLabel}
-    </button>
   )
 }
 
@@ -671,19 +597,6 @@ type SettingsTab =
 
 type SettingsKey = keyof SiteSettings
 
-type SiteLinkItem = {
-  label: string
-  path: string
-  description: string
-  badge?: string
-}
-
-type SiteLinkGroup = {
-  title: string
-  description: string
-  links: SiteLinkItem[]
-}
-
 const NAV_ITEMS: Array<{
   key: SettingsTab
   label: string
@@ -696,7 +609,7 @@ const NAV_ITEMS: Array<{
   // 켜고 꺼도 홈페이지가 바뀌지 않는데 "즉시 반영" 배지가 붙어 있었다.
   // 타입/SECTION_FIELDS/렌더 블록과 DB 컬럼은 유지 — ?tab=general 직접 진입과
   // 나중에 배너를 실제로 구현할 때를 위해 남긴다.
-  { key: "updates", label: "업데이트 로그", desc: "팀에 게시된 패치노트", icon: <History className="size-4" /> },
+  { key: "updates", label: "업데이트 로그", desc: "홈·어드민과 ClassIn 제품 소식", icon: <History className="size-4" /> },
   {
     key: "links",
     label: "랜딩페이지 주소",
@@ -740,245 +653,6 @@ const NAV_ITEMS: Array<{
     label: "담당자 표",
     desc: "갈매봇 담당자 안내",
     icon: <Contact className="w-4 h-4" />,
-  },
-]
-
-const SITE_LINK_GROUPS: SiteLinkGroup[] = [
-  {
-    title: "핵심 랜딩",
-    description: "상담, 캠페인, 운영 채널에서 가장 자주 공유하는 진입점입니다.",
-    links: [
-      {
-        label: "메인 랜딩",
-        path: "/",
-        description: "공개 홈페이지 첫 화면",
-        badge: "홈",
-      },
-      {
-        label: "회사 소개",
-        path: "/about",
-        description: "브랜드와 회사 소개 페이지",
-      },
-      {
-        label: "도입 문의",
-        path: "/contact",
-        description: "상담 문의와 리드 수집 페이지",
-      },
-      { label: "쇼룸 방문 예약", path: "/showroom", description: "클래스인 제품 체험 및 방문 신청" },
-    ],
-  },
-  {
-    title: "캠페인 랜딩",
-    description: "학원 유형에 맞춰 제품과 운영 방식을 소개하는 고객 공유용 페이지입니다.",
-    links: [
-      { label: "OMO 랜딩", path: "/l/omo1", description: "온·오프라인을 연결하는 클래스인 교육 운영 방식" },
-      { label: "다지점 학원", path: "/l/enterprise", description: "본사 기준으로 수업과 지점 운영을 관리하는 학원" },
-      { label: "관리형 학원", path: "/l/managed", description: "수업 이후의 학습 과정까지 관리하는 학원" },
-      { label: "온라인 학원", path: "/l/online", description: "온라인 수업과 수업 전후 운영을 연결하는 학원" },
-      { label: "유아·초등 학원", path: "/l/kids", description: "유아·초등 수업 기록과 학부모 공유가 필요한 학원" },
-    ],
-  },
-  // 서비스 소개서 랜딩(2026-11-06). 대표 1개 + 상황별 전달 자료 2개 + 문서형 원문 + 사례.
-  {
-    title: "서비스 소개서",
-    description: "상담 전·후 고객에게 보내는 소개 랜딩입니다. 대표 랜딩 외에 상황에 맞는 전달용 랜딩을 고릅니다.",
-    links: [
-      {
-        label: "서비스 소개서",
-        path: INTRO_PATH,
-        description: "클래스인·클래스인 X·수업 영상·사례를 한 장에 담은 대표 랜딩",
-        badge: "대표",
-      },
-      {
-        label: "문제→해결 스토리",
-        path: `${INTRO_PATH}/story`,
-        description: "'수업 준비 도구가 너무 많다'에서 시작하는 설득형 — 처음 검토하는 원장님께",
-        badge: "전달용",
-      },
-      {
-        label: "현장 사례 중심",
-        path: `${INTRO_PATH}/proof`,
-        description: "실제 교실 사진·사례 17곳으로 보여 주는 신뢰형 — 사례를 묻는 고객께",
-        badge: "전달용",
-      },
-      {
-        label: "소개서 전체(문서형)",
-        path: `${INTRO_PATH}/full`,
-        description: "Notion 원문 전체 — 도입 배경·타사 비교표·하드웨어 스펙 토글 포함",
-        badge: "원문",
-      },
-      {
-        label: "고객 사례 목록",
-        path: INTRO_CASES_PATH,
-        description: `스마트 교실 구성 사례 ${INTRO_CASES.length}곳 — 공교육·사교육·기타교육 필터`,
-      },
-    ],
-  },
-  // 사례 목록은 lib/introduction/content.ts 의 INTRO_CASES 에서 만든다 — 사례를 더하면 여기도 따라온다.
-  {
-    title: "서비스 소개서 · 고객 사례",
-    description: "사례를 묻는 고객에게 바로 보내기 좋은 기관별 사례 주소입니다.",
-    links: INTRO_CASES.map((item) => ({
-      label: item.name,
-      path: getIntroCasePath(item.slug),
-      description: item.summary.replace(/\*\*(.+?)\*\*/g, "$1"),
-      badge: `${item.sector} · ${item.country}`,
-    })),
-  },
-  {
-    title: "가격·도입",
-    description: "견적 안내와 결제 전환에 연결되는 주소입니다.",
-    links: [
-      {
-        label: "가격 안내",
-        path: "/pricing",
-        description: "플랜과 가격 구조 안내",
-      },
-      {
-        label: "가격 시뮬레이션",
-        path: "/pricing/simulator",
-        description: "기관 규모별 예상 비용 계산",
-        badge: "계산기",
-      },
-      {
-        label: "가격 시뮬레이션(KRW)",
-        path: "/pricing/simulator/krw",
-        description: "1 CNY=200원, 1 USD=1,500원 기준 원화 환산",
-        badge: "KRW",
-      },
-      {
-        label: "체크아웃",
-        path: "/checkout",
-        description: "소프트웨어 플랜 결제 페이지",
-      },
-    ],
-  },
-  {
-    title: "제품·자료",
-    description: "제품 소개와 자료 탐색에 쓰는 고정 경로입니다.",
-    links: [
-      {
-        label: "제품 소개",
-        path: "/product",
-        description: "Classin Home 제품 전체 소개",
-      },
-      {
-        label: "소프트웨어",
-        path: "/product/sw",
-        description: "SW 기능과 운영 흐름 소개",
-      },
-      {
-        label: "하드웨어",
-        path: "/product/hw",
-        description: "HW 구성과 설치 안내",
-      },
-      { label: "수업 녹화", path: "/product/recording", description: "자동 녹화와 다시보기 안내" },
-      { label: "AI 강의 평가", path: "/product/ai-report", description: "수업 녹화 기반 AI 강의 평가와 리포트 소개" },
-      { label: "앱 다운로드", path: "/download", description: "PC 및 모바일 클래스인 앱 설치" },
-      {
-        label: "자료실",
-        path: "/resources",
-        description: "다운로드 및 운영 자료",
-      },
-      {
-        label: "문서",
-        path: "/docs",
-        description: "카테고리형 가이드 문서",
-      },
-      {
-        label: "문서 검색",
-        path: "/docs/search",
-        description: "문서 검색 화면",
-      },
-    ],
-  },
-  {
-    title: "문서 카테고리",
-    description: "상담/지원 답변에서 바로 연결하기 좋은 문서 섹션입니다.",
-    links: [
-      {
-        label: "도입 시작",
-        path: "/docs/start",
-        description: "도입 전 FAQ와 시작 가이드",
-      },
-      {
-        label: "소프트웨어 문서",
-        path: "/docs/software",
-        description: "소프트웨어 운영 가이드",
-      },
-      {
-        label: "관리자 문서",
-        path: "/docs/admin",
-        description: "관리자 콘솔과 운영 표준",
-      },
-      {
-        label: "교사용 문서",
-        path: "/docs/teacher",
-        description: "수업 개설과 강의 운영 가이드",
-      },
-      {
-        label: "학생용 문서",
-        path: "/docs/student",
-        description: "학생 참여와 학습 흐름 안내",
-      },
-      {
-        label: "하드웨어 문서",
-        path: "/docs/hardware",
-        description: "하드웨어 설치와 운영 안내",
-      },
-      {
-        label: "스마트보드 문서",
-        path: "/docs/board",
-        description: "전자칠판 사용과 문제 해결",
-      },
-    ],
-  },
-  {
-    title: "콘텐츠·소식",
-    description: "블로그, 이벤트, 업데이트 공유용 링크입니다.",
-    links: [
-      {
-        label: "블로그",
-        path: "/blog",
-        description: "콘텐츠 목록",
-      },
-      {
-        label: "이벤트",
-        path: "/events",
-        description: "진행/종료 이벤트 목록",
-      },
-      {
-        label: "업데이트",
-        path: "/updates",
-        description: "제품과 운영 변경 사항",
-      },
-      {
-        label: "FAQ",
-        path: "/faq",
-        description: "자주 묻는 질문",
-      },
-    ],
-  },
-  {
-    title: "운영·정책",
-    description: "정책과 데이터 삭제 요청처럼 안내 문구에 자주 들어가는 주소입니다.",
-    links: [
-      {
-        label: "개인정보 처리방침",
-        path: "/privacy",
-        description: "개인정보 처리방침",
-      },
-      {
-        label: "이용약관",
-        path: "/terms",
-        description: "서비스 이용약관",
-      },
-      {
-        label: "데이터 삭제 요청",
-        path: "/data-deletion",
-        description: "사용자 데이터 삭제 요청 안내",
-      },
-    ],
   },
 ]
 
@@ -1026,124 +700,6 @@ function sectionDirtyCount(current: SiteSettings, baseline: SiteSettings, sectio
 
 function formatTime(value: Date) {
   return value.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })
-}
-
-function PanelCard({
-  title,
-  description,
-  children,
-  badge,
-}: {
-  title: string
-  description?: string
-  children: ReactNode
-  badge?: string
-}) {
-  return (
-    <section className="bg-white rounded-2xl border border-[#e8e8e4] overflow-hidden">
-      <div className="flex flex-col gap-3 border-b border-[#e8e8e4] px-4 py-4 sm:flex-row sm:items-start sm:justify-between sm:px-6 sm:py-5">
-        <div>
-          <h3 className="text-[15px] font-semibold text-[#111110]">{title}</h3>
-          {description && <p className="text-[12px] text-[#1a1a1a]/40 mt-1">{description}</p>}
-        </div>
-        {badge && (
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f0f0ec] text-[#1a1a1a]/50 text-[11px] font-medium">
-            {badge}
-          </span>
-        )}
-      </div>
-      <div className="px-4 py-4 sm:px-6 sm:py-5">{children}</div>
-    </section>
-  )
-}
-
-function formatSiteLinkGroupForCopy(group: SiteLinkGroup) {
-  return [
-    `[${group.title}]`,
-    ...group.links.map((link) => `${link.label}: ${toAbsoluteUrl(link.path)}`),
-  ].join("\n")
-}
-
-function SiteLinkRow({ link }: { link: SiteLinkItem }) {
-  const siteUrl = toAbsoluteUrl(link.path)
-
-  return (
-    <div className="grid gap-3 border-b border-[#e8e8e4] py-4 last:border-0 lg:grid-cols-[minmax(0,1fr)_minmax(240px,0.9fr)_auto] lg:items-center">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-[13px] font-medium text-[#111110]">{link.label}</p>
-          {link.badge ? (
-            <span className="inline-flex rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-medium text-[#084734]">
-              {link.badge}
-            </span>
-          ) : null}
-        </div>
-        <p className="mt-0.5 text-[12px] leading-relaxed text-[#1a1a1a]/45">
-          {link.description}
-        </p>
-      </div>
-
-      <div className="min-w-0 rounded-xl border border-[#e8e8e4] bg-[#fafaf8] px-3 py-2">
-        <code className="block truncate text-[12px] text-[#111110]">{siteUrl}</code>
-        <code className="mt-1 block truncate text-[11px] text-[#1a1a1a]/35">{link.path}</code>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-        <CopyValueButton value={siteUrl} label="URL 복사" />
-        <CopyValueButton value={link.path} label="경로 복사" />
-        <a
-          href={siteUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`${link.label} 새 창에서 열기`}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#e8e8e4] bg-white text-[#1a1a1a]/45 transition-colors hover:border-[#c8c8c4] hover:text-[#111110]"
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-        </a>
-      </div>
-    </div>
-  )
-}
-
-function SiteLinksPanel() {
-  const [query, setQuery] = useState("")
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const groups = SITE_LINK_GROUPS.map((group) => ({
-    ...group,
-    links: group.links.filter((link) => {
-      const searchable = `${group.title} ${link.label} ${link.description} ${link.badge ?? ""} ${toAbsoluteUrl(link.path)}`.toLowerCase()
-      return terms.every((term) => searchable.includes(term))
-    }),
-  })).filter((group) => group.links.length > 0)
-  const count = groups.reduce((total, group) => total + group.links.length, 0)
-
-  return (
-    <>
-      <PanelCard title="랜딩페이지 주소" description={`고객 공유용 주소 · ${SITE_URL}`}>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="relative min-w-0 flex-1">
-            <span className="sr-only">랜딩페이지 주소 검색</span>
-            <Search aria-hidden="true" className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#1a1a1a]/45" />
-            <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="페이지 이름 또는 주소 검색" className="pl-9" />
-          </label>
-          {count > 0 && (
-            <CopyValueButton value={groups.map(formatSiteLinkGroupForCopy).join("\n\n")} label={terms.length ? "검색 결과 복사" : "전체 복사"} />
-          )}
-        </div>
-        <p role="status" className="mt-2 text-[12px] text-[#1a1a1a]/60">
-          {count > 0 ? `${count}개 주소` : "검색 조건에 맞는 주소가 없습니다."}
-        </p>
-      </PanelCard>
-      {groups.map((group) => (
-        <PanelCard key={group.title} title={group.title} description={group.description}>
-          <div className="mb-1 flex justify-end">
-            <CopyValueButton value={formatSiteLinkGroupForCopy(group)} label="그룹 복사" />
-          </div>
-          {group.links.map((link) => <SiteLinkRow key={link.path} link={link} />)}
-        </PanelCard>
-      ))}
-    </>
-  )
 }
 
 export default function SettingsPage() {
