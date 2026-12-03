@@ -332,12 +332,12 @@ describe("간소 사이드바", () => {
     expect(designated).not.toContain("최고 관리자")
   })
 
-  it("요청만 시스템에 접히고 다른 묶음과 편집 진입점은 표시하지 않는다", () => {
+  it("설정과 요청을 시스템에 접고 다른 묶음과 편집 진입점은 표시하지 않는다", () => {
     const html = render(LEDGER, SIMPLE)
     for (const label of ["고객·매출", "마케팅·분석", "기타", "숨긴 탭", "다시 표시", "사이드바 편집"]) {
       expect(html, label).not.toContain(label)
     }
-    expect(foldCount(html, "시스템")).toBe(1)
+    expect(foldCount(html, "시스템")).toBe(2)
     expect(hiddenCount(html)).toBeNull()
     expect(navHrefs(render("/admin/requests", SIMPLE))).toContain("/admin/requests")
     // 빠른 이동(⌘K)·로그아웃은 남는다 — 팔레트 목록은 따로 걸러진다(command-palette.test.ts).
@@ -367,7 +367,6 @@ describe("간소 사이드바", () => {
   it.each([
     ["/admin/crm", "CRM"],
     ["/admin/crm/deals/rev-sheet", "매출시트"],
-    ["/admin/settings", "설정"],
     ["/admin/calendar", "캘린더"],
     ["/admin/docs", "CS 콘솔"],
   ])("주소로 들어간 숨긴 화면 %s — 헤더는 %s, 메뉴는 여전히 네 개, 숨긴 탭 묶음은 펼쳐지지 않는다", (pathname, label) => {
@@ -377,6 +376,14 @@ describe("간소 사이드바", () => {
     expect(activeNavHrefs(html)).toEqual([])
     expect(html).not.toContain("숨긴 탭")
     expect(html).not.toContain("접근 권한이 없습니다")
+  })
+
+  it("설정에서는 매니저의 운영 도구 묶음에 설정이 활성화된다", () => {
+    const html = render("/admin/settings", SIMPLE)
+    expect(mobileHeader(html)).toContain("설정")
+    expect(navHrefs(desktopAside(html))).toContain("/admin/settings")
+    expect(activeNavHrefs(html)).toContain("/admin/settings")
+    expect(navHrefs(mobileBottomBar(html))).toEqual(SIMPLE_HREFS)
   })
 
   // 2026-11-23 — 하드웨어 재고는 이제 숨긴 화면이 아니다(위 표에서 여기로 옮겼다). 하위 화면에서도

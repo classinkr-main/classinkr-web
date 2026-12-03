@@ -33,11 +33,12 @@ function projectRow(row: Row, columns: string): Row {
   return Object.fromEntries(columns.split(",").map((column) => [column, row[column]]))
 }
 
-function patchNotesClient() {
-  const calls: { select?: string; limit?: number } = {}
+function patchNotesClient(rows: Row[]) {
+  const calls: { select?: string; limit?: number; status?: string } = {}
   const resolve = () => {
-    const rows = ROWS.slice(0, calls.limit ?? ROWS.length).map((row) => projectRow(row, calls.select ?? "*"))
-    return Promise.resolve({ data: rows, error: null })
+    const matchingRows = rows.filter((row) => calls.status === undefined || row.status === calls.status)
+    const data = matchingRows.slice(0, calls.limit).map((row) => projectRow(row, calls.select ?? "*"))
+    return Promise.resolve({ data, error: null })
   }
   const from = vi.fn(() => ({
     select: (columns: string) => {
@@ -45,6 +46,10 @@ function patchNotesClient() {
       return {
         order: () => {
           const query = {
+            eq: (_column: "status", status: string) => {
+              calls.status = status
+              return query
+            },
             limit: (n: number) => {
               calls.limit = n
               return { then: resolve().then.bind(resolve()) }
@@ -60,9 +65,9 @@ function patchNotesClient() {
   return { from, calls }
 }
 
-async function loadRepository() {
+async function loadRepository(rows = ROWS) {
   vi.resetModules()
-  const client = patchNotesClient()
+  const client = patchNotesClient(rows)
   vi.doMock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: vi.fn(() => client) }))
   const repository = await import("@/lib/repositories/patch-notes")
   return { repository, client }
@@ -109,6 +114,29 @@ describe("getAllPatchNotes options", () => {
     expect(notes).toHaveLength(1)
     expect(notes[0].changes).toHaveLength(1)
   })
+
+  it("게시된 최신 로그를 요청하면 최신 초안을 건너뛰고 변경사항을 돌려준다", async () => {
+    const { repository, client } = await loadRepository([
+      { ...ROWS[0], id: "draft", date: "2026-10-01", status: "draft" },
+      ...ROWS,
+    ])
+    const notes = await repository.getAllPatchNotes({ status: "published", limit: 1 })
+    expect(client.calls).toEqual({ select: "*", status: "published", limit: 1 })
+    expect(notes.map((note) => note.id)).toEqual(["n2"])
+    expect(notes[0].changes).toHaveLength(1)
+  })
+
+  it("이전 방식으로 저장된 로그의 변경 유형과 ID를 일관되게 읽는다", async () => {
+    const { repository } = await loadRepository([{
+      ...ROWS[0],
+      changes: [{ type: "feature", description: "새 기능" }, { type: "improvement", description: "사용성 개선" }],
+    }])
+    const [note] = await repository.getAllPatchNotes({ status: "published" })
+    expect(note.changes).toEqual([
+      { id: "legacy-0", type: "feat", text: "새 기능" },
+      { id: "legacy-1", type: "improve", text: "사용성 개선" },
+    ])
+  })
 })
 
 describe("GET /api/admin/patch-notes", () => {
@@ -140,6 +168,13 @@ describe("GET /api/admin/patch-notes", () => {
     await GET(new NextRequest("http://localhost/api/admin/patch-notes"))
     expect(getAllPatchNotes).toHaveBeenCalledWith()
     expect(getAllPatchNotes.mock.calls[0]).toHaveLength(0)
+  })
+
+  it("설정의 업데이트 로그는 저장소에서 게시 상태만 조회한다", async () => {
+    const { GET } = await import("@/app/api/admin/patch-notes/route")
+    const res = await GET(new NextRequest("http://localhost/api/admin/patch-notes?status=published"))
+    expect(res.status).toBe(200)
+    expect(getAllPatchNotes).toHaveBeenCalledWith({ status: "published" })
   })
 
   it("limit은 양의 정수만, 100으로 캡·불량 값은 무시", async () => {

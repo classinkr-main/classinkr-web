@@ -1,12 +1,13 @@
 import "server-only";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import type { PatchNote, PatchChange, NoteStatus } from "@/lib/patch-notes-data";
+import type { ChangeType, PatchNote, PatchChange, NoteStatus } from "@/lib/patch-notes-data";
 
 export type { PatchNote, PatchChange, NoteStatus, ChangeType } from "@/lib/patch-notes-data";
 
 const sb = () => createSupabaseAdminClient();
 
 export interface GetAllPatchNotesOptions {
+  status?: NoteStatus;
   /** 최신순 상위 n건만 (미지정 = 전체) */
   limit?: number;
   /** true면 changes(jsonb)·타임스탬프를 빼고 id,version,title,date,status만 select — changes는 []로 채운다 */
@@ -22,6 +23,9 @@ export async function getAllPatchNotes(options?: GetAllPatchNotesOptions): Promi
     .from("patch_notes")
     .select(summary ? PATCH_NOTE_SUMMARY_COLUMNS : "*")
     .order("date", { ascending: false });
+  if (options?.status) {
+    query = query.eq("status", options.status);
+  }
   if (options?.limit !== undefined) {
     query = query.limit(options.limit);
   }
@@ -96,8 +100,38 @@ function rowToLegacy(row: any): PatchNote {
     title: row.title,
     date: row.date,
     status: row.status as NoteStatus,
-    changes: (row.changes ?? []) as PatchChange[],
+    changes: readPatchChanges(row.changes),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function readPatchChangeType(value: unknown): ChangeType {
+  switch (value) {
+    case "feature":
+    case "feat":
+      return "feat";
+    case "bugfix":
+    case "fix":
+      return "fix";
+    case "breaking":
+      return "breaking";
+    default:
+      return "improve";
+  }
+}
+
+// Older published notes store description and long type names without change IDs.
+function readPatchChanges(value: unknown): PatchChange[] {
+  if (!Array.isArray(value)) return [];
+  type StoredChange = { id?: unknown; type?: unknown; text?: unknown; description?: unknown };
+  return (value as Array<StoredChange | null>).flatMap((change, index) => {
+    const text = typeof change?.text === "string" ? change.text : change?.description;
+    if (!change || typeof text !== "string") return [];
+    return {
+      id: typeof change.id === "string" && change.id ? change.id : `legacy-${index}`,
+      type: readPatchChangeType(change.type),
+      text,
+    };
+  });
 }

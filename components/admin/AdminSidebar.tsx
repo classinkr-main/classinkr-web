@@ -362,9 +362,6 @@ export const NAV_WARMUP_REQUESTS: Record<string, WarmupEntry[] | (() => WarmupEn
     "/api/admin/automation/rules",
     "/api/admin/automation/logs",
   ],
-  // 회원 관리는 Settings "회원" 탭으로 흡수됐지만, 그 패널은 ?tab=members 일 때만 렌더된다 —
-  // 기본 진입(general)에서 /api/admin/users는 호출되지 않으므로 데우지 않는다.
-  "/admin/settings": ["/api/admin/settings"],
   // 기본 탭 bugs(2026-09-11, 로드맵·공개 기준·데이터 품질·시스템 구조·배포 이력 탭 제거).
   // patch-notes는 탭 컴포넌트가 렌더될 때만 부른다.
   "/admin/dev": ["/api/admin/bugs"],

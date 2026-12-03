@@ -436,12 +436,12 @@ describe("개인 숨김 — 목록과 도달성", () => {
     }
 
     const simpleExpected = hrefsOf(resolveAdminNavAccess(simple({ overrides })).hidden)
-    // 간소: 매출 장부·견적(기본 상시)과 되살린 운영 상태를 뺀 전부가 숨김이다. 하드웨어 재고는 간소
-    // 계정에게도 기본 상시(2026-11-23)지만 여기서는 오버라이드로 숨겼으므로 숨김 쪽에 남는다.
+    // 간소 매니저의 상시 업무, 설정·요청과 다시 표시한 운영 상태는 숨김에서 빠진다.
+    // 하드웨어 재고는 이 오버라이드로 숨겨져 있다.
     expect(simpleExpected).toEqual(
       ADMIN_NAV.map((item) => item.href).filter(
         (href) =>
-          ![...SIMPLE_NAV_PRIMARY_HREFS.filter((primary) => primary !== "/admin/hardware"), "/admin/ops", "/admin/requests"].includes(href)
+          ![...SIMPLE_NAV_PRIMARY_HREFS.filter((primary) => primary !== "/admin/hardware"), "/admin/ops", "/admin/settings", "/admin/requests"].includes(href)
       )
     )
     expect(simpleExpected).toContain("/admin/hardware")
@@ -450,7 +450,9 @@ describe("개인 숨김 — 목록과 도달성", () => {
         hrefsOf(resolveAdminNavAccess({ ...audience, overrides }).hidden),
         audienceLabel(audience)
       ).toEqual(ADMIN_NAV.map((item) => item.href).filter((href) =>
-      simpleExpected.includes(href) || (href === "/admin/requests" && !["ADMIN", "BRANCH", "EDITOR"].includes(audience.role.toUpperCase()))
+      simpleExpected.includes(href)
+        || (href === "/admin/settings" && audience.role.toUpperCase() !== "ADMIN")
+        || (href === "/admin/requests" && !["ADMIN", "BRANCH", "EDITOR"].includes(audience.role.toUpperCase()))
     ))
     }
   })
@@ -672,12 +674,16 @@ describe("(b) 간소 사이드바 계정 — 상시는 Overview·매출 장부·
   })
 
   it.each(SIMPLE_AUDIENCES.map((audience) => [audienceLabel(audience), audience] as const))(
-    "%s — 상시 업무 4개와 요청 메뉴 권한을 적용한다",
+    "%s — 상시 업무 4개와 역할별 운영 메뉴를 표시한다",
     (_label, audience) => {
       const access = resolveAdminNavAccess({ ...audience, overrides: {} })
       expect(access.fullNav).toBe(false)
       expect(hrefsOf(access.primary)).toEqual(["/admin/overview", "/admin/branch/ledger", "/admin/quotes", "/admin/hardware"])
-      const folded = ["ADMIN", "BRANCH", "EDITOR"].includes(audience.role.toUpperCase()) ? ["/admin/requests"] : []
+      const role = audience.role.toUpperCase()
+      const folded = [
+        ...(role === "ADMIN" ? ["/admin/settings"] : []),
+        ...(["ADMIN", "BRANCH", "EDITOR"].includes(role) ? ["/admin/requests"] : []),
+      ]
       expect(foldedHrefsOf(access)).toEqual(folded)
       expect(hrefsOf(access.hidden)).toEqual(
         ADMIN_NAV.map((item) => item.href).filter((href) => !SIMPLE_NAV_PRIMARY_HREFS.includes(href) && !folded.includes(href))
@@ -722,7 +728,7 @@ describe("(b) 간소 사이드바 계정 — 상시는 Overview·매출 장부·
       "/admin/hardware",
       "/admin/crm",
     ])
-    expect(foldedHrefsOf(access)).toEqual(["/admin/analytics", "/admin/requests"])
+    expect(foldedHrefsOf(access)).toEqual(["/admin/analytics", "/admin/settings", "/admin/requests"])
     expect(hrefsOf(access.hidden)).not.toContain("/admin/crm")
   })
 
@@ -745,6 +751,7 @@ describe("(b) 간소 사이드바 계정 — 상시는 Overview·매출 장부·
       "/admin/branch/ledger",
       "/admin/quotes",
       "/admin/hardware",
+      "/admin/settings",
       "/admin/requests",
     ])
     const overview = rows.find((row) => row.item.href === "/admin/overview")
@@ -757,11 +764,12 @@ describe("(b) 간소 사이드바 계정 — 상시는 Overview·매출 장부·
       "/admin/branch/ledger",
       "/admin/quotes",
       "/admin/hardware",
+      "/admin/settings",
       "/admin/requests",
     ])
     expect(
       hrefsOf(getPaletteAdminNavItems(resolveAdminNavAccess(simple({ overrides: { "/admin/analytics": "folded" } }))))
-    ).toEqual(["/admin/overview", "/admin/branch/ledger", "/admin/quotes", "/admin/hardware", "/admin/analytics", "/admin/requests"])
+    ).toEqual(["/admin/overview", "/admin/branch/ledger", "/admin/quotes", "/admin/hardware", "/admin/analytics", "/admin/settings", "/admin/requests"])
   })
 })
 

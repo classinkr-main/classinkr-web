@@ -88,6 +88,8 @@ export const PALETTE_CHILD_COMMANDS: Record<string, AdminPaletteChildCommand[]> 
     { label: "내부 CS", href: "/admin/cs-chatbot", keywords: "내부 cs 챗봇 상담 도우미 소통 가이드 템플릿 대기열 본사 확인 운영 도구 internal support assistant" },
   ],
   "/admin/settings": [
+    { label: "업데이트 로그", href: "/admin/settings?tab=updates", keywords: "패치노트 릴리스 변경 내역 release changelog" },
+    { label: "랜딩페이지 주소", href: "/admin/settings?tab=links", keywords: "공개 주소 홈페이지 링크 고객 공유 landing url" },
     { label: "통합 설정", href: "/admin/settings?tab=integrations", keywords: "설정 settings integrations webhook api key" },
     { label: "회원 관리", href: "/admin/settings?tab=members", keywords: "회원 사용자 권한 계정 users members role" },
     { label: "담당자 표", href: "/admin/settings?tab=contacts", keywords: "담당자 표 담당표 한국팀 본사 1차 대리 연락 방법 갈매봇 contacts" },
