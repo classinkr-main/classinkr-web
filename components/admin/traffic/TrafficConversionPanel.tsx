@@ -299,7 +299,7 @@ export function TrafficConversionPanel({
                 <h3 className="text-[14px] font-semibold text-[#111110]">픽셀 연결 상태</h3>
               </div>
               <Link
-                href="/admin/settings"
+                href="/admin/settings?tab=integrations"
                 className={`inline-flex min-h-11 items-center rounded-md px-3 text-[12px] font-semibold text-[#084734] transition-colors hover:bg-[#ECFDF5] ${FOCUS_RING}`}
               >
                 설정 열기
