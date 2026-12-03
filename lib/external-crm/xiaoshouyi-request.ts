@@ -1,3 +1,6 @@
+import { assertXiaoshouyiOk } from "./query-response"
+export { assertXiaoshouyiOk } from "./query-response"
+
 // 외부 CRM(XiaoshouYi) 접속 공통 계층 — 설정·토큰·HTTP 를 한곳에서 소유한다.
 //
 // 왜 따로 뺐나: 읽기(xiaoshouyi-sync.ts)와 쓰기(xiaoshouyi-write.ts)가 각자 readEnv/
@@ -161,28 +164,6 @@ export async function fetchXiaoshouyiRecord(input: {
   }
 
   return assertXiaoshouyiOk(parsed, `record fetch ${objectApiKey}/${recordId}`)
-}
-
-/**
- * HTTP 200 인데 본문에 실패가 담겨 오는 API 다(예: `{"code":5000047,"msg":"Field data type mismatch"}`).
- * 응답 껍데기만 보고 성공으로 판정하면 실패가 조용히 성공으로 기록된다 — 반드시 code 를 본다.
- *
- * 성공 응답의 데이터 위치가 `data` / 최상위 둘 다 관측되므로 둘 다 받아준다.
- */
-export function assertXiaoshouyiOk(payload: unknown, context: string): Record<string, unknown> {
-  if (!payload || typeof payload !== "object") {
-    throw new Error(`Xiaoshouyi ${context}: unexpected response shape`)
-  }
-
-  const envelope = payload as { code?: unknown; msg?: unknown; data?: unknown }
-  if (envelope.code !== undefined && String(envelope.code) !== "200") {
-    const message = typeof envelope.msg === "string" ? envelope.msg : ""
-    throw new Error(`Xiaoshouyi ${context}: API ${String(envelope.code)}${message ? ` ${message}` : ""}`)
-  }
-
-  const data = envelope.data
-  if (data && typeof data === "object" && !Array.isArray(data)) return data as Record<string, unknown>
-  return envelope as Record<string, unknown>
 }
 
 /**

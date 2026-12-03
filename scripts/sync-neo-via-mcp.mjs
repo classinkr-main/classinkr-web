@@ -9,18 +9,16 @@ import { createClient } from "@supabase/supabase-js"
 
 import { planIncrementalSync, readIncrementalConfig, withIncrementalWhere } from "../lib/external-crm/incremental-window.ts"
 
+import { normalizeCrmName } from "../lib/crm-source-linking.ts"
+import { parseMcpQueryRecords, parseMcpToolPayload } from "../lib/external-crm/query-response.ts"
+import { resolveXiaoshouyiOrderBy } from "../lib/external-crm/sync-query.ts"
+
 const PROJECT_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)))
 const MCP_ROOT_CANDIDATES = [
   resolve(PROJECT_ROOT, "../eeocrm-personal"),
   resolve(homedir(), "Desktop/Projects/eeocrm-personal"),
   "C:/tmp/eeocrm-personal",
 ]
-const MCP_ROOT =
-  process.env.EEOCRM_MCP_ROOT ??
-  MCP_ROOT_CANDIDATES.find((candidate) => existsSync(resolve(candidate, "package.json"))) ??
-  MCP_ROOT_CANDIDATES[0]
-const MCP_SSE_URL =
-  process.env.EEOCRM_MCP_SSE_URL ?? `http://127.0.0.1:${readMcpPort(MCP_ROOT) ?? 3001}/sse`
 const SOURCE_SYSTEM = "xiaoshouyi"
 
 function readMcpPort(root) {
@@ -49,15 +47,6 @@ function loadDotEnvLocal() {
     if (process.env[key] != null) continue
     process.env[key] = rawValue.replace(/^["']|["']$/g, "")
   }
-}
-
-function normalizeCrmName(value) {
-  return String(value ?? "")
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/\s+/g, "")
-    .replace(/주식회사|유한회사|\(주\)|㈜|학원|어학원|캠퍼스|센터|본원|분원/g, "")
-    .replace(/[()（）[\]{}·._-]/g, "")
 }
 
 function firstString(record, keys = []) {
@@ -129,41 +118,14 @@ function toExternalRecord(row, record, syncedAt, runId) {
   }
 }
 
-function getRecordArray(payload) {
-  if (Array.isArray(payload)) return payload
-  if (Array.isArray(payload?.records)) return payload.records
-  if (Array.isArray(payload?.result)) return payload.result
-  if (Array.isArray(payload?.result?.records)) return payload.result.records
-  if (Array.isArray(payload?.data)) return payload.data
-  if (Array.isArray(payload?.data?.records)) return payload.data.records
-  return []
-}
-
-function parseToolJson(result) {
-  const text = result?.content?.find((item) => item?.type === "text")?.text
-  if (!text) return {}
-  return JSON.parse(text)
-}
-
-function resolveOrderBy(row) {
-  const configured = row.order_by ?? (row.fields.includes("updatedAt") ? "updatedAt DESC" : "id DESC")
-  const hasIdOrder = configured
-    .split(",")
-    .map((clause) => clause.trim().split(/\s+/)[0]?.toLowerCase())
-    .includes("id")
-
-  return hasIdOrder || !row.fields.includes("id") ? configured : `${configured}, id DESC`
-}
-
-function buildQuery(row, pageSize, offset) {
+function buildQuery(row, orderBy, pageSize, offset) {
   const fields = row.fields.join(",")
   const whereClause = row.where_clause?.trim()
   const whereSql = whereClause ? ` WHERE ${whereClause}` : ""
-  const orderBy = resolveOrderBy(row)
   return `SELECT ${fields} FROM ${row.object_api_key}${whereSql} ORDER BY ${orderBy} LIMIT ${offset},${pageSize}`
 }
 
-async function createRun(sb, objectApiKey) {
+async function createRun(sb, objectApiKey, transportName) {
   const now = new Date().toISOString()
   const { data, error } = await sb
     .from("external_crm_sync_runs")
@@ -173,7 +135,7 @@ async function createRun(sb, objectApiKey) {
       trigger: "manual",
       status: "running",
       started_at: now,
-      metadata: { via: "eeocrm-personal-mcp", mcpSseUrl: MCP_SSE_URL },
+      metadata: { via: "eeocrm-personal-mcp", transport: transportName },
     })
     .select("id")
     .single()
@@ -203,13 +165,12 @@ async function upsertRows(sb, rows) {
   let count = 0
   for (let start = 0; start < rows.length; start += 100) {
     const chunk = rows.slice(start, start + 100)
-    const { data, error } = await sb
+    const { error } = await sb
       .from("external_crm_records")
       .upsert(chunk, { onConflict: "source_system,object_api_key,external_id" })
-      .select("id")
 
     if (error) throw error
-    count += data?.length ?? chunk.length
+    count += chunk.length
   }
   return count
 }
@@ -223,21 +184,29 @@ async function main() {
     throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SECRET_KEY/SUPABASE_SERVICE_ROLE_KEY")
   }
 
-  const mcpRequire = createRequire(resolve(MCP_ROOT, "package.json"))
+  const root = process.env.EEOCRM_MCP_ROOT ??
+    MCP_ROOT_CANDIDATES.find(candidate => existsSync(resolve(candidate, "package.json"))) ?? MCP_ROOT_CANDIDATES[0]
+  const endpoint = new URL(process.env.EEOCRM_MCP_URL ?? process.env.EEOCRM_MCP_SSE_URL ??
+    `http://127.0.0.1:${readMcpPort(root) ?? 3001}/sse`)
+  const streamable = /\/mcp\/?$/.test(endpoint.pathname)
+  const transportName = streamable ? "streamable-http" : "sse"
+  const mcpRequire = createRequire(resolve(root, "package.json"))
   const { Client } = await import(pathToFileURL(mcpRequire.resolve("@modelcontextprotocol/sdk/client/index.js")))
-  const { SSEClientTransport } = await import(pathToFileURL(mcpRequire.resolve("@modelcontextprotocol/sdk/client/sse.js")))
+  const moduleName = streamable ? "streamableHttp" : "sse"
+  const transports = await import(pathToFileURL(mcpRequire.resolve(`@modelcontextprotocol/sdk/client/${moduleName}.js`)))
+  const Transport = streamable ? transports.StreamableHTTPClientTransport : transports.SSEClientTransport
 
   const sb = createClient(supabaseUrl, supabaseKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   })
   const client = new Client({ name: "classin-neo-mcp-sync", version: "1.0.0" }, { capabilities: {} })
-  const transport = new SSEClientTransport(new URL(MCP_SSE_URL))
+  const transport = new Transport(endpoint)
   await client.connect(transport)
 
   try {
-    const who = parseToolJson(await client.callTool({ name: "crm_whoami", arguments: {} }))
-    if (!who.loggedIn) throw new Error("MCP is not logged in. Run npm run login in C:/tmp/eeocrm-personal.")
-    console.log(`[mcp] logged in as ${who.currentUser ?? "unknown"}`)
+    const who = parseMcpToolPayload(await client.callTool({ name: "crm_whoami", arguments: {} }))
+    if (!who?.loggedIn) throw new Error("NEO MCP login required")
+    console.log(`[mcp] connected (${transportName})`)
 
     const { data: catalog, error: catalogError } = await sb
       .from("crm_xiaoshouyi_query_catalog")
@@ -268,7 +237,8 @@ async function main() {
         plan = planIncrementalSync(incremental, recentRuns ?? [], new Date())
       }
       const queryRow = { ...row, where_clause: withIncrementalWhere(row.where_clause, plan) }
-      const runId = await createRun(sb, row.object_api_key)
+      const orderBy = resolveXiaoshouyiOrderBy(row.fields, row.order_by)
+      const runId = await createRun(sb, row.object_api_key, transportName)
       const syncedAt = new Date().toISOString()
 
       let rowsScanned = 0
@@ -280,9 +250,9 @@ async function main() {
       try {
         for (let page = 0; page < maxPages; page += 1) {
           const offset = page * pageSize
-          const soql = buildQuery(queryRow, pageSize, offset)
-          const payload = parseToolJson(await client.callTool({ name: "crm_soql_query", arguments: { soql } }))
-          const records = getRecordArray(payload)
+          const soql = buildQuery(queryRow, orderBy, pageSize, offset)
+          const response = await client.callTool({ name: "crm_soql_query", arguments: { soql } })
+          const records = parseMcpQueryRecords(response, row.object_api_key)
           pagesScanned += 1
           rowsScanned += records.length
           nextOffset = offset + records.length
@@ -299,17 +269,16 @@ async function main() {
 
         let staleMarked = null
         if (!truncated && plan.mode === "full") {
-          const { data: staleRows, error: staleError } = await sb
+          const { count, error: staleError } = await sb
             .from("external_crm_records")
-            .update({ is_stale: true, stale_at: syncedAt })
+            .update({ is_stale: true, stale_at: syncedAt }, { count: "exact" })
             .eq("source_system", SOURCE_SYSTEM)
             .eq("object_api_key", row.object_api_key)
             .or(`last_seen_run_id.is.null,last_seen_run_id.neq.${runId}`)
             .eq("is_stale", false)
-            .select("id")
 
           if (staleError) throw staleError
-          staleMarked = staleRows?.length ?? 0
+          staleMarked = count
         }
 
         await finishRun(sb, runId, {
@@ -324,7 +293,7 @@ async function main() {
             pagesScanned,
             truncated,
             staleMarked,
-            orderBy: resolveOrderBy(row),
+            orderBy,
             whereClause: queryRow.where_clause ?? null,
             mode: plan.mode,
             ...(plan.mode === "incremental" ? { sinceMs: plan.sinceMs } : {}),

@@ -111,6 +111,13 @@ XIAOSHOUYI_SYNC_MAX_PAGES=20
 운영 원칙:
 
 - 개인 MCP OAuth 토큰을 Vercel 서버 배치 credential로 사용하지 않는다.
+
+### 수동 MCP 동기화 연결 설정 (2026-12-03)
+
+`npm run sync:neo:mcp`는 `.env.local` 또는 환경의 `EEOCRM_MCP_URL`을 읽는다. 공개 주소 `https://meeting.wswer.com/eeocrm/mcp`에는 Streamable HTTP를 사용한다. 12월 3일 외부 연결 점검은 초기화 단계에서 HTTP 503을 받았다. 개인 서버는 기존 `EEOCRM_MCP_SSE_URL`과 `/sse`를 지원한다. SDK 설치 경로는 `EEOCRM_MCP_ROOT`로 지정한다.
+
+이 명령은 인증된 NEO 세션과 어드민 DB를 사용해 수동 동기화를 실행한다. 매일 10시 운영 크론의 REST 주소는 `XIAOSHOUYI_BASE_URL`로 별도 설정한다.
+
 - delete 계열 write-back은 MVP 범위에서 계속 제외한다.
 - service credential 연결 전에는 승인 큐 UI에 직접 전송 버튼을 노출하지 않는다.
 
