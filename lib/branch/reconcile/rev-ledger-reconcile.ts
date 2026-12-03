@@ -440,7 +440,7 @@ function buildSheetChecks(
   const headers = grid[1] ?? []
   const sumRow = grid[0] ?? []
   const cols = resolveRevColumns(headers)
-  const layout = resolveRevLayout(headers.map((cell) => cell?.value ?? null), fiscalYear)
+  const layout = resolveRevLayout(headers.map((cell) => cell?.value ?? null), fiscalYear, "reconcile")
   const blocks = resolveRevMonthBlocks(headers, fiscalYear, cols.monthlyStart)
   const scope = new Set(scopeMonths)
   const parsedByRow = new Map(parsedNow.map((deal) => [deal.sheet_row, deal]))
