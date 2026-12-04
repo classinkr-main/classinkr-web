@@ -145,7 +145,7 @@ describe("장부 표기 도우미(D4)", () => {
 
   it("부제 · 팀 라벨 · 오류 안내 · 추정 각주", () => {
     expect(dshLedgerSubtitle(ledger, FY_KEYS, false, "")).toBe(
-      "Team KR 전사 · 목표 시트 ‘1. DSH’ · 실적 11월까지 시트 · 12월부터 장부 확정 · 팀 필터와 무관",
+      "Team KR 전사 · 목표 시트 ‘1. 대시보드’ · 실적 11월까지 시트 · 12월부터 장부 확정 · 팀 필터와 무관",
     )
     expect(dshLedgerSubtitle(ledger, FY_KEYS, true, "Han")).toBe("개인 DSH · Han · 목표 시트 개인 행 · 실적 12월부터 장부 확정")
     expect(dshTeamLabel("ALL")).toBe("Team KR")
@@ -153,7 +153,7 @@ describe("장부 표기 도우미(D4)", () => {
     expect(dshTeamLabel("BD")).toBe("BD")
     expect(dshLedgerErrorMessage(null)).toBeNull()
     expect(dshLedgerErrorMessage({ ...ledger, ledgerMonths: [], error: "ledger_status_failed" })).toBe(
-      "장부 실적을 계산하지 못해 12월 이후도 시트 ‘1. DSH’ 값을 보여 줍니다 — 새로고침하거나 관리자에게 알려 주세요.",
+      "장부 실적을 계산하지 못해 12월 이후도 시트 ‘1. 대시보드’ 값을 보여 줍니다 — 새로고침하거나 관리자에게 알려 주세요.",
     )
     expect(dshLedgerInferredNotes(ledger)).toEqual([
       "(미구분) = 장부 새 행에 유형(Direct/Channel)이 없음 · 2건",

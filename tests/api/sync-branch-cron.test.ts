@@ -71,7 +71,7 @@ describe("sync-branch cron", () => {
       crmLinks: { reattach: 1, candidates: 2 },
       outcome: "done",
     })
-    expect(runAll).toHaveBeenCalledWith({ trigger: "cron" })
+    expect(runAll).toHaveBeenCalledWith({ trigger: "cron", onlyIfChanged: true })
   })
 
   it("동기화가 ok:false면 crmLinks 없이 그대로 200을 반환한다", async () => {

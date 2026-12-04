@@ -21,6 +21,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { adminFetch, adminFetchJson } from "../client-api"
+import type { BranchPipelineRow } from "../types"
+import {
+  DIRECT_SAVE_CLIENT_TIMEOUT_MS,
+  DIRECT_SAVE_PATH,
+  DIRECT_SAVED_TTL_MS,
+  directCellStatusFrom,
+  directSaveNoResponse,
+  parseDirectSaveResponse,
+  type DirectCellStatus,
+  type DirectSaveResult,
+} from "./direct-save"
+import {
+  laterIso,
+  parseRevIfChanged,
+  REV_IF_CHANGED_PATH,
+  revFreshnessNeedsRefetch,
+  shouldCheckRevFreshness,
+  type RevIfChangedResult,
+} from "./rev-freshness"
 import {
   DRAFT_CONFLICT_MESSAGE,
   type DraftKind,
@@ -40,6 +59,7 @@ import {
   settleNoResponseOutcomes,
   SHEET_WRITE_HISTORY_DELETE_MESSAGE,
   SHEET_WRITE_STATE_OFF,
+  sheetBaselineForRow,
   toApplyOutcome,
   type ApplySheetOutcome,
   type SheetWriteState,
@@ -259,6 +279,88 @@ function writeLocalDrafts(drafts: LedgerDraft[]) {
   }
 }
 
+// ── 로컬 임시 초안 재전송 표식(R-18) ─────────────────────────────────────────
+// 아직 못 보낸 local-* 초안은 브라우저 저장소에 남아 탭끼리 함께 본다. 두 탭이 같은 초안을 각자 다시 보내면 서버에 두 건이
+// 생긴다(셀 초안은 같은 칸 판정이 막지만 레일 초안은 못 막는다). 그래서 보내기 전에 "이 탭이 보낸다" 표식을 저장소에 남기고,
+// 보낸 뒤에는 서버 id 를 적는다 — 다른 탭은 표식을 보고 건너뛴다. 하루 지난 표식은 지운다.
+
+const DRAFT_SENT_STORAGE_KEY = "classin:sales-ledger-drafts:sent:v1"
+/** 보낸 표식 보관 기간 — 그 사이 다른 탭이 같은 local-* 를 다시 보지 않을 만큼. */
+export const DRAFT_SENT_MARKER_TTL_MS = 24 * 60 * 60 * 1000
+/** "보내는 중" 표식이 유효한 시간 — 그 탭이 닫혔으면 이 시간이 지나 다른 탭이 다시 보낸다. */
+export const DRAFT_SEND_CLAIM_TTL_MS = 60_000
+
+export interface DraftSentMarker {
+  /** 서버가 만든(또는 고친) 초안 id. 아직 보내는 중이면 null. */
+  serverId: string | null
+  at: number
+  tab: string
+}
+
+export type DraftSentMarkers = Record<string, DraftSentMarker>
+
+/** 이 탭의 표식 이름 — 탭(모듈 인스턴스)마다 하나. */
+const DRAFT_TAB_ID = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+
+function readSentMarkers(): DraftSentMarkers {
+  if (typeof window === "undefined") return {}
+  try {
+    const raw = localStorage.getItem(DRAFT_SENT_STORAGE_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : null
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
+    const out: DraftSentMarkers = {}
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== "object") continue
+      const marker = value as Partial<DraftSentMarker>
+      if (typeof marker.at !== "number" || typeof marker.tab !== "string") continue
+      out[id] = { serverId: typeof marker.serverId === "string" ? marker.serverId : null, at: marker.at, tab: marker.tab }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function writeSentMarkers(markers: DraftSentMarkers, now: number) {
+  if (typeof window === "undefined") return
+  try {
+    const kept = Object.fromEntries(Object.entries(markers).filter(([, marker]) => now - marker.at < DRAFT_SENT_MARKER_TTL_MS))
+    localStorage.setItem(DRAFT_SENT_STORAGE_KEY, JSON.stringify(kept))
+  } catch {
+    // 저장소가 막혔다 — 표식 없이 예전처럼 보낸다(같은 칸 판정이 셀 초안은 지킨다).
+  }
+}
+
+/**
+ * 다시 보낼 로컬 초안을 가른다(순수) — send: 이 탭이 보낸다(표식을 새로 건다), sentElsewhere: 다른 탭이 이미 서버에 보냈다(로컬에서
+ * 지운다), claimedElsewhere: 다른 탭이 보내는 중(이번에는 건너뛰고 로컬에 둔다). 반환 markers 는 이 탭의 "보내는 중" 표식을 더한 것.
+ */
+export function claimLocalDraftsForResend(
+  candidates: readonly LedgerDraft[],
+  markers: DraftSentMarkers,
+  tab: string,
+  now: number,
+): { send: LedgerDraft[]; sentElsewhere: LedgerDraft[]; claimedElsewhere: LedgerDraft[]; markers: DraftSentMarkers } {
+  const next: DraftSentMarkers = { ...markers }
+  const send: LedgerDraft[] = []
+  const sentElsewhere: LedgerDraft[] = []
+  const claimedElsewhere: LedgerDraft[] = []
+  for (const draft of candidates) {
+    const marker = markers[draft.id]
+    if (marker?.serverId) {
+      sentElsewhere.push(draft)
+      continue
+    }
+    if (marker && marker.tab !== tab && now - marker.at < DRAFT_SEND_CLAIM_TTL_MS) {
+      claimedElsewhere.push(draft)
+      continue
+    }
+    next[draft.id] = { serverId: null, at: now, tab }
+    send.push(draft)
+  }
+  return { send, sentElsewhere, claimedElsewhere, markers: next }
+}
+
 function makeLocalDraft(input: LedgerDraftInput): LedgerDraft {
   const now = new Date().toISOString()
   return {
@@ -360,11 +462,28 @@ export function draftCellKey(draft: CellKeySource): string | null {
   })
 }
 
-/** 서버 목록에서 그 칸의 대기(draft·checked) 서버 초안 — 응답을 못 받은 저장·로컬 재전송이 새 초안 대신 쓴다. */
-export function findPendingCellDraft(drafts: readonly LedgerDraft[], key: string): LedgerDraft | null {
-  return drafts.find((draft) =>
-    (draft.status === "draft" || draft.status === "checked") && !draft.id.startsWith("local-") && draftCellKey(draft) === key,
-  ) ?? null
+/**
+ * 초안(입력)의 달 칸 키(R-17) — 칸 키에서 주차를 뺀 `종류|deal:딜|달`(신규는 `customer:고객`). 셀 커밋이 아니면 null.
+ * 같은 (딜, 달)의 주차 칸 커밋은 그 달 주차 5칸을 늘 함께 싣는 한 초안이다(F-02) — 다른 주차를 고친 재편집도 같은 초안이다.
+ * ledgerCellKey 에 week null 을 넣으면 월 칸 초안의 `|month` 키가 되므로 그것과 다른 모양을 쓴다.
+ */
+export function draftMonthCellKey(draft: CellKeySource): string | null {
+  const key = draftCellKey(draft)
+  if (!key) return null
+  return key.slice(0, key.lastIndexOf("|"))
+}
+
+/**
+ * 서버 목록에서 그 칸의 대기(draft·checked) 서버 초안 — 응답을 못 받은 저장·로컬 재전송이 새 초안 대신 쓴다.
+ * 같은 칸 키가 없고 monthKey 를 주면 같은 (딜, 달)의 대기 셀 초안으로 넘어간다(R-17) — 응답을 못 받은 W1 저장이 서버에 들어갔는데
+ * 목록을 다시 못 읽은 채 W2 를 고치면 로컬 사본은 W2 키를 갖는다. 다시 보낼 때 그 달 초안을 고쳐야 두 번째 초안이 생기지 않는다.
+ */
+export function findPendingCellDraft(drafts: readonly LedgerDraft[], key: string, monthKey?: string | null): LedgerDraft | null {
+  const open = (draft: LedgerDraft) => (draft.status === "draft" || draft.status === "checked") && !draft.id.startsWith("local-")
+  const exact = drafts.find((draft) => open(draft) && draftCellKey(draft) === key)
+  if (exact) return exact
+  if (!monthKey) return null
+  return drafts.find((draft) => open(draft) && draftMonthCellKey(draft) === monthKey) ?? null
 }
 
 // 로컬 fallback 초안(local-*)을 서버 재연결 시 POST 재전송하기 위한 입력 복원.
@@ -416,9 +535,10 @@ async function patchDraftRequest(id: string, input: LedgerDraftInput, expectedUp
 async function resendLocalDraft(draft: LedgerDraft, serverDrafts: readonly LedgerDraft[]): Promise<LedgerDraft> {
   const input = localDraftToInput(draft)
   const key = draftCellKey(input)
-  const existing = key ? findPendingCellDraft(serverDrafts, key) : null
+  // R-17: 같은 칸이 없으면 같은 (딜, 달)의 대기 셀 초안 — 다른 주차를 고친 로컬 사본도 그 초안을 고친다.
+  const existing = key ? findPendingCellDraft(serverDrafts, key, draftMonthCellKey(input)) : null
   if (existing) {
-    if (existing.amount === input.amount) return existing
+    if (existing.amount === input.amount && draftCellKey(existing) === key) return existing
     return patchDraftRequest(existing.id, input, existing.updatedAt)
   }
   const data = await adminFetchJson<LedgerDraftResponse>("/api/admin/branch/ledger-drafts", {
@@ -510,6 +630,43 @@ function rememberDraft(draftsRef: { current: LedgerDraft[] }, draft: LedgerDraft
     : [draft, ...draftsRef.current]
 }
 
+// ── 바로 저장 도우미(T-D1) ──────────────────────────────────────────────────────
+
+/** 같은 (딜, 달)의 앞 저장이 거절 · 응답 없음으로 끝나 이어지는 저장을 보내지 않았을 때. */
+export const DIRECT_SAVE_CHAIN_REFUSED_MESSAGE = "같은 달의 앞 입력이 시트에 들어가지 않아 이 입력도 보내지 않았습니다 — 새로 읽은 뒤 다시 입력하세요"
+
+type SetDirectCells = (updater: (current: ReadonlyMap<string, DirectCellStatus>) => ReadonlyMap<string, DirectCellStatus>) => void
+
+/** 칸 상태 하나를 바꾼다(키가 없으면 아무것도 — 레일 입력은 칸 상태가 없다). status null 이면 지운다. */
+function setDirectCellStatus(setCells: SetDirectCells, key: string | null, status: DirectCellStatus | null) {
+  if (!key) return
+  setCells((current) => {
+    if (!status && !current.has(key)) return current
+    const next = new Map(current)
+    if (status) next.set(key, status)
+    else next.delete(key)
+    return next
+  })
+}
+
+/**
+ * 이어지는 저장의 baseline 을 앞 저장이 받은 미러 행으로 바꾼다 — 앞 저장이 같은 달 칸을 바꿨으므로 처음 본 값으로 보내면 서버가
+ * 자기 앞 쓰기를 conflict 로 본다. 입력의 다른 필드(주차 병합 · 금액 · 확도)는 그대로다. 그 달 칸이 없으면 입력 그대로.
+ */
+export function withBaselineFrom(input: LedgerDraftInput, deal: BranchPipelineRow): LedgerDraftInput {
+  const baseline = sheetBaselineForRow(deal, input.month, new Date().toISOString())
+  if (!baseline) return input
+  return { ...input, sourceSnapshot: { ...(input.sourceSnapshot ?? {}), sheetBaseline: baseline } }
+}
+
+export interface LedgerDraftQueueOptions {
+  /**
+   * 시트가 바뀌어 서버가 REV 를 다시 읽었을 때(rev-if-changed → ran · synced) 장부 데이터를 다시 읽는 콜백. 넘기면 화면을 열 때와
+   * 창으로 돌아올 때(60초에 한 번까지) 신선도를 묻는다. 없으면 묻지 않는다(큐만 쓰는 화면 · 테스트).
+   */
+  onSheetChanged?: () => void
+}
+
 /** loadDrafts 결과 — 서버 목록을 읽었는지, 읽은 목록(재전송 반영 뒤), 아직 못 보낸 로컬 초안 수. */
 export interface LoadDraftsResult {
   loaded: boolean
@@ -517,7 +674,7 @@ export interface LoadDraftsResult {
   unsynced: number
 }
 
-export function useLedgerDraftQueue() {
+export function useLedgerDraftQueue(options: LedgerDraftQueueOptions = {}) {
   const [drafts, setDrafts] = useState<LedgerDraft[]>([])
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([])
   // 웨이브 5 — "되돌리기": 상쇄한 draft id를 세션 동안 별도 보존한다. GET 목록의 entries는
@@ -548,6 +705,13 @@ export function useLedgerDraftQueue() {
   const [savingCellKeys, setSavingCellKeys] = useState<ReadonlySet<string>>(() => new Set())
   // F-20: 반영 요청이 나가 있는 초안 id — 결재 바·큐 일괄·줄 적용이 같은 초안을 겹쳐 보내지 않게 한 곳에서 잡는다.
   const [applyingIds, setApplyingIds] = useState<ReadonlySet<string>>(() => new Set())
+  // 바로 저장(T-D1): 칸 키(ledgerCellKey) → 저장 중 · 저장됨 · 거절. 받은 미러 행(딜 id → 행) — 워크벤치가 파이프라인 행에 바꿔 끼운다.
+  const [directCells, setDirectCells] = useState<ReadonlyMap<string, DirectCellStatus>>(() => new Map())
+  const [savedDeals, setSavedDeals] = useState<ReadonlyMap<string, BranchPipelineRow>>(() => new Map())
+  const directChainsRef = useRef(new Map<string, Promise<DirectSaveResult | null>>())
+  // 신선도(rev-if-changed) — 마지막으로 물은 시각 · 나가 있는지, 응답이 알려 준 마지막 시트 읽기 시각.
+  const freshnessRef = useRef<{ lastAt: number | null; inFlight: boolean }>({ lastAt: null, inFlight: false })
+  const [freshSheetReadAt, setFreshSheetReadAt] = useState<string | null>(null)
   // 웨이브 7 2단(I4): 409 충돌 배지가 다른 문구(DRAFT_CONFLICT_MESSAGE)를 쓰므로 메시지를 옵션으로
   // 받는다 — 생략하면 기존 레코드 소실 문구 그대로(하위호환, 기존 호출부 무변경).
   const setRecordError = useCallback((id: string, message: string = DRAFT_RECORD_ERROR_MESSAGE) => {
@@ -591,6 +755,9 @@ export function useLedgerDraftQueue() {
   const updateChainsRef = useRef<ChainTails>(new Map())
   const savingCountsRef = useRef<Map<string, number>>(new Map())
   const applyingIdsRef = useRef<Set<string>>(new Set())
+  // R-19: 초안마다 진짜 409(낙관적 잠금 충돌)를 받은 횟수. 409 전에 줄 선 같은 초안의 PATCH 는 보내지 않는다 — 앞 PATCH 가 바꾼
+  // 서버 updatedAt 으로 보내면 남이 고친 값을 소리 없이 덮는다. 사용자가 충돌 뒤에 다시 고친 PATCH(새 epoch)는 보낸다.
+  const conflictEpochRef = useRef(new Map<string, number>())
 
   const updateLocalDrafts = useCallback((updater: (current: LedgerDraft[]) => LedgerDraft[]) => {
     setDrafts((current) => {
@@ -646,11 +813,27 @@ export function useLedgerDraftQueue() {
         const resent: LedgerDraft[] = []
         const stillLocal: LedgerDraft[] = []
         if (staleLocalDrafts.length > 0) {
-          const resendResults = await Promise.allSettled(staleLocalDrafts.map((draft) => resendLocalDraft(draft, serverDrafts)))
+          // R-18: 탭끼리 같은 local-* 를 두 번 보내지 않는다 — 다른 탭이 보냈으면 지우고, 보내는 중이면 이번에는 건너뛴다.
+          const claimedAt = Date.now()
+          const claim = claimLocalDraftsForResend(staleLocalDrafts, readSentMarkers(), DRAFT_TAB_ID, claimedAt)
+          writeSentMarkers(claim.markers, claimedAt)
+          stillLocal.push(...claim.claimedElsewhere)
+          const toSend = claim.send
+          const resendResults = await Promise.allSettled(toSend.map((draft) => resendLocalDraft(draft, serverDrafts)))
+          const markers = readSentMarkers()
+          const sentAt = Date.now()
           resendResults.forEach((result, index) => {
-            if (result.status === "fulfilled") resent.push(result.value)
-            else stillLocal.push(staleLocalDrafts[index])
+            const local = toSend[index]
+            if (result.status === "fulfilled") {
+              resent.push(result.value)
+              markers[local.id] = { serverId: result.value.id, at: sentAt, tab: DRAFT_TAB_ID }
+            } else {
+              stillLocal.push(local)
+              // 못 보냈다 — 표식을 풀어 다음 조회(이 탭이든 다른 탭이든)가 다시 보낸다.
+              if (markers[local.id]?.tab === DRAFT_TAB_ID && !markers[local.id]?.serverId) delete markers[local.id]
+            }
           })
+          writeSentMarkers(markers, sentAt)
         }
         writeLocalDrafts(stillLocal)
         localDraftsRef.current = stillLocal
@@ -714,8 +897,14 @@ export function useLedgerDraftQueue() {
     if (!id.startsWith("local-")) {
       const cellKey = draftCellKey(input)
       bumpSaving(savingCountsRef.current, setSavingCellKeys, cellKey, 1)
+      const epochAtQueue = conflictEpochRef.current.get(id) ?? 0
       try {
         return await runInChain(updateChainsRef.current, id, async (): Promise<DraftMutationResult> => {
+          // R-19: 줄 서 있던 사이 이 초안에 409 가 났다 — 그 충돌 전에 만든 수정이라 보내지 않는다(남의 수정을 덮지 않게).
+          if ((conflictEpochRef.current.get(id) ?? 0) !== epochAtQueue) {
+            setRecordError(id, DRAFT_CONFLICT_MESSAGE)
+            return { conflict: true, draft: null }
+          }
           try {
             // 낙관적 잠금(웨이브 7 2단, I4): 클라가 들고 있는 이 초안의 updatedAt을 expectedUpdatedAt으로
             // 동봉한다 — 서버(action=update)가 DB의 실제 updated_at과 CAS 비교해, 다른 곳에서 먼저
@@ -734,6 +923,7 @@ export function useLedgerDraftQueue() {
               // 해당 레코드만 새로고침하고 그 행에 충돌 배지를 붙인다(레코드 소실과 동일하게 전역 강등
               // 없음 — 큐의 다른 초안 작업은 계속 서버 모드로 진행된다).
               const serverDraft = data.draft
+              conflictEpochRef.current.set(id, (conflictEpochRef.current.get(id) ?? 0) + 1)
               rememberDraft(draftsRef, serverDraft)
               setDrafts((items) => items.map((draft) => (draft.id === id ? serverDraft : draft)))
               // 라운드 4(P0-1) — 다른 사용자가 이미 체크한 초안을 수정하려 한 경우 서버가 원인이 다른
@@ -827,8 +1017,8 @@ export function useLedgerDraftQueue() {
         } catch (error) {
           if (!responded && cellKey) {
             const reloaded = await loadDrafts({ quiet: true })
-            const match = reloaded.drafts ? findPendingCellDraft(reloaded.drafts, cellKey) : null
-            if (match) return match.amount === input.amount ? { draft: match } : updateDraft(match.id, input)
+            const match = reloaded.drafts ? findPendingCellDraft(reloaded.drafts, cellKey, draftMonthCellKey(input)) : null
+            if (match) return match.amount === input.amount && draftCellKey(match) === cellKey ? { draft: match } : updateDraft(match.id, input)
           }
           // 이 한 건만 로컬 임시 초안 — 큐는 서버 모드 그대로 두고(F-06) 다음 저장은 다시 서버로 보낸다.
           const localDraft = makeLocalDraft(input)
@@ -1279,6 +1469,138 @@ export function useLedgerDraftQueue() {
     return results
   }, [clearRecordError, loadDrafts, setRecordError, updateLocalDrafts])
 
+  // ── 바로 저장(T-D1, 양방향 싱크 기획 2026-12-04 P1-3) ──────────────────────────────────────────
+  // sheetWrite.directSave 가 켜졌을 때 칸 · 레일 편집이 부른다(워크벤치가 고른다 — 꺼짐이면 위 큐 흐름 그대로).
+  //  - POST .../ledger-drafts/direct 한 번 — 서버가 시트를 다시 읽어 baseline 과 같을 때만 쓰고, 되읽은 미러 행(deal)을 돌려준다.
+  //  - 받은 deal 은 savedDeals 에 넣는다 — 워크벤치가 파이프라인 행을 그것으로 바꿔 끼운다(mergeSavedDeals). 초안을 시트 위에
+  //    얹지 않는다(값은 시트 칸에만).
+  //  - 같은 (딜, 달)의 저장은 차례로 보낸다(draftMonthCellKey). 앞 저장이 시트를 바꿨으면 이어지는 저장의 baseline 을 앞 저장이 받은
+  //    행으로 바꾼다 — 그대로 보내면 서버가 자기 앞 쓰기를 남의 수정(conflict)으로 본다. 앞 저장이 거절됐으면 이어지는 저장도
+  //    보내지 않는다(그 입력에는 거절된 주차 값이 섞여 있다).
+  //  - 로컬 임시 초안을 만들지 않는다 — 응답을 못 받으면 "새로 읽기" 안내만(R-17 · R-18 의 재전송 경로가 생기지 않는다).
+  //    초안 PATCH 도 하지 않는다(R-19 의 줄 선 PATCH 가 없다). 다시 입력하면 새 baseline 으로 새 요청이 간다 — 앞 쓰기가 실제로
+  //    들어갔으면 서버가 conflict 로 막는다(두 번 쓰지 않는다).
+  //  - queued(시트 쓰기 꺼짐 'disabled')면 초안이 예전 큐에 들어간 것 — 목록에 넣고 예전 흐름으로 둔다.
+  const saveDirect = useCallback(async (input: LedgerDraftInput, options: { attemptedAmount?: number | null } = {}): Promise<DirectSaveResult> => {
+    const cellKey = draftCellKey(input)
+    const chainKey = draftMonthCellKey(input)
+    const attemptedAmount = options.attemptedAmount ?? null
+    bumpSaving(savingCountsRef.current, setSavingCellKeys, cellKey, 1)
+    setDirectCellStatus(setDirectCells, cellKey, { phase: "saving", message: null, code: null, attemptedAmount, at: Date.now() })
+    const previous = chainKey ? directChainsRef.current.get(chainKey) ?? null : null
+    const run = (previous ?? Promise.resolve(null)).then(async (prior): Promise<DirectSaveResult> => {
+      if (prior && !prior.ok && !prior.queued) {
+        return { ...directSaveNoResponse(), noResponse: prior.noResponse, code: prior.code, message: DIRECT_SAVE_CHAIN_REFUSED_MESSAGE }
+      }
+      const body = prior?.ok && prior.deal ? withBaselineFrom(input, prior.deal) : input
+      try {
+        const response = await adminFetch(DIRECT_SAVE_PATH, {
+          method: "POST",
+          body: JSON.stringify(body),
+          adminTimeoutMs: DIRECT_SAVE_CLIENT_TIMEOUT_MS,
+        })
+        const data = (await response.json().catch(() => null)) as unknown
+        return parseDirectSaveResponse(data, response.status)
+      } catch {
+        return directSaveNoResponse()
+      }
+    })
+    const tail = run.catch(() => null)
+    if (chainKey) directChainsRef.current.set(chainKey, tail)
+    try {
+      const result = await run
+      if (result.deal) {
+        const deal = result.deal
+        setSavedDeals((current) => new Map(current).set(deal.id, deal))
+      }
+      if (result.queued && result.draft) {
+        const queuedDraft = result.draft
+        rememberDraft(draftsRef, queuedDraft)
+        setDrafts((current) => capLedgerDrafts([queuedDraft, ...current.filter((draft) => draft.id !== queuedDraft.id)]))
+      }
+      setDirectCellStatus(setDirectCells, cellKey, directCellStatusFrom(result, attemptedAmount, Date.now()))
+      return result
+    } finally {
+      if (chainKey && directChainsRef.current.get(chainKey) === tail) directChainsRef.current.delete(chainKey)
+      bumpSaving(savingCountsRef.current, setSavingCellKeys, cellKey, -1)
+    }
+  }, [])
+
+  // 칸 상태를 지운다(다시 입력 · 새로 읽기). key 가 없으면 전부.
+  const clearDirectCell = useCallback((key?: string | null) => {
+    setDirectCells((current) => {
+      if (current.size === 0) return current
+      if (key == null) return new Map()
+      if (!current.has(key)) return current
+      const next = new Map(current)
+      next.delete(key)
+      return next
+    })
+  }, [])
+
+  // '저장됨'은 잠시 뒤 지운다(거절은 다시 입력 · 새로 읽기 전까지 남는다).
+  useEffect(() => {
+    const saved = [...directCells.entries()].filter(([, status]) => status.phase === "saved")
+    if (saved.length === 0) return
+    const timer = setTimeout(() => {
+      setDirectCells((current) => {
+        let next: Map<string, DirectCellStatus> | null = null
+        for (const [key, status] of saved) {
+          if (current.get(key) !== status) continue
+          next ??= new Map(current)
+          next.delete(key)
+        }
+        return next ?? current
+      })
+    }, DIRECT_SAVED_TTL_MS)
+    return () => clearTimeout(timer)
+  }, [directCells])
+
+  // ── 시트 → 장부 신선도(P0-4) — 화면을 열 때 · 창으로 돌아올 때, 60초에 한 번까지 ─────────────────────
+  // onSheetChanged 를 넘긴 화면(장부 워크벤치)에서만 돈다. 서버가 시트를 실제로 다시 읽었으면(ran && synced) 그 콜백으로 장부
+  // 데이터를 다시 읽게 하고, 초안 목록도 다시 읽는다. 마지막으로 시트를 읽은 시각은 sheetReadAt('시트 기준 HH:mm').
+  const onSheetChanged = options.onSheetChanged
+  const onSheetChangedRef = useRef(onSheetChanged)
+  useEffect(() => {
+    onSheetChangedRef.current = onSheetChanged
+  }, [onSheetChanged])
+  const freshnessEnabled = Boolean(onSheetChanged)
+  // force = "새로 읽기"(거절 · 충돌 뒤) — 60초 간격을 건너뛴다(나가 있는 요청은 기다리지 않고 건너뛴다).
+  const checkRevFreshness = useCallback(async (force = false): Promise<RevIfChangedResult | null> => {
+    const now = Date.now()
+    if (force ? freshnessRef.current.inFlight : !shouldCheckRevFreshness(freshnessRef.current.lastAt, now, freshnessRef.current.inFlight)) return null
+    freshnessRef.current = { lastAt: now, inFlight: true }
+    try {
+      const response = await adminFetch(REV_IF_CHANGED_PATH, { method: "POST", body: JSON.stringify({}) })
+      const result = parseRevIfChanged(await response.json().catch(() => null))
+      if (result?.lastSyncedAt) {
+        const readAt = result.lastSyncedAt
+        setFreshSheetReadAt((current) => laterIso(current, readAt))
+      }
+      if (revFreshnessNeedsRefetch(result)) {
+        setSavedDeals((current) => (current.size === 0 ? current : new Map()))
+        onSheetChangedRef.current?.()
+        void loadDrafts({ quiet: true })
+      }
+      return result
+    } catch {
+      return null
+    } finally {
+      freshnessRef.current = { ...freshnessRef.current, inFlight: false }
+    }
+  }, [loadDrafts])
+  useEffect(() => {
+    if (!freshnessEnabled) return
+    void checkRevFreshness()
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return
+    const onFocus = () => {
+      void checkRevFreshness()
+    }
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [checkRevFreshness, freshnessEnabled])
+  const sheetReadAt = laterIso(sheetWrite.lastRevSyncStartedAt, freshSheetReadAt)
+
   // 서버 모드에서 아직 못 보낸 로컬 임시 초안 수 — 미전송 배너(다시 보내기)·칸 편집기 "아직 안 보냄"이 쓴다.
   const unsyncedLocalCount = useMemo(
     () => (queueMode === "server" ? drafts.filter((draft) => draft.id.startsWith("local-")).length : 0),
@@ -1312,5 +1634,12 @@ export function useLedgerDraftQueue() {
     persistDraftsBatch,
     retryUnsentDrafts,
     reloadDrafts: loadDrafts,
+    // 바로 저장(T-D1) · 신선도(P0-4)
+    saveDirect,
+    directCells,
+    clearDirectCell,
+    savedDeals,
+    checkRevFreshness,
+    sheetReadAt,
   }
 }

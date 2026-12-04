@@ -1,6 +1,6 @@
 // 장부 건별 시트(2026-11-23, 기획 W2·W3) — 순수 함수만. 화면은 ledger/LedgerSheet.tsx.
 //
-// 시트 '2. REV' 처럼 건별 한 줄(같은 기관이 여러 건이면 여러 줄)로 펴고, 기준 달(m0)과 다음 달(m1)만
+// 시트 매출 탭('2. 매출') 처럼 건별 한 줄(같은 기관이 여러 건이면 여러 줄)로 펴고, 기준 달(m0)과 다음 달(m1)만
 // 주차(W1~W5) 칸으로 편다. 지난달은 한 열로 묶고(지난달 고정), 그 뒤 달도 한 열로 묶는다.
 // 금액·확도 분해는 기존 정본(장부 매출 버킷 ledgerMonthBucket · rowWeeklySplit · computeWeekCellStates)만 쓴다 — 여기서
 // 다시 계산하지 않는다. 달 금액은 부호 그대로다(D2 — 환불 달도 값이고 합계에서 빠진다, 순액 0 은 값 없음). 확도 색·비율은
@@ -10,9 +10,11 @@ import { ledgerMonthBucket } from "@/lib/branch/computations/revenue-core"
 import { formatMoneyExact } from "@/lib/branch/ledger-format"
 import { currentWeekStart } from "@/lib/branch/sheet-writeback/target"
 import { channelLabel, contractLabel, rowMonthHasRefund } from "./ledger-simple-logic"
+import { DIRECT_LOCK_MESSAGES, directMonthLock, redWeekMask } from "./ledger-direct-locks"
 import {
   computeWeekCellStates,
   isMatrixCellLocked,
+  isWeekValueLock,
   isWholeMonthLock,
   matrixCellLockKind,
   matrixCoordKey,
@@ -31,6 +33,7 @@ import {
   type LedgerRevenueRow,
   type RevMonthlyBucket,
 } from "./shared"
+import { DEFAULT_REV_TAB_TITLE } from "./sheet-write-view"
 import { addMonthlyBucket, emptyMonthlyBucket } from "./workbench-shared"
 
 // ── 열 필터 ─────────────────────────────────────────────────────────────────────────────────────
@@ -431,7 +434,7 @@ export function describeSheetFilters(filters: SheetColumnFilters, columns: Sheet
 // ── 행 ──────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * 시트 '2. REV' 에서 그 달의 주차 칸 수 — 2월만 W1~W4, 나머지는 W1~W5(시트 머리 '5w' 7월 포함, F-31).
+ * 시트 매출 탭('2. 매출')에서 그 달의 주차 칸 수 — 2월만 W1~W4, 나머지는 W1~W5(시트 머리 '5w' 7월 포함, F-31).
  * 칸 머리는 모든 행이 함께 쓰므로 행의 글자색 길이가 아니라 달력 규칙으로 정한다.
  */
 export function sheetMonthWeekCount(month: string): number {
@@ -448,6 +451,12 @@ export type SheetWeekLock =
   | "refund"
   /** 확정으로 잠긴 달의 값이 찍힌 칸(computeWeekCellStates). */
   | "locked"
+  /** 바로 저장(T-D1) — 다른 담당자의 행(그 달 전부). */
+  | "other-manager"
+  /** 바로 저장(T-D1) — 지난 달 이전(그 달 전부, 이번 달 지난 주는 연다). */
+  | "past-month"
+  /** 바로 저장(T-D1) — 빨간(확정) 칸. 시트에서 ✓ 를 풀고 고친다. */
+  | "red"
 
 export interface SheetWeekCell {
   /**
@@ -600,18 +609,25 @@ function buildSheetWeekCells(input: SheetWeekInput): { weeks: SheetWeekCell[]; r
   const marks = row.weeklyColors?.[month] ?? ""
   // 장부 행의 자기 달은 빈 주차 칸까지 잠근다(R-15) — 정정 대체 · 환불은 아래에서 먼저 갈린다.
   const wholeMonth = isWholeMonthLock(matrixCellLockKind(row, month))
+  // 바로 저장(T-D1): 남의 행 · 지난 달은 그 달 전부, 빨간(확정) 칸은 그 칸만. 바로 저장이 꺼져 있으면 둘 다 없다.
+  const directLock = directMonthLock(row, month)
+  const red = redWeekMask(row, month)
   const weeks = displays.map((display, index): SheetWeekCell => {
     const absent = index >= weekCount
     const refund = refunds[index]
     const lock: SheetWeekLock | null = absent
       ? "absent"
-      : corrected
-        ? "corrected"
-        : refundMonth
-          ? "refund"
-          : monthLocked && (display > 0 || wholeMonth)
-            ? "locked"
-            : null
+      : directLock
+        ? directLock
+        : corrected
+          ? "corrected"
+          : refundMonth
+            ? "refund"
+            : red[index]
+              ? "red"
+              : monthLocked && (display > 0 || wholeMonth)
+                ? "locked"
+                : null
     return {
       display,
       isMonthOnly: monthOnly[index] || (refund < 0 && refundMonthOnly && index === last),
@@ -645,7 +661,7 @@ export function buildSheetRowView(
     addMonthlyBucket(annual, bucket)
     if (bucket.total > 0) {
       valuedMonths += 1
-      if (bucket.confirmed >= bucket.total && isMatrixCellLocked(row, month, correctedMonths)) lockedConfirmedMonths += 1
+      if (bucket.confirmed >= bucket.total && isMatrixCellLocked(row, month, correctedMonths, today)) lockedConfirmedMonths += 1
     }
     if (sheetMonthMismatch(row, month, bucket.total)) mismatchMonths.push(month)
     return bucket
@@ -660,7 +676,8 @@ export function buildSheetRowView(
     const split = rowWeeklySplit(row, block.month)
     const rawWeeks = split.source === "explicit" || split.source === "inferred" ? split.weeks : [0, 0, 0, 0, 0]
     const monthOnlyAmount = split.source === "month-only" ? split.total : 0
-    const monthLocked = isMatrixCellLocked(row, block.month, correctedMonths)
+    // 일부 주차만 빨간 달("red", 바로 저장)은 값 잠금이 아니다 — 빨간 칸만 잠근다(buildSheetWeekCells).
+    const monthLocked = isWeekValueLock(matrixCellLockKind(row, block.month, correctedMonths, today))
     const corrected = correctedMonths?.has(block.month) ?? false
     const { weeks, refundMonth } = buildSheetWeekCells({ row, month: block.month, bucket, rawWeeks, monthOnlyAmount, monthLocked, corrected })
     return {
@@ -734,12 +751,13 @@ export interface SheetRowNumberCell {
  */
 export function sheetRowNumberCell(
   row: Pick<LedgerRevenueRow, "id" | "sheetRow" | "ledgerOrigin" | "draftKind" | "draftMonth">,
+  tabTitle: string = DEFAULT_REV_TAB_TITLE,
 ): SheetRowNumberCell {
   if (row.sheetRow != null && row.ledgerOrigin === "draft" && row.draftKind === "edit-row") {
     const month = row.draftMonth ? `${Number(row.draftMonth.slice(5, 7))}월` : "그 달"
     return { kind: "correction", text: `${row.sheetRow}*`, title: `장부 정정 · 시트 ${row.sheetRow}행의 ${month}을 대체` }
   }
-  if (row.sheetRow != null) return { kind: "sheet", text: String(row.sheetRow), title: `시트 '2. REV' ${row.sheetRow}행(동기화 시점)` }
+  if (row.sheetRow != null) return { kind: "sheet", text: String(row.sheetRow), title: `시트 '${tabTitle}' ${row.sheetRow}행(동기화 시점)` }
   if (row.ledgerOrigin === "draft") return { kind: "ledger", text: "새", title: `장부에서 넣은 행 · 시트에 없음 · 장부 행 ID ${row.id}` }
   return { kind: "unnumbered", text: "–", title: `시트에서 온 행 · 동기화 기록에 시트 행 번호가 없음 · 행 ID ${row.id}` }
 }
@@ -1115,6 +1133,7 @@ export function sheetWeekCellTitle(
   if (cell.lock === "corrected") return `${base} · 장부 정정으로 대체된 달이라 잠금 — 정정 행(번호 *)에서 확인합니다`
   if (cell.lock === "refund") return cell.refund < 0 ? `${base} · 환불 — 시트 값` : `${base} · 환불이 든 달 — 시트 값이라 장부에서 고치지 않습니다`
   if (cell.lock === "locked") return `${base} · 🔒 ${options.lockLabel ?? "시트 확정"} 값이라 잠금(실수 방지) — 수정은 우측 패널에서 정정 초안으로`
+  if (cell.lock === "other-manager" || cell.lock === "past-month" || cell.lock === "red") return `${base} · 🔒 ${DIRECT_LOCK_MESSAGES[cell.lock]}`
   return options.interactive ? `${base} · 클릭·Enter로 편집` : base
 }
 

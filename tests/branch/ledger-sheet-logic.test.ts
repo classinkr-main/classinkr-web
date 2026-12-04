@@ -129,7 +129,7 @@ describe("평면 행 — 시트처럼 건별 한 줄", () => {
   })
 
   it("`#` 칸 — 시트 행 번호, 장부에서 넣은 행은 \"새\", 시트에서 왔는데 번호가 없는 행은 \"새\"가 아니다(C-1 · D4)", () => {
-    expect(sheetRowNumberCell(row({ id: "s", sheetRow: 342 }))).toEqual({ kind: "sheet", text: "342", title: "시트 '2. REV' 342행(동기화 시점)" })
+    expect(sheetRowNumberCell(row({ id: "s", sheetRow: 342 }))).toEqual({ kind: "sheet", text: "342", title: "시트 '2. 매출' 342행(동기화 시점)" })
     // 장부 정정 초안도 원래 시트 행을 가리키면 그 번호다.
     expect(sheetRowNumberCell(row({ id: "ledger-e1", sheetRow: 17, ledgerOrigin: "draft" })).text).toBe("17")
     const ledger = sheetRowNumberCell(row({ id: "ledger-e2", ledgerOrigin: "draft" }))

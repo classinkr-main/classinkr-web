@@ -96,7 +96,8 @@ describe("워크벤치 배선 — 켜짐일 때만 주차 칸 커밋을 판정�
   const commit = source.slice(source.indexOf("const onCommitCell = useCallback"), source.indexOf("const onMatrixAmountClamped = useCallback"))
 
   it("빌더는 sheetWriteOn && 주차 칸일 때만 병합 결과(weekly · 확도 · 고친 주차)로 cellSheetWriteHint 를 부른다", () => {
-    expect(builder).toMatch(/const sheetHint = sheetWriteOn && week != null\n\s+\? cellSheetWriteHint\(\{/)
+    // 바로 저장(T-D1)이면 예전 판정(지난 주차 · 비우기 막기)을 돌리지 않는다 — 새 규칙은 서버 · 화면 잠금이 정한다.
+    expect(builder).toMatch(/const sheetHint = sheetWriteOn && !directSave && week != null\n\s+\? cellSheetWriteHint\(\{/)
     expect(builder).toContain("weekly: mergedWeekly,")
     expect(builder).toContain("weeklyConfidence: mergedWeeklyConfidence,")
     expect(builder).toContain("week: placedWeek,")
