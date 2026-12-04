@@ -9,6 +9,7 @@ import {
   BRANCH_SYNC_CRON_SCHEDULE_UTC,
   BRANCH_SYNC_KST_HOURS,
   BRANCH_SYNC_KST_MINUTES,
+  BRANCH_SYNC_RUN_HISTORY_WINDOW,
   BRANCH_SYNC_RUNS_PER_DAY,
   formatBranchSyncSchedule,
   kstTimesOfDailyCron,
@@ -54,5 +55,18 @@ describe("크론 일정", () => {
     expect(kstTimesOfDailyCron("61 0 * * *")).toBeNull()
     expect(kstTimesOfDailyCron("0 5-2 * * *")).toBeNull()
     expect(kstTimesOfDailyCron("0 0 * *")).toBeNull()
+  })
+})
+
+describe("실행 기록 창(BRANCH_SYNC_RUN_HISTORY_WINDOW)", () => {
+  it("크론 하루치로 10일 이상을 덮는다 — 60행(하루 남짓)이면 'N일째 실패'가 2일에서 멈췄다", () => {
+    expect(BRANCH_SYNC_RUN_HISTORY_WINDOW).toBeGreaterThanOrEqual(BRANCH_SYNC_RUNS_PER_DAY * 10)
+  })
+
+  it("실패 알림 · 동기화 건강 띠 · 장부 요약이 같은 창을 쓴다(소스 스캔)", () => {
+    const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8")
+    expect(read("lib/branch/sync/failure-alert.ts")).toContain("const RECENT_RUN_WINDOW = BRANCH_SYNC_RUN_HISTORY_WINDOW")
+    expect(read("lib/admin/sync-health-server.ts")).toContain("export const SYNC_HEALTH_RUN_WINDOW = BRANCH_SYNC_RUN_HISTORY_WINDOW")
+    expect(read("lib/branch/summary-payload.ts")).toContain("getRecentSyncRuns(BRANCH_SYNC_RUN_HISTORY_WINDOW)")
   })
 })

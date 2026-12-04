@@ -458,7 +458,8 @@ describe("loadSyncHealthReport — 실패는 원천별 확인 불가, 던지지 
     const report = await loadSyncHealthReport(["sheets", "neo"], new Date(NOW))
     expect(report.sources.map((source) => source.source)).toEqual(["sheets", "neo"])
     expect(report.sources[0].failureHint).toBe("sheet_share")
-    expect(loaderMocks.listRecentSyncRunsFresh).toHaveBeenCalledWith(60)
+    // 15분 크론(하루 56행) — 60행이면 하루 남짓이라 "N일째 실패"가 2일에서 멈춘다. 약 10일 창(schedule.ts).
+    expect(loaderMocks.listRecentSyncRunsFresh).toHaveBeenCalledWith(600)
   })
 
   it("branch_sync_runs는 캐시를 거치지 않고 읽는다 — 동기화 성공 직후 첫 새로고침에 실패 띠가 남지 않게", () => {

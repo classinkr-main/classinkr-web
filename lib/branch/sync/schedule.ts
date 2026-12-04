@@ -19,6 +19,13 @@ export const BRANCH_SYNC_KST_MINUTES: readonly number[] = [0, 15, 30, 45]
 /** 하루 실행 횟수 — 경로당 288회 상한(scripts/check-vercel-crons.mjs)보다 한참 아래. */
 export const BRANCH_SYNC_RUNS_PER_DAY = BRANCH_SYNC_KST_HOURS.length * BRANCH_SYNC_KST_MINUTES.length
 
+/**
+ * 동기화 실행 기록(branch_sync_runs)을 읽는 창(행 수) — 크론이 15분마다라(변경 없음 런도 한 행) 하루 56행이 쌓인다.
+ * 예전 60행 창은 하루 남짓이라 "N일째 실패"가 2일에서 멈췄다. 600행 ≈ 10일(+ 수동 · 시트 push 여유) — 실패 알림(2·5·8일째,
+ * failure-alert.ts) · 동기화 건강 띠(sync-health-server.ts) · 장부 요약(summary-payload.ts)이 같은 창을 쓴다. 넘치면 truncated.
+ */
+export const BRANCH_SYNC_RUN_HISTORY_WINDOW = 600
+
 const KST_OFFSET_HOURS = 9
 
 export interface DailyCronKstTimes {

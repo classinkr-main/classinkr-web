@@ -4,6 +4,7 @@ import { getBusinessDateParts } from "@/lib/business-time"
 import { emitNotificationEvent } from "@/lib/notifications/emit-event"
 import { listRecentSyncRunsFresh, type SyncTrigger } from "@/lib/repositories/branch-sync"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
+import { BRANCH_SYNC_RUN_HISTORY_WINDOW } from "./schedule"
 import {
   buildSyncFailureAlert,
   computeSyncFailureStreak,
@@ -18,8 +19,8 @@ export { hasImmediateSyncFailure, selectImmediateSyncFailures } from "./failure-
 
 const SOURCES: SyncSourceKey[] = ["rev", "hw"]
 // 크론이 15분마다(하루 56번, schedule.ts) 돌므로 실패가 이어지면 하루에 56행이 쌓인다. 600행이면 약 10일 —
-// 알림 판정(2·5·8일째)을 덮는다. 창을 넘기면 streak.truncated로 드러난다.
-const RECENT_RUN_WINDOW = 600
+// 알림 판정(2·5·8일째)을 덮는다. 창을 넘기면 streak.truncated로 드러난다(동기화 건강 띠 · 장부 요약과 같은 창).
+const RECENT_RUN_WINDOW = BRANCH_SYNC_RUN_HISTORY_WINDOW
 
 export interface SyncFailureAlertOutcome {
   source: SyncSourceKey
