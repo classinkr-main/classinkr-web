@@ -15,10 +15,30 @@ async function handle(req: NextRequest, sample: boolean) {
   const day = businessDateAsUtc(now)
   if (!sample && !dryRun && day.getUTCDay() !== 5) return NextResponse.json({ status: "outside_schedule" })
   const period = day.toISOString().slice(0, 10)
-  const checks: WeeklyCheck[] = sample
-    ? [{ label: "매출", counts: { "확정 매출": 2 }, details: ["김예시 · 예시가람학원", "이예시 · 예시나래교육"] },
-       { label: "영업 지표", counts: { "방문": 1 }, details: ["김예시 · 방문 (실적)"] }]
-    : await readWeeklyChecks(now)
+  let checks: WeeklyCheck[]
+  if (sample) {
+    // Read fixture labels only on the authenticated sample path.
+    // A bodyless POST keeps the original demonstration card.
+    if (!req.body) {
+      checks = [
+        { label: "매출", counts: { "확정 매출": 2 }, details: ["김예시 · 예시가람학원", "이예시 · 예시나래교육"] },
+        { label: "영업 지표", counts: { "방문": 1 }, details: ["김예시 · 방문 (실적)"] },
+      ]
+    } else {
+      const fixture = await req.json().catch(() => null)
+      const labels = [fixture?.manager, fixture?.customer, fixture?.metric]
+      if (!labels.every(v => typeof v === "string" && v.trim().length > 0 && v.length <= 40 && !/[\r\n\t]/.test(v))) {
+        return NextResponse.json({ error: "invalid_sample_labels" }, { status: 400 })
+      }
+      const [manager, customer, metric] = labels.map(v => v.trim())
+      checks = [
+        { label: "매출", counts: { "확정 매출": 1 }, details: [manager + " · " + customer] },
+        { label: "영업 지표", counts: { [metric]: 1 }, details: [manager + " · " + metric + " (실적)"] },
+      ]
+    }
+  } else {
+    checks = await readWeeklyChecks(now)
+  }
   const card = weeklyCard(period, checks, sample)
   if (dryRun || !card) return NextResponse.json({ status: dryRun ? "preview" : "quiet", checks })
   const webhook = process.env.WECOM_NEO_SYNC_WEBHOOK_URL?.trim()
