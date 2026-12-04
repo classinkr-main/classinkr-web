@@ -1,8 +1,8 @@
-# REV 시트 쓰기 런북 (장부 반영 → '2. REV')
+# REV 시트 쓰기 런북 (장부 반영·바로 저장 → '2. 매출', 옛 '2. REV')
 
 상태: 현재 기준 운영 문서
 범위: 매출 장부(`/admin/branch/ledger`) 반영 때 '2. REV' 주차 칸에 쓰는 기능의 켜기·끄기, 행 ID 관리, 결과 코드 대응, 감사 조회
-결정 정본: [ADR-011](../adr/ADR-011-rev-sheet-writeback-from-ledger.md)
+결정 정본: [ADR-012](../adr/ADR-012-two-way-sheet-sync-value-in-sheet-cell.md)(양방향 싱크, 2026-12-04) · [ADR-011](../adr/ADR-011-rev-sheet-writeback-from-ledger.md)
 
 ## 0. 한눈에
 
@@ -18,7 +18,48 @@
   그날 0시(KST)부터 시트 쓰기는 `BRANCH_REV_SHEET_WRITE_ENABLED`와 상관없이 꺼지고(`disabled`), 크론·수동 동기화는 REV를 읽지 않고
   DSH·KPI·하드웨어만 읽는다(실행 기록 `source = dsh+hw`·`dsh`). 비우거나 형식이 틀리면(서버 로그 경고 한 번) 지금과 똑같다. 절차는 §8.
 
-## 1. 켜기 순서
+## 0-1. v2('2. 매출', 2026-12-04) — 양방향 싱크로 바뀐 것
+
+결정 정본: [ADR-012](../adr/ADR-012-two-way-sheet-sync-value-in-sheet-cell.md). 아래 §1~§9 중 이 절과 다른 곳은 이 절이 이긴다.
+
+- **탭은 gid 957802439 로 찾는다.** 이름은 `2. 매출`(옛 `2. REV`)이고 바뀌어도 된다 — gid 만 유지한다. 시트 바로가기:
+  `https://docs.google.com/spreadsheets/d/1vBYyKc_pd5Kb2xyhDWG8lWMAd7fGsRcBoF_wK1wUc7Q/edit#gid=957802439`.
+- **머리**: 12월부터 주차 칸마다 `✓` 칸이 붙고 마지막 머리가 CY 다. 앱은 `✓` 칸을 읽지도 쓰지도 않는다. **숨김 `Row ID` 열은 CZ**(마지막 ✓ 바로 다음)다.
+  앱·동기화는 `A1:DF1000` 을 읽는다.
+- **저장 = 바로 시트에**: 켜지면 장부 칸·레일·새 고객 행·속성 칸 저장이 `POST /api/admin/branch/ledger-drafts/direct` 한 번으로 시트에 쓰인다.
+  체크 큐는 확인용이다. 거절된 바로 저장은 큐에 남지 않는다(초안 cancelled, 감사 행은 남음).
+- **새로 쓰는 것**: 이번 달 지난 주 금액, 같은 달 옮기기·비우기, 새 고객 행 끼우기(그 담당 구역 아래, 수식 칸은 위 행에서 복사),
+  속성 칸(Remark·Importance·Location·Scale·Branch·Type·Product·First Payment).
+- **쓰지 않는 것**: 빨강(확정)·`✓` 칸, 값 있는 빨간 칸(잠금 — `confirmed_cell`), 지난 달 이전(`past_week`), Status·Sum·월 합계 수식, Account·Manager·Team(기존 행).
+- **권한**: 관리자(SUPER_ADMIN·ADMIN)는 전체 행, 그 밖은 시트 Manager 칸이 자기 이름인 행만(`not_own_row`, 403). 매핑이 없는 계정은 아무 행도 못 고친다.
+- **새 결과 코드**: `confirmed_cell`·`confirm_in_sheet`·`not_own_row`·`attribute_invalid`(드롭다운 목록 밖)·`attribute_not_writable`.
+
+### 켜기(v2) — 전부 사람이 한다. 원본 시트에 쓰는 단계는 결과를 확인하고 다음으로 간다
+
+1. **시트 관리자와 합의**: 숨김 `Row ID` 열(CZ) 추가·지우지 않기, gid 유지, 2행 머리·월 블록 순서 유지, 앱이 장부 입력을 시트에 쓴다는 것(기획 §7).
+2. **CZ2 에 `Row ID` 머리를 넣고 CZ 열을 숨긴다**(사람). 기본 필터·필터 뷰가 CY 에서 끝나면 CZ 까지 넓힌다(스크립트도 넓힐 수 있다).
+3. **사본 시험(필수)**: 파일 → 사본 만들기. 사본 id 로 아래를 한 번씩 확인한다. 이 저장소 코드는 허용 목록 id(원본)에만 쓰므로, 사본 시험은
+   `REV_WRITE_TARGET.spreadsheetId` 를 사본 id 로 바꾼 로컬 빌드(커밋하지 않음) + `GOOGLE_BRANCH_DASHBOARD_SHEET_ID`=사본 id + Preview 가 아닌
+   로컬에서 `VERCEL_ENV=production BRANCH_REV_SHEET_WRITE_ENABLED=1` 로 한다. 확인 항목:
+   - `npm run rev:row-ids`(미리보기) → `--apply` — 탭 gid·CZ 가 맞고 빈 칸에만 ID 가 들어간다.
+   - 장부에서 칸 하나 저장 → 시트 그 칸·글자색(파랑/검정)·월 합계, 응답 `deal` 이 새 값.
+   - 같은 달 옮기기(주차 고르기)·비우기(Delete) → 원래 칸이 비고 검정.
+   - 빨간 칸 저장 → `confirmed_cell`, 시트 그대로.
+   - 새 고객 행 → 그 담당 아래에 한 줄, Status·Sum·월 합계 수식이 위 행처럼 들어오는지(**행 삽입 뒤 수식이 자동으로 따라오는지 실측**),
+     `3. 수정필요`·`5. 수정이력` 스크립트가 깨지지 않는지(W-9).
+   - 속성 칸(Remark 등) 저장 → 드롭다운 칸은 목록 밖 값이 `attribute_invalid`.
+   - 월 합계 수식이 `✓` 칸까지 범위로 덮는 행이 있으면 그 달 쓰기가 막히지 않는지(`month_formula_irregular` 가 아니어야 한다).
+4. **원본 Row ID 부여**: `npm run rev:row-ids`(미리보기, 기본) → 확인 → `npm run rev:row-ids -- --apply`. 스크립트는 탭을 gid 로 찾는다.
+   머리가 없으면 "머리 마지막 열 + 1" 이 그리드 끝일 때만 열을 붙인다(v2 = CZ) — 오른쪽에 빈 열이 남아 있으면 멈추므로 2단계를 먼저 한다.
+5. **동기화 한 번** → 응답 경고에 Row ID 줄이 없어야 한다.
+6. **`BRANCH_REV_SHEET_LOCKED_AT` 이 비어 있는지 확인**(고정이 켜져 있으면 쓰기는 늘 꺼짐).
+7. **Production env `BRANCH_REV_SHEET_WRITE_ENABLED=1`** → 재배포. `GET /api/admin/branch/ledger-drafts` 의 `sheetWrite.directSave` 가 `true` 인지 본다.
+8. **1건 시험 저장**(이번 달 칸 하나) → §6 확인 항목 + 응답 `deal`.
+
+동기화 뒤 빈 Row ID 칸(시트에서 사람이 새로 낀 행)은 쓰기 모드가 켜져 있으면 `fillMissingRevRowIds`(run-all 이 REV 동기화 성공 뒤 부른다)가 채운다.
+Row ID 열이 없으면 아무것도 하지 않는다.
+
+## 1. 켜기 순서(v1 — '2. REV' 기준 기록, v2 는 §0-1)
 
 순서를 바꾸지 않는다. 시트에 쓰는 단계(5·6·9)는 사람이 결과를 확인하고 진행한다.
 
