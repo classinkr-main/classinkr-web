@@ -17,7 +17,7 @@ const expireSyncCacheTags = vi.fn()
 const runBranchRevLinkMaintenance = vi.fn()
 
 vi.mock("server-only", () => ({}))
-vi.mock("@/lib/branch/sync/sync-rev", () => ({ syncRev, syncDshKpi }))
+vi.mock("@/lib/branch/sync/sync-rev", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/branch/sync/sync-rev")>()), syncRev, syncDshKpi }))
 vi.mock("@/lib/branch/sync/sync-hw", () => ({ syncHw }))
 vi.mock("@/lib/repositories/sales-ledger-rev-import", () => ({ recaptureActiveRevImport }))
 vi.mock("@/lib/repositories/branch-sync", () => ({ startSyncRun, finishSyncRun, findActiveSyncRun, listRecentSyncRunsFresh }))

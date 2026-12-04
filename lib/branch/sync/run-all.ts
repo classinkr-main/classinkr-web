@@ -4,7 +4,7 @@ import { currentRevSheetLock } from "@/lib/branch/rev-sheet-lock"
 import { startSyncRun, finishSyncRun, findActiveSyncRun, listRecentSyncRunsFresh, type SyncTrigger } from "@/lib/repositories/branch-sync"
 import { businessFy, fiscalYearOfYm } from "@/lib/branch/fiscal"
 import { envSheetId, getSheetModifiedTime } from "@/lib/branch/google-sheets"
-import { syncDshKpi, syncRev } from "./sync-rev"
+import { dshKpiFailureWarning, isRevSyncError, syncDshKpi, syncRev } from "./sync-rev"
 import { syncHw } from "./sync-hw"
 import { decideSheetChange, partReadState, PART_SHEET, type ChangeDecisionReason, type SheetKind } from "./change-detection"
 import { planSyncParts, syncRunSourceFor, type BranchSyncPart, type BranchSyncRequestSource } from "./sync-parts"
@@ -71,6 +71,16 @@ function describeError(e: unknown): string {
 }
 
 // 실행 기록 값(syncRunSourceFor)·요청 → 부분 매핑(planSyncParts)은 순수 모듈 ./sync-parts.ts 에 있다.
+
+// syncRev 는 경고 · 오류를 " / " 로 잇는다(sync-rev.ts joinWarnings). DSH·KPI 실패 사본을 정확히 그 문구로만 떼어 낸다.
+const WARNING_SEPARATOR = " / "
+function stripLeadingWarning(joined: string | undefined, item: string): string | undefined {
+  if (!joined || joined === item) return undefined
+  return joined.startsWith(item + WARNING_SEPARATOR) ? joined.slice(item.length + WARNING_SEPARATOR.length) : joined
+}
+function stripTrailingWarning(joined: string, item: string): string {
+  return joined.endsWith(WARNING_SEPARATOR + item) ? joined.slice(0, joined.length - item.length - WARNING_SEPARATOR.length) : joined
+}
 
 // 변경 감지 기준을 찾을 최근 런 수 — 업무 시간에는 6시간마다 실제로 읽으므로(MAX_SKIP_AGE) 기준 런은 보통 앞쪽 30행 안이다.
 // 창 안에 기준이 없으면 "기준 없음"으로 읽는다(안전한 쪽).
@@ -187,10 +197,45 @@ export async function runAll(opts: {
     const errors: string[] = []
     const warnings: string[] = []
     if (parts.includes("rev")) {
-      // TODO(A1 · 2026-12-04): syncRev 가 REV 와 DSH · KPI 실패를 따로 돌려주게 바뀌면(예: { rev, dshKpi }) 여기서 둘을
-      // 나눠 "rev: …" · "dsh: …" 로 싣는다. change-detection · failure-alert 는 "dsh:" 접두사를 이미 dsh 부분으로 읽는다.
-      try { const r = await syncRev({ refFy }); revRows = r.rows; revOk = true; if (r.warning) warnings.push(r.warning) }
-      catch (e) { revOk = false; errors.push(`rev: ${describeError(e)}`) }
+      // syncRev 는 REV 와 DSH·KPI 를 따로 실패시킨다(2026-12-04, sync-rev.ts). DSH·KPI 실패는 "rev: [DSH·KPI] …" 로 싣는다 —
+      // 접두사 "rev:" 는 연속 실패 판정(failure-streak.ts)의 스프레드시트 키라 그대로 두고, "[DSH·KPI]" 로 어느 탭인지 가린다.
+      // syncRev 가 같은 실패를 경고 맨 앞 · REV 오류 끝에도 잇는데(run-all 이 필드를 읽기 전 호환용), 여기서는 errors 로
+      // 옮기므로 그 사본을 떼어 낸다.
+      try {
+        const r = await syncRev({ refFy })
+        revRows = r.rows
+        revOk = true
+        if (r.dshKpiOk !== false) {
+          // dshKpiOk 가 없는 옛 모양(목 등)은 DSH·KPI 결과를 모르는 것으로 두고 예전처럼 경고만 싣는다.
+          if (r.dshKpiOk === true) {
+            dshOk = true
+            dshRows = r.dshKpiRows ?? 0
+          }
+          if (r.warning) warnings.push(r.warning)
+        } else {
+          dshOk = false
+          const dshError = r.dshKpiError ?? "알 수 없는 오류"
+          errors.push(`rev: [DSH·KPI] ${dshError}`)
+          const rest = stripLeadingWarning(r.warning, dshKpiFailureWarning(dshError))
+          if (rest) warnings.push(rest)
+        }
+      } catch (e) {
+        revOk = false
+        if (isRevSyncError(e)) {
+          dshOk = e.dshKpiOk
+          if (e.dshKpiOk) {
+            dshRows = e.dshKpiRows ?? 0
+            errors.push(`rev: ${e.message}`)
+            warnings.push(...e.dshKpiWarnings)
+          } else {
+            const dshError = e.dshKpiError ?? "알 수 없는 오류"
+            errors.push(`rev: ${stripTrailingWarning(e.message, dshKpiFailureWarning(dshError))}`)
+            errors.push(`rev: [DSH·KPI] ${dshError}`)
+          }
+        } else {
+          errors.push(`rev: ${describeError(e)}`)
+        }
+      }
       // 서빙 원천이 액티브 임포트면 미러만 갱신해서는 화면이 안 바뀐다. 크론·KR Team·장부·CRM
       // 어느 트리거든 여기서 한 번 재캡처한다(액티브 임포트가 없으면 recapture가 아무것도 안 함).
       // 실패해도 시트 동기화는 성공이다 — 경고로만 싣고, 화면의 스테일 임포트 배지가 드러낸다.
