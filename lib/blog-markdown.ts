@@ -95,9 +95,10 @@ function renderInline(text: string) {
       /\[([^\]]+)\]\(([^)]+)\)/g,
       (_match, label: string, url: string) => {
         const trimmed = url.trim()
-        // 사이트 내부 링크(/blog/..., #섹션)는 같은 탭에서 이동, 외부만 새 탭
+        // 사이트 내부 링크(/blog/..., #섹션)는 같은 탭에서 이동, 외부와 /api/(양식 PDF 다운로드 등)는 새 탭
         const isInternal =
-          (trimmed.startsWith("/") && !trimmed.startsWith("//")) || trimmed.startsWith("#")
+          (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith("/api/")) ||
+          trimmed.startsWith("#")
         const externalAttrs = isInternal ? "" : ' target="_blank" rel="noopener noreferrer"'
         return stashInlineToken(
           tokens,
