@@ -28,7 +28,7 @@ const LABEL = "[rev:reconcile]"
 
 export const RECONCILE_REFUSAL = `${LABEL} 읽기 전용 대조 — 어디서 읽을지 꼭 적어 주세요: --sheet=live|file:<경로> --db=live|file:<경로>`
 
-export const RECONCILE_USAGE = `REV 시트 '2. REV' ↔ 매출 장부 대조(읽기 전용 — 시트·DB 에 쓰지 않는다)
+export const RECONCILE_USAGE = `REV 시트 '2. 매출'(옛 '2. REV') ↔ 매출 장부 대조(읽기 전용 — 시트·DB 에 쓰지 않는다)
 
   npm run rev:reconcile -- --sheet=live --db=live
   npm run rev:reconcile -- --sheet=live --db=live --months=2026-11,2026-12 --manager=<이름>

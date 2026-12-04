@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from "next/server"
 import { verifyAdmin } from "@/lib/admin-auth"
 import { adminCachedJson } from "@/lib/admin-api-response"
 import { unstable_cache } from "next/cache"
-import { readRangeWithFormat, envSheetId } from "@/lib/branch/google-sheets"
-import { parseDsh, DSH_RANGE } from "@/lib/branch/parsers/dsh"
-import { parseSeg, SEG_RANGE } from "@/lib/branch/parsers/seg"
-import { parseKpi, KPI_RANGE } from "@/lib/branch/parsers/kpi"
+import { readBranchTab, readRangeWithFormat, envSheetId } from "@/lib/branch/google-sheets"
+import { parseDsh } from "@/lib/branch/parsers/dsh"
+import { parseSeg, SEG_MISSING_MESSAGE, SEG_RANGE, type SegRow } from "@/lib/branch/parsers/seg"
+import { parseKpi } from "@/lib/branch/parsers/kpi"
 import { listBranchRevDealsFresh } from "@/lib/repositories/branch-deals"
 import { listHwInbound, listHwOutbound, listHwStock } from "@/lib/repositories/branch-hw"
 import { DATA_QUALITY_RULE_COUNT, runDataQuality } from "@/lib/branch/computations/data-quality"
@@ -13,7 +13,7 @@ import { fyOf } from "@/lib/branch/fiscal"
 import { readCompassKrTeam } from "@/lib/compass/kr-team"
 import { getBusinessDateParts } from "@/lib/business-time"
 import { listHardwareItems } from "@/lib/repositories/hardware-inventory"
-import { parseRev, REV_RANGE } from "@/lib/branch/parsers/rev"
+import { parseRev } from "@/lib/branch/parsers/rev"
 import { currentRevSheetLock, isRevSheetLockActive } from "@/lib/branch/rev-sheet-lock"
 
 // ── 시트 QC 레인 ──────────────────────────────────────────────────────────────
@@ -28,30 +28,33 @@ import { currentRevSheetLock, isRevSheetLockActive } from "@/lib/branch/rev-shee
 // 아니라 후행 QC 지표(위 주석)라 정확성에 영향이 없다 — sync 라우트가 동기화 직후
 // 이 태그들을 무효화하므로(app/api/admin/branch/sync/route.ts:20 cacheTags) "방금 동기화"
 // 직후에는 여전히 즉시 갱신되고, TTL은 동기화 없이 유휴 상태로 재요청될 때만 체감된다.
+// DSH·KPI·REV 탭은 이름이 아니라 gid 로 찾는다(lib/branch/sheet-tabs.ts — 2026-12-04 탭 이름 변경).
 const readDsh = unstable_cache(
-  async () => parseDsh(await readRangeWithFormat(envSheetId("dashboard"), DSH_RANGE), fyOf(new Date())),
+  async () => parseDsh((await readBranchTab(envSheetId("dashboard"), "dsh")).grid, fyOf(new Date())),
   ["branch-dsh-sheet-qc"], { revalidate: 300, tags: ["branch-dsh"] },
 )
-// v2 시트(FY26-27 Sales Ledger)에는 '4. 지역 매출' 탭이 없다('4. 채널 정산'으로 대체).
-// SEG 탭이 없어도 나머지 QC 규칙은 살아 있어야 하므로 실패 시 빈 배열로 강등한다 —
-// sourceCounts.segRows=0으로 소비자가 상태를 알 수 있다.
+// v2 시트(FY26-27 Sales Ledger)에는 '4. 지역 매출' 탭이 없다. SEG 탭이 없어도 나머지 QC 규칙은 살아 있어야 하므로
+// 실패를 빈 배열로 강등하되, "원천 없음"을 응답에 밝힌다(checkSources.seg·warnings) — 빈 데이터를 정상처럼 보이지 않게.
+// 탭이 없음(범위 해석 실패) = "missing", 그 밖의 읽기 실패 = "unavailable".
+type SegRead = { rows: SegRow[]; state: "ready" | "missing" | "unavailable" }
 const readSeg = unstable_cache(
-  async () => {
+  async (): Promise<SegRead> => {
     try {
-      return parseSeg(await readRangeWithFormat(envSheetId("dashboard"), SEG_RANGE))
-    } catch {
-      return []
+      return { rows: parseSeg(await readRangeWithFormat(envSheetId("dashboard"), SEG_RANGE)), state: "ready" }
+    } catch (e) {
+      return { rows: [], state: /Unable to parse range/i.test(String(e)) ? "missing" : "unavailable" }
     }
   },
-  ["branch-seg-sheet-qc"], { revalidate: 300, tags: ["branch-seg"] },
+  // 반환 모양이 배열 → { rows, state } 로 바뀌어 키에 v2 를 붙인다 — 이전 배포의 캐시 배열을 새 모양으로 읽지 않게.
+  ["branch-seg-sheet-qc-v2"], { revalidate: 300, tags: ["branch-seg"] },
 )
 const readKpi = unstable_cache(
-  async () => parseKpi(await readRangeWithFormat(envSheetId("dashboard"), KPI_RANGE)),
+  async () => parseKpi((await readBranchTab(envSheetId("dashboard"), "kpi")).grid),
   ["branch-kpi-sheet-qc"], { revalidate: 300, tags: ["branch-kpi"] },
 )
 // 갓 동기화한 미러와 캐시에 남은 이전 시트 색상을 비교해 오탐하지 않도록 직접 읽는다.
 async function readRevColors(fy: number, today: string) {
-  return parseRev(await readRangeWithFormat(envSheetId("dashboard"), REV_RANGE), { refFy: fy, today })
+  return parseRev((await readBranchTab(envSheetId("dashboard"), "rev")).grid, { refFy: fy, today })
 }
 
 export async function GET(req: NextRequest) {
@@ -66,12 +69,13 @@ export async function GET(req: NextRequest) {
     // 시트 고정(12/1) 중에는 REV 가 얼어 있다 — 얼린 미러를 오늘 날짜의 라이브 파싱과 비교하면 DQ-10 이 영영 남는다(R-11).
     // 라이브 REV 를 읽지 않고(undefined = DQ-10 건너뜀) checkSources 에 frozen 으로 알린다.
     const revFrozen = isRevSheetLockActive(currentRevSheetLock(now))
-    const [dsh, seg, kpi, deals, hwInbound, hwOutbound, hwStock, compass, hardwareCatalog, revColors] = await Promise.all([
+    const [dsh, segRead, kpi, deals, hwInbound, hwOutbound, hwStock, compass, hardwareCatalog, revColors] = await Promise.all([
       readDsh(), readSeg(), readKpi(), listBranchRevDealsFresh(), listHwInbound(), listHwOutbound(), listHwStock(),
       readCompassKrTeam(month),
       listHardwareItems().catch(() => null),
       revFrozen ? undefined : readRevColors(fyOf(now), today).catch(() => null),
     ])
+    const seg = segRead.rows
     // 원본이 비었는데 기존 미러의 색상 검사가 성공한 것처럼 보이지 않게 한다.
     const revColorSource = revColors?.length === 0 && deals.length > 0 ? null : revColors
     const issues = runDataQuality({ deals, dsh, kpi, seg, hwInbound, hwOutbound, hwStock,
@@ -85,13 +89,20 @@ export async function GET(req: NextRequest) {
       // 검사값은 시트 레인이며 현재 대상 여부만 Compass 명부와 대조한다.
       lane: "sheet-qc",
       currentRosterState: compass.state,
-      checkSources: { hardwareCatalog: hardwareCatalog ? "ready" : "unavailable", revColors: revFrozen ? "frozen" : revColorSource ? "ready" : "unavailable" },
+      checkSources: {
+        hardwareCatalog: hardwareCatalog ? "ready" : "unavailable",
+        revColors: revFrozen ? "frozen" : revColorSource ? "ready" : "unavailable",
+        // 지역(SEG) 원천 — "missing" 이면 탭이 없어 DQ-11 을 건너뛴 것이다(0행이 아니다).
+        seg: segRead.state,
+      },
+      ...(segRead.state !== "ready" ? { warnings: [segRead.state === "missing" ? SEG_MISSING_MESSAGE : `지역(SEG) 탭을 읽지 못해 지역 점검(DQ-11)을 건너뜁니다.`] } : {}),
       sourceCounts: {
         deals: deals.length,
         dshRows: dsh.rows.length,
         dshMembers: Object.keys(dsh.members).length,
         kpiRows: kpi.length,
-        segRows: seg.length,
+        // 원천이 없으면 0행이 아니라 칸을 뺀다 — "SEG 행 0"을 정상 수치처럼 보이지 않게(checkSources.seg 참고).
+        ...(segRead.state === "ready" ? { segRows: seg.length } : {}),
         hwInbound: hwInbound.length,
         hwOutbound: hwOutbound.length,
         hwStock: hwStock.length,
