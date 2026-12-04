@@ -8,11 +8,12 @@ import "server-only"
 // 다시 검사하고, 통과하지 못하면 Error("not_allowed") 로 던진다(아무것도 보내지 않음).
 //
 // 탭은 gid(REV_WRITE_TARGET.sheetId)로 찾는다 — 이름은 resolveRevTabTitle 이 라이브 시트에서 읽는다(v2 개명 대응).
-// 이 도우미는 A1 그룹이 lib/branch/google-sheets.ts 에 gid → 이름 도우미를 만들면 그것으로 바꿔 끼울 자리다(같은 꼴: id → title).
+// gid → 탭 판정은 A1 의 lib/branch/sheet-tabs.ts resolveBranchTab 을 쓴다. 메타 호출만 쓰기 경로 규칙(8초 마감·재시도 없음)으로 따로 한다.
 
 import type { sheets_v4 } from "googleapis"
 
 import { envSheetId, toFormattedCell, type FormattedCell } from "@/lib/branch/google-sheets"
+import { isBranchSheetTabMissingError, resolveBranchTab, toSheetTabMetas, type ResolvedBranchTab } from "@/lib/branch/sheet-tabs"
 import { sheets } from "@/lib/google"
 
 import { REV_WRITE_TARGET, REV_WRITE_TIMEOUT_MS, revWriteReadRange } from "./config"
@@ -59,10 +60,21 @@ export function assertWriteTarget(spreadsheetId: string): void {
  * (classifyGoogleError → sheet_error — 바뀐 것 없음). A1 의 gid 도우미가 생기면 이 함수 몸통만 바꾼다.
  */
 export async function resolveRevTabTitle(spreadsheetId: string, signal?: AbortSignal): Promise<string> {
+  // 메타 호출은 쓰기 경로 규칙대로(8초 마감·재시도 없음·캐시 없음) 여기서 하고, gid → 탭 판정은 A1 의 공용 규칙
+  // (lib/branch/sheet-tabs.ts resolveBranchTab)을 쓴다. 쓰기 대상은 허용 목록 gid 하나뿐이라 env gid 덮어쓰기·이름 후보
+  // 폴백은 받지 않는다(이름으로만 찾은 탭 = gid 가 다른 탭 → 쓰지 않는다).
   const response = await sheets.spreadsheets.get({ spreadsheetId, fields: TITLE_FIELDS }, callOptions(signal))
-  const title = response.data.sheets?.find((sheet) => sheet.properties?.sheetId === REV_WRITE_TARGET.sheetId)?.properties?.title
-  if (!title) throw Object.assign(new Error("rev_tab_not_found"), { status: 404 })
-  return title
+  let tab: ResolvedBranchTab
+  try {
+    tab = resolveBranchTab(toSheetTabMetas(response.data.sheets), "rev", {})
+  } catch (e) {
+    if (isBranchSheetTabMissingError(e)) throw Object.assign(new Error("rev_tab_not_found"), { status: 404, cause: e })
+    throw e
+  }
+  if (tab.resolvedBy !== "gid" || tab.sheetId !== REV_WRITE_TARGET.sheetId) {
+    throw Object.assign(new Error("rev_tab_not_found"), { status: 404 })
+  }
+  return tab.title
 }
 
 function toLiveCell(cell: sheets_v4.Schema$CellData | undefined): LiveCell {

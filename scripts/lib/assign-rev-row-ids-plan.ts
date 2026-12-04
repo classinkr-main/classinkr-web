@@ -27,6 +27,7 @@ import {
   REV_WRITE_READ_MAX_ROWS,
   REV_WRITE_TARGET,
 } from "../../lib/branch/sheet-writeback/config"
+import { a1Range, isBranchSheetTabMissingError, resolveBranchTab, toSheetTabMetas } from "../../lib/branch/sheet-tabs"
 import { colToA1, isRevLayoutError, resolveRevLayout } from "../../lib/branch/sheet-writeback/layout"
 import { generateRowId, isValidRowId } from "../../lib/branch/sheet-writeback/row-id"
 
@@ -112,23 +113,26 @@ export interface RowIdPlan {
 
 /* ── 응답 → 스냅샷 ─────────────────────────────────────────── */
 
-function quoteSheetTitle(title: string): string {
-  return `'${title.replace(/'/g, "''")}'`
-}
-
 /** 메타 응답의 그리드 크기 그대로 읽는다(범위가 그리드를 넘지 않게). 상한은 앱 읽기 범위와 같다. */
 export function gridReadRange(rowCount: number, columnCount: number, tabTitle: string): string {
   const lastCol = Math.max(1, Math.min(columnCount, REV_ROW_ID_MAX_COLUMNS))
   const lastRow = Math.max(1, Math.min(rowCount, REV_ROW_ID_MAX_ROWS))
-  return `${quoteSheetTitle(tabTitle)}!A1:${colToA1(lastCol - 1)}${lastRow}`
+  return a1Range(tabTitle, `A1:${colToA1(lastCol - 1)}${lastRow}`)
 }
 
-/** 매출 탭을 gid 로 찾는다(이름은 바뀔 수 있다 — '2. REV' → '2. 매출'). */
+/** 매출 탭을 gid 로 찾는다(이름은 바뀔 수 있다 — '2. REV' → '2. 매출'). 판정은 A1 의 sheet-tabs.ts resolveBranchTab(gid 만 — 이름 후보 폴백은 쓰기 대상이 아니다). */
 export function findRevSheet(
   spreadsheet: sheets_v4.Schema$Spreadsheet | null | undefined,
   sheetId: number = REV_WRITE_TARGET.sheetId,
 ): sheets_v4.Schema$Sheet | null {
-  return spreadsheet?.sheets?.find((sheet) => sheet.properties?.sheetId === sheetId) ?? null
+  try {
+    const tab = resolveBranchTab(toSheetTabMetas(spreadsheet?.sheets), "rev", { BRANCH_REV_SHEET_GID: String(sheetId) })
+    if (tab.resolvedBy !== "gid") return null
+    return spreadsheet?.sheets?.find((sheet) => sheet.properties?.sheetId === tab.sheetId) ?? null
+  } catch (e) {
+    if (isBranchSheetTabMissingError(e)) return null
+    throw e
+  }
 }
 
 /** 머리 행에서 글자가 있는 마지막 열(0-based). 없으면 -1. */

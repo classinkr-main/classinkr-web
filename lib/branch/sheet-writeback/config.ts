@@ -13,10 +13,12 @@
 
 import { getBusinessDateParts } from "@/lib/business-time"
 import { isRevSheetLockActive, resolveRevSheetLock } from "@/lib/branch/rev-sheet-lock"
+import { a1Range, BRANCH_SHEET_GIDS, BRANCH_SHEET_TABS } from "@/lib/branch/sheet-tabs"
 
 export const REV_WRITE_TARGET = {
   spreadsheetId: "1vBYyKc_pd5Kb2xyhDWG8lWMAd7fGsRcBoF_wK1wUc7Q",
-  sheetId: 957802439,
+  /** gid — lib/branch/sheet-tabs.ts BRANCH_SHEET_GIDS.rev 와 같은 값. 쓰기 허용 목록이라 env(BRANCH_REV_SHEET_GID)로 바꾸지 않는다. */
+  sheetId: BRANCH_SHEET_GIDS.rev,
 } as const
 
 export const REV_ROW_ID_HEADER = "Row ID"
@@ -24,14 +26,14 @@ export const REV_ROW_ID_HEADER = "Row ID"
  * 쓰기 직전 다시 읽기·되읽기 칸 범위(탭 이름 없이). v2 는 마지막 ✓ 가 CY, 숨김 Row ID 가 CZ 다 — 오른쪽에 열이 몇 개
  * 늘어도 Row ID 를 놓치지 않게 DF 까지 읽는다. 탭 이름을 붙인 범위는 revWriteReadRange(title).
  */
-export const REV_WRITE_READ_RANGE = "A1:DF1000"
+export const REV_WRITE_READ_RANGE: string = BRANCH_SHEET_TABS.rev.cells // "A1:DF1000" — 동기화 읽기(A1)와 같은 경계
 /** REV_WRITE_READ_RANGE 의 마지막 열(0-based) — DF. 행 ID 스크립트도 이 열까지만 본다. */
 export const REV_WRITE_READ_LAST_COL = 109
 export const REV_WRITE_READ_MAX_ROWS = 1000
 
 /** '탭 이름'!A1:DF1000 — 작은따옴표는 두 번 쓴다(A1 표기 규칙). */
 export function revWriteReadRange(tabTitle: string): string {
-  return `'${tabTitle.replace(/'/g, "''")}'!${REV_WRITE_READ_RANGE}`
+  return a1Range(tabTitle, REV_WRITE_READ_RANGE)
 }
 
 /** 시트 바로가기(gid 고정 — 탭 이름이 바뀌어도 같은 탭). */
