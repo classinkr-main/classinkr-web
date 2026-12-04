@@ -53,7 +53,7 @@ describe("onCommitCell — 새 초안 경로에서만 실행 취소 토스트(�
   const body = () => sliceBetween(
     workbenchSource(),
     "const onCommitCell = useCallback",
-    "[buildCellDraftInput, createDraft, pushMatrixToast, undoCellDraft, updateDraft]",
+    "[buildCellDraftInput, commitCellDirect, createDraft, directSave, pushMatrixToast, undoCellDraft, updateDraft]",
   )
 
   it("built.existingId가 없고 로컬 폴백도 dedupedRecent도 아닌 경로에 key·ttlMs·action을 붙인다", () => {

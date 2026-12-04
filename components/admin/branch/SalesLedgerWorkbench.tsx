@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Columns3,
   Database,
+  ExternalLink,
   FileSpreadsheet,
   LayoutDashboard,
   ListChecks,
@@ -92,11 +93,26 @@ import { useAdminNavPreferences } from "@/components/admin/admin-nav-preferences
 import {
   cellSheetWriteHint,
   isSheetLockActive,
+  revTabTitle,
   sheetBaselineForRow,
+  sheetCellHref,
   sheetWritePageProblem,
 } from "./ledger/sheet-write-view"
 // 칸 저장 진행 중(F-05 · F-19) — 응답 전 칸 표시(대기 금액 · 저장 중)의 순수 함수.
-import { chainCellCommit, overlayInFlightPending, savingCellsByRow, type InFlightCell } from "./ledger/ledger-cell-flight"
+import { chainCellCommit, directStatusByRow, overlayInFlightPending, savingCellsByRow, type InFlightCell } from "./ledger/ledger-cell-flight"
+// 바로 저장(T-D1 — 매출 장부 ↔ 시트 양방향 싱크 기획 2026-12-04): 결과 해석 · 미러 행 바꿔 끼우기 · 잠금 · 칸 문맥.
+import {
+  DIRECT_OPEN_IN_SHEET_LABEL,
+  DIRECT_RELOAD_LABEL,
+  DIRECT_SAVE_MODE,
+  excludeDirectSavedFromOverlay,
+  mergeSavedDeals,
+  sheetReadAtLabel,
+  type DirectSaveResult,
+} from "./ledger/direct-save"
+import { attachDirectLocks, DIRECT_LOCK_MESSAGES, directMonthLock, ledgerEditPolicy } from "./ledger/ledger-direct-locks"
+import { LedgerDirectContext, type LedgerDirectView } from "./ledger/ledger-direct-context"
+import { DirectAttributeEditor, type DirectAttributes } from "./ledger/DirectAttributeEditor"
 // 시트 고정(env BRANCH_REV_SHEET_LOCKED_AT, design-1) — 상태 줄 문구의 날짜.
 import { formatLockDayLabel } from "@/lib/branch/rev-sheet-lock"
 // 장부 오버레이(D1, 시트 행 + 적용 항목 − 상쇄 − 시트 흡수 · 정정 대체)의 정본 — 서버도 같은 함수를 쓴다.
@@ -232,6 +248,8 @@ import {
   mergeWeekCellCommit,
   pendingCellAmount,
   pendingFromDraftInput,
+  pendingWeekAmount,
+  pendingWeekConfidence,
   railDedupTarget,
   resolveDraftEditTargetRow,
   rowCommitKind,
@@ -627,6 +645,8 @@ export default function SalesLedgerWorkbench({
       text: string
       key?: string
       action?: { label: string; onClick: () => void | Promise<void> }
+      /** 바로 저장(T-D1) 거절 · 충돌 — "시트에서 열기" 같은 바깥 링크(새 탭). */
+      link?: { label: string; href: string }
       ttlMs?: number
     }>
   >([])
@@ -636,6 +656,7 @@ export default function SalesLedgerWorkbench({
       text: string
       key?: string
       action?: { label: string; onClick: () => void | Promise<void> }
+      link?: { label: string; href: string }
       ttlMs?: number
     }) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
@@ -672,6 +693,11 @@ export default function SalesLedgerWorkbench({
   const [syncError, setSyncError] = useState<string | null>(null)
   const [canRunAdminOperations, setCanRunAdminOperations] = useState(false)
   const [draftSaving, setDraftSaving] = useState(false)
+  // 시트 → 장부 신선도(P0-4): 서버가 바뀐 시트를 다시 읽었으면 장부 데이터(파이프라인 · 요약)를 다시 읽는다.
+  const onSheetChanged = useCallback(() => {
+    clearBranchRequestCache()
+    setRefreshKey((value) => value + 1)
+  }, [])
   const {
     drafts,
     ledgerEntries,
@@ -699,7 +725,16 @@ export default function SalesLedgerWorkbench({
     applyingIds,
     applyBusy,
     retryUnsentDrafts,
-  } = useLedgerDraftQueue()
+    saveDirect,
+    directCells,
+    clearDirectCell,
+    savedDeals,
+    checkRevFreshness,
+    sheetReadAt,
+  } = useLedgerDraftQueue({ onSheetChanged })
+  // 바로 저장(T-D1) 켜짐 — 칸 · 레일 편집이 시트에 바로 쓴다(꺼짐이면 초안 → 체크 → 반영 그대로).
+  const directSave = sheetWrite.directSave
+  const sheetTabTitle = revTabTitle(sheetWrite)
   // 임시 초안 다시 보내기(F-06 · F-34) — 칸 커밋 토스트의 [다시 보내기]가 부른다. 훅 함수는 목록이 바뀔 때마다 새로 생겨
   // onCommitCell 메모를 깨므로 최신 함수를 참조만 한다(cancelDraftRef 와 같은 이유).
   const retryUnsentRef = useRef(retryUnsentDrafts)
@@ -1336,33 +1371,39 @@ export default function SalesLedgerWorkbench({
     [crmLinkedTargetByKey],
   )
 
+  // 바로 저장(T-D1)이 돌려준 미러 행은 그 자리에 바꿔 끼운다(mergeSavedDeals — 더 새로 읽은 목록이 오면 목록이 이긴다).
+  // 시트 위에 초안을 얹지 않는다: 값은 시트 칸에만 있다.
   const sheetRows = useMemo<LedgerRevenueRow[]>(() => {
-    return (pipeline.data?.rows ?? []).map((row) => ({
+    return mergeSavedDeals(pipeline.data?.rows ?? [], savedDeals).map((row) => ({
       ...row,
       ledgerOrigin: "sheet" as const,
     }))
-  }, [pipeline.data?.rows])
+  }, [pipeline.data?.rows, savedDeals])
   const members = useMemo(() => kpi.data?.members ?? [], [kpi.data?.members])
   // 장부 오버레이(D1) — 시트 행 + 적용 항목(+항목 없는 적용 초안) − 상쇄 − 시트가 이미 읽은 시트 쓰기 초안.
   // 정정(edit-row)은 원본 시트 행의 그 달을 대체하고(같은 칸 정정이 여럿이면 가장 늦은 것만), 신규는 더한다.
   // 규칙 정본은 lib/branch/ledger-overlay.ts(buildLedgerOverlay) — 서버 집계·DSH·대조 스크립트가 같은 함수를 쓴다.
   // 적용분은 M/Q 토글이 아니라 표시 열(matrixMonths)로 스코프한다(분기 밖 입력이 행째 사라지던 버그).
   // ledgerOverlay.superseded · .drift · .duplicates 는 화면 경고용(같은 칸 겹친 정정 · 정정 뒤 시트 변경 · 신규 이중 입력 의심).
-  const ledgerOverlay = useMemo(
-    () => buildLedgerOverlay({
+  // 바로 저장(T-D1)으로 시트에 들어간 감사 초안 · 항목은 오버레이에 얹지 않는다 — 그 값은 이미 시트 행(미러)에 있다(P1-8).
+  // 스위치와 무관하게 뺀다 — 바로 저장으로 반영된 값은 스위치를 끈 뒤에도 시트에 남아 있다.
+  const ledgerOverlay = useMemo(() => {
+    const overlayInput = excludeDirectSavedFromOverlay(ledgerEntries, drafts)
+    return buildLedgerOverlay({
       sheetRows,
-      ledgerEntries,
-      drafts,
+      ledgerEntries: overlayInput.entries,
+      drafts: overlayInput.drafts,
       reversedDraftIds,
       sheetWrites,
       lastRevSyncStartedAt: sheetWrite.lastRevSyncStartedAt,
       months: matrixMonths,
       team,
-    }),
+    })
+  },
     [sheetRows, ledgerEntries, drafts, reversedDraftIds, sheetWrites, sheetWrite.lastRevSyncStartedAt, matrixMonths, team],
   )
   // 초안 baseline(sourceSnapshot.sheetBaseline)은 오버레이를 얹기 전 시트 행(미러) 그대로에서 만든다 —
-  // 반영 직전에 서버가 다시 읽는 '2. REV' 칸과 같은 출처여야 비교가 맞는다. 필터와 무관하게 전 행.
+  // 반영 직전에 서버가 다시 읽는 매출 탭('2. 매출') 칸과 같은 출처여야 비교가 맞는다. 필터와 무관하게 전 행.
   const sheetRowById = useMemo(() => {
     const map = new Map<string, LedgerRevenueRow>()
     for (const row of sheetRows) map.set(row.id, row)
@@ -1373,7 +1414,19 @@ export default function SalesLedgerWorkbench({
   // 적용된 수정(edit-row)이 대체하는 원본 시트 행의 달(원본 시트행 id→월집합)과 원본을 못 찾은 정정(화면 경고).
   const correctionTargets = ledgerOverlay
   const editRowOverrideMonths = ledgerOverlay.overrides
-  const rows = ledgerOverlay.rows
+  // 바로 저장(T-D1) 잠금 — 지난 달 이전 · 남의 행(관리자가 아니고 로그인 담당자를 알 때) · 빨간(확정) 칸. 꺼짐이면 행 그대로.
+  const editPolicy = useMemo(
+    () => (directSave
+      ? ledgerEditPolicy({
+          currentMonth: businessMonth,
+          defaultManager,
+          isAdmin: canRunAdminOperations,
+          lockedConfirmedCells: sheetWrite.lockedConfirmedCells,
+        })
+      : null),
+    [directSave, businessMonth, defaultManager, canRunAdminOperations, sheetWrite.lockedConfirmedCells],
+  )
+  const rows = useMemo(() => attachDirectLocks(ledgerOverlay.rows, editPolicy), [ledgerOverlay.rows, editPolicy])
 
   const managerOptions = useMemo(() => {
     return Array.from(new Set(rows.map((row) => row.manager).filter((value): value is string => Boolean(value))))
@@ -1976,7 +2029,11 @@ export default function SalesLedgerWorkbench({
       // 이 칸 커밋과 같은 종류의 초안만 시작값이 된다 — 이름으로 걸린 신규 초안 금액이 기존 딜 칸 값처럼 보이지 않게.
       // 응답을 기다리는 저장도 시작값이다(칸에 보이는 값 그대로, F-05) — 같은 값을 다시 쳐도 저장을 또 보내지 않는다.
       const pending = lookupMatrixPending(displayPendingByCell, coord, row ? rowCommitKind(row) : undefined)
-      if (pending) return pendingCellAmount(pending, coord.week)
+      // R-16: 주차 칸은 대기 초안이 그 주차를 실을 때만 그 값이 시작값이다(주차 병합 · 그 주차 초안). 월 금액 초안은 주차를 모른다 —
+      // 그 월 금액을 빈 주차 칸의 시작값으로 쓰면 확도 키(E/H/C) · Ctrl+D 가 월 금액을 그 주차에 다시 실어 달을 키운다.
+      if (pending && coord.week == null) return pendingCellAmount(pending)
+      const pendingWeek = pending && coord.week != null ? pendingWeekAmount(pending, coord.week) : null
+      if (pendingWeek != null) return pendingWeek
       if (!row) return 0
       if (coord.week != null) return rowWeeklySplit(row, coord.month).weeks[coord.week] ?? 0
       return rowMonthAmount(row, coord.month)
@@ -1992,13 +2049,10 @@ export default function SalesLedgerWorkbench({
     (coord: MatrixCellCoord): DraftConfidence => {
       const kindRow = rowById.get(coord.rowId)
       const pending = lookupMatrixPending(displayPendingByCell, coord, kindRow ? rowCommitKind(kindRow) : undefined)
-      if (pending) {
-        if (coord.week != null) {
-          const slot = pending.weeklyConfidence?.[coord.week]
-          if (slot) return slot
-        }
-        return pending.confidence
-      }
+      if (pending && coord.week == null) return pending.confidence
+      // R-16: 주차 칸은 대기 초안이 그 주차를 실을 때만 그 확도 — 아니면 아래 행 판정(그 주차의 시트 확도).
+      const pendingWeek = pending && coord.week != null ? pendingWeekConfidence(pending, coord.week) : null
+      if (pendingWeek) return pendingWeek
       const row = rowById.get(coord.rowId)
       if (!row) return "expected"
       if (coord.week != null && row.draftMonth === coord.month) {
@@ -2063,7 +2117,9 @@ export default function SalesLedgerWorkbench({
       // 같은 종류(수정이면 수정, 신규면 신규)의 대기 초안만 이어서 고친다 — 이름으로 걸린 신규 초안을 수정으로 덮지 않는다.
       // 저장 대상(PATCH)은 서버 목록의 대기 초안(serverPending)이다. 같은 (행, 달)의 저장이 아직 응답을 기다리면 그 입력이 병합 ·
       // 확도 표시의 기준(pending)이다(F-05).
-      const serverPending = lookupMatrixPending(pendingByCell, { rowId, month, week }, kind)
+      // 바로 저장(T-D1)이면 큐의 대기 초안은 병합 기준도 저장 대상도 아니다 — 시트 행(미러)이 기준이고, 같은 달의 응답 전 저장만 잇는다.
+      // (대기 초안을 얹으면 체크 큐의 남은 초안 값이 시트에 함께 쓰인다.)
+      const serverPending = directSave ? null : lookupMatrixPending(pendingByCell, { rowId, month, week }, kind)
       const monthKey = cellCommitMonthKey(rowId, month, kind)
       const prior = cellInFlightRef.current.get(monthKey) ?? null
       const pending: MatrixPendingDraft | null = prior?.pending ?? serverPending
@@ -2101,7 +2157,9 @@ export default function SalesLedgerWorkbench({
         : confidence
       // 시트 쓰기 켜짐(F-35): 주차 칸 커밋을 서버 반영과 같은 판정(planWeekWrites)으로 미리 돌려, 반영할 때 거절될 칸(지난 주차 등)은
       // 저장하지 않는다. 꺼짐(지금 · 시트 고정 뒤)이면 판정하지 않는다.
-      const sheetHint = sheetWriteOn && week != null
+      // 바로 저장(T-D1)이면 이 미리 판정을 하지 않는다 — 새 규칙(이번 달 지난 주 · 옮기기 · 비우기 허용, 빨강 잠금)은 서버가 정하고,
+      // 화면은 잠금(ledger-direct-locks)으로 미리 막는다. 예전 판정은 지난 주차 · 비우기를 막는다.
+      const sheetHint = sheetWriteOn && !directSave && week != null
         ? cellSheetWriteHint({
             kind,
             sheetRow: sourceDealId ? sheetRowById.get(sourceDealId) : null,
@@ -2159,6 +2217,9 @@ export default function SalesLedgerWorkbench({
           weeklyConfidenceTouched: touched.weeklyConfidenceTouched,
           quantity: null,
           sourceDealId: sourceDealId ?? null,
+          // 바로 저장(T-D1) 표지 — 서버 직접 저장 경로의 감사 초안 · 항목이 이것을 들고 오면 오버레이에서 뺀다(excludeDirectSavedFromOverlay).
+          // 금액 0 = 그 칸(주차 칸이면 그 주차, 월 칸이면 그 달) 비우기 — 같은 달 안에서 옮기기는 비우기 + 다른 주차 입력이다.
+          ...(directSave ? { saveMode: DIRECT_SAVE_MODE, ...(amount === 0 ? { clear: week != null ? weekToken : "month" } : {}) } : {}),
         },
       }
       return {
@@ -2170,7 +2231,7 @@ export default function SalesLedgerWorkbench({
         sheetBlock: sheetHint?.tone === "block" ? sheetHint.text : null,
       }
     },
-    [businessToday, lens, matrixCellConfidence, pendingByCell, period, rowById, sheetRowById, sheetWriteOn, team],
+    [businessToday, directSave, lens, matrixCellConfidence, pendingByCell, period, rowById, sheetRowById, sheetWriteOn, team],
   )
 
   // 실행 취소(입력 속도 라운드 4 P1-6) — cancelDraft(useLedgerDraftQueue)는 drafts를 의존성으로 갖고
@@ -2200,6 +2261,78 @@ export default function SalesLedgerWorkbench({
     }
   }, [pushMatrixToast])
 
+  // ── 바로 저장(T-D1) 칸 커밋 ────────────────────────────────────────────────────────────────
+  // 시트에서 그 행 열기(딥링크) — 화면은 시트 열 배치(✓ 열이 끼어 있다)를 모르므로 그 행의 A 열로 연다.
+  const sheetHrefForRow = useCallback(
+    (rowId: string) => sheetCellHref(sheetWrite.sheetUrl, rowById.get(rowId)?.sheetRow ?? sheetRowById.get(rowId)?.sheetRow ?? null),
+    [rowById, sheetRowById, sheetWrite.sheetUrl],
+  )
+  // "새로 읽기" — 칸 상태를 지우고, 시트가 바뀌었으면 서버가 다시 읽게 한 뒤(간격 무시) 장부 데이터 · 초안 목록을 다시 읽는다.
+  const reloadAfterDirectRefusal = useCallback(async () => {
+    clearDirectCell()
+    await checkRevFreshness(true)
+    clearBranchRequestCache()
+    setRefreshKey((value) => value + 1)
+    void reloadDrafts({ quiet: true })
+  }, [checkRevFreshness, clearDirectCell, reloadDrafts])
+  // 바로 저장 결과 → 토스트. 저장됨은 칸 테두리가 말하므로 조용한 한 줄(같은 문구는 겹치지 않는다). 거절 · 충돌 · 응답 없음은
+  // 서버 문구 그대로 + [새로 읽기] + 시트에서 열기. 꺼짐(queued)이면 예전 큐 흐름 문구.
+  const announceDirectResult = useCallback(
+    (rowId: string, result: DirectSaveResult, silent: boolean) => {
+      if (silent) return
+      if (result.queued) {
+        pushMatrixToast({ kind: "info", text: "시트 쓰기가 꺼져 있어 체크 큐에 넣었습니다 — 체크 큐에서 반영해야 장부에 들어갑니다." })
+        return
+      }
+      if (result.ok) {
+        pushMatrixToast({ kind: "info", key: "direct-saved", ttlMs: 2500, text: `'${sheetTabTitle}' 시트에 저장했습니다` })
+        return
+      }
+      const href = sheetHrefForRow(rowId)
+      pushMatrixToast({
+        kind: "error",
+        text: result.conflict ? `시트에서 먼저 바뀌었습니다 — 칸에 새 시트 값을 보였습니다. 확인한 뒤 다시 입력하세요 (${result.message})` : result.message,
+        ttlMs: 12_000,
+        action: { label: DIRECT_RELOAD_LABEL, onClick: reloadAfterDirectRefusal },
+        ...(href ? { link: { label: DIRECT_OPEN_IN_SHEET_LABEL, href } } : {}),
+      })
+    },
+    [pushMatrixToast, reloadAfterDirectRefusal, sheetHrefForRow, sheetTabTitle],
+  )
+  // 칸 하나를 시트에 바로 쓴다 — 초안 → 체크 → 반영 대신 서버 한 호출(useLedgerDraftQueue.saveDirect). 응답 전에는 친 값을 칸에
+  // 보이고(cellInFlightRef — 같은 달의 다음 주차 입력도 이 입력 위에 얹는다), 끝나면 서버가 돌려준 미러 행이 그 자리에 들어간다.
+  // 거절되면 친 값은 칸에 남고(Danger 테두리) 서버 문구가 툴팁 · 토스트에 있다. 로컬 임시 초안은 만들지 않는다.
+  const commitCellDirect = useCallback(
+    (rowId: string, month: string, amount: number, built: CellDraftBuild, silent: boolean): Promise<CellCommitResult> => {
+      const persist = saveDirect(built.input, { attemptedAmount: amount })
+      const entry: CellInFlightEntry = {
+        pending: pendingFromDraftInput(built.input, "in-flight"),
+        promise: persist.then(() => null, () => null),
+      }
+      cellInFlightRef.current.set(built.monthKey, entry)
+      setInFlightCells((current) =>
+        new Map(current).set(built.monthKey, { rowId, month, kind: built.input.kind, week: built.week, pending: entry.pending }),
+      )
+      const settle = () => {
+        if (cellInFlightRef.current.get(built.monthKey) !== entry) return
+        cellInFlightRef.current.delete(built.monthKey)
+        setInFlightCells((current) => {
+          if (!current.has(built.monthKey)) return current
+          const next = new Map(current)
+          next.delete(built.monthKey)
+          return next
+        })
+      }
+      return persist
+        .then((result): CellCommitResult => {
+          announceDirectResult(rowId, result, silent)
+          return result.ok || result.queued
+        })
+        .finally(settle)
+    },
+    [announceDirectResult, saveDirect],
+  )
+
   // 셀 커밋 1건 = 초안 1건(POST; 같은 셀에 대기 초안이 있으면 그 초안을 PATCH). 입력 조립은 위
   // buildCellDraftInput — 붙여넣기 배치(confirmMatrixPaste)와 공유한다.
   // 같은 (행, 달)의 저장이 아직 응답을 기다리면(F-05) 그 저장이 끝난 뒤 그 초안을 PATCH 한다 — 응답 전에 다음 주차를 쳐도 초안이
@@ -2219,6 +2352,8 @@ export default function SalesLedgerWorkbench({
     ): Promise<CellCommitResult> => {
       const built = buildCellDraftInput(rowId, month, amount, confidence, week, options?.confidenceTouched ?? false)
       if (!built) return Promise.resolve(false)
+      // 바로 저장(T-D1) — 큐(초안 → 체크 → 반영)를 거치지 않고 시트에 바로 쓴다. 잠긴 칸(지난 달 · 남의 행 · 빨강)은 칸이 이미 막는다.
+      if (directSave) return commitCellDirect(rowId, month, amount, built, Boolean(options?.silent))
       // 시트 쓰기 켜짐(F-35): 반영할 때 서버가 거절할 주차 칸(지난 주차 등)은 저장하지 않고 그 까닭을 그대로 알린다.
       if (built.sheetBlock) {
         if (!options?.silent) pushMatrixToast({ kind: "error", text: built.sheetBlock })
@@ -2332,7 +2467,7 @@ export default function SalesLedgerWorkbench({
     // 반응하지 않는다(위 cancelDraftRef 주석 참조). 이 배열 문자열은
     // tests/branch/ledger-draft-optimistic-lock.test.ts의 onCommitCell 슬라이스 종료 마커이기도
     // 하다 — 다시 바꾸면 그 테스트의 마커도 함께 갱신할 것.
-    [buildCellDraftInput, createDraft, pushMatrixToast, undoCellDraft, updateDraft],
+    [buildCellDraftInput, commitCellDirect, createDraft, directSave, pushMatrixToast, undoCellDraft, updateDraft],
   )
 
   // 장부 화면(A안) 칸 수정 계약 — 매트릭스 칸 커밋과 같은 값·확도·잠금·저장 경로를 그대로 쓴다.
@@ -2385,6 +2520,8 @@ export default function SalesLedgerWorkbench({
     cellConfidence: matrixCellConfidence,
     onCommitCell,
     onAmountClamped: onMatrixAmountClamped,
+    // 바로 저장(T-D1): 선택한 칸 Delete · Backspace = 비우기(서버가 같은 달 안 옮기기 · 비우기를 받는다).
+    allowClear: directSave,
   })
 
   // 딜행별 편집 prop — selected/editing 좌표를 이 행 스코프로 좁힌다. actions·selected·editing은
@@ -2503,6 +2640,27 @@ export default function SalesLedgerWorkbench({
       : []
     setPastePlan(null)
     if (applyCells.length === 0 && newRowInputs.length === 0) return
+    // 바로 저장(T-D1) — 칸마다 시트에 바로 쓴다(같은 (딜, 달)은 훅이 차례로 보낸다). 새 행도 같은 경로로 시트에 넣는다.
+    if (directSave) {
+      const cellResults = await Promise.all(applyCells.map((cell) => {
+        const built = buildCellDraftInput(cell.rowId, cell.month, cell.next, pasteConfidence, undefined, pasteConfidencePicked)
+        return built ? commitCellDirect(cell.rowId, cell.month, cell.next, built, true) : Promise.resolve(false as CellCommitResult)
+      }))
+      const rowResults = await Promise.all(newRowInputs.map((input) =>
+        saveDirect({ ...input, metadata: { ...(input.metadata ?? {}), saveMode: DIRECT_SAVE_MODE } }).then((result) => result.ok || result.queued),
+      ))
+      const saved = cellResults.filter((value) => value === true).length + rowResults.filter(Boolean).length
+      const total = cellResults.length + rowResults.length
+      const fmt = (value: number) => value.toLocaleString("ko-KR")
+      pushMatrixToast(saved === total
+        ? { kind: "info", text: `${fmt(saved)}칸을 '${sheetTabTitle}' 시트에 저장했습니다.` }
+        : {
+            kind: "error",
+            text: `${fmt(saved)}칸 저장 · ${fmt(total - saved)}칸 미반영 — 빨간 테두리 칸의 툴팁에서 까닭을 확인한 뒤 다시 입력하세요.`,
+            action: { label: DIRECT_RELOAD_LABEL, onClick: reloadAfterDirectRefusal },
+          })
+      return
+    }
     const items: Array<{ id?: string; input: LedgerDraftInput }> = []
     let missingRows = 0
     for (const cell of applyCells) {
@@ -2559,7 +2717,7 @@ export default function SalesLedgerWorkbench({
       kind: "error",
       text: `${fmt(committed)}건 저장${newRowNote} · ${fmt(problems)}건 미반영(${detail}) — 미반영 셀은 체크 큐 행 배지를 확인한 뒤 다시 붙여넣으세요.`,
     })
-  }, [buildCellDraftInput, lens, managerFilter, pasteConfidence, pasteConfidencePicked, pastePlan, period, persistDraftsBatch, pushMatrixToast, team])
+  }, [buildCellDraftInput, commitCellDirect, directSave, lens, managerFilter, pasteConfidence, pasteConfidencePicked, pastePlan, period, persistDraftsBatch, pushMatrixToast, reloadAfterDirectRefusal, saveDirect, sheetTabTitle, team])
 
   const toggleRevMonth = useCallback((month: string) => {
     setExpandedRevMonths((prev) => {
@@ -2953,6 +3111,23 @@ export default function SalesLedgerWorkbench({
   const saveDraft = useCallback(async (kind: DraftKind): Promise<DraftSaveResult> => {
     setDraftSaving(true)
     try {
+      // 바로 저장(T-D1) — 레일 입력(새 고객 행 · 기존 행 금액)도 시트에 바로 쓴다. 지난 달 · 남의 행은 서버도 막지만 먼저 말한다.
+      if (directSave) {
+        const lockedBy = kind === "edit-row" && selectedRow ? directMonthLock(selectedRow, draftForm.month) : null
+        if (lockedBy) return { persisted: false, deduped: false, directOutcome: { ok: false, message: DIRECT_LOCK_MESSAGES[lockedBy] } }
+        const base = buildDraftInput(kind)
+        const result = await saveDirect({ ...base, metadata: { ...(base.metadata ?? {}), saveMode: DIRECT_SAVE_MODE } })
+        if (!result.ok && !result.queued && selectedRow) announceDirectResult(selectedRow.id, result, false)
+        if (kind === "new-row" && (result.ok || result.queued)) {
+          setDraftForm(defaultDraftForm)
+          setSelectedRow(null)
+        }
+        return {
+          persisted: result.ok || result.queued,
+          deduped: false,
+          directOutcome: { ok: result.ok, queued: result.queued, message: result.ok ? `'${sheetTabTitle}' 시트에 저장했습니다.` : result.message },
+        }
+      }
       const dedupTarget = kind === "edit-row" && selectedRow
         ? railDedupTarget(pendingByCell, selectedRow.id, draftForm.month, draftForm.week, null)
         : null
@@ -2983,7 +3158,7 @@ export default function SalesLedgerWorkbench({
     } finally {
       setDraftSaving(false)
     }
-  }, [buildDraftInput, createDraft, defaultDraftForm, draftForm.customer, draftForm.month, draftForm.week, drafts, pendingByCell, selectedRow, updateDraft])
+  }, [announceDirectResult, buildDraftInput, createDraft, defaultDraftForm, directSave, draftForm.customer, draftForm.month, draftForm.week, drafts, pendingByCell, saveDirect, selectedRow, sheetTabTitle, updateDraft])
 
   const editDraft = useCallback((draft: LedgerDraft) => {
     setEditingDraftId(draft.id)
@@ -3250,10 +3425,71 @@ export default function SalesLedgerWorkbench({
   // SESSION_SHEET_SYNC_ROLES 와 같다)로 정한다. 고정이 없거나 예정이면 지금과 같은 화면('동기화' 버튼, 줄 없음).
   // 적용 중이면 조용한 한 줄 · 'DSH·HW 동기화'(서버가 rev 를 dsh 로 바꾼다) · 관리자만 '12/1 스냅샷 다시 읽기'.
   const revSheetLocked = isSheetLockActive(sheetWrite)
+  // 고정이 없으면 그 줄에 '시트 기준 HH:mm'(마지막으로 시트를 읽은 시각 — GET 의 동기화 시각과 신선도 응답 중 새것, P0-4).
   const lockView = ledgerTopBarLockView(sheetWrite.lock, {
     canRereadSnapshot: canRunAdminOperations,
     lastRevReadLabel: sheetWrite.lastRevSyncStartedAt ? formatDateTime(sheetWrite.lastRevSyncStartedAt) : null,
+    tabTitle: sheetTabTitle,
+    sheetReadLabel: sheetReadAtLabel(sheetReadAt),
   })
+  // 바로 저장(T-D1) 칸 문맥 — 칸이 행마다 props 를 더 받지 않고 저장 상태 · 시트에서 열기 주소를 읽는다.
+  const directCellStatusByRow = useMemo(() => directStatusByRow(cellLookupRows, directCells), [cellLookupRows, directCells])
+  const directView = useMemo<LedgerDirectView>(
+    () => ({ sheetHrefOf: sheetHrefForRow, statusByRow: directCellStatusByRow }),
+    [sheetHrefForRow, directCellStatusByRow],
+  )
+  // 우측 레일 — 선택 행의 시트 속성 칸(Remark · Importance · Location · Scale · Branch · Type · Product · First Payment)을 바로 저장으로.
+  // 미러가 싣는 값만 채운다(Remark · Scale · Branch 는 미러에 없어 비어 보인다 — 바뀐 칸만 보낸다).
+  const selectedRowAttributes = useMemo<DirectAttributes>(
+    () => (selectedRow
+      ? {
+          importance: selectedRow.importance ?? "",
+          location: selectedRow.region ?? "",
+          type: selectedRow.dealType ?? "",
+          product: selectedRow.productVersion ?? "",
+          firstPayment: selectedRow.firstPayment ?? "",
+        }
+      : {}),
+    [selectedRow],
+  )
+  const saveSelectedRowAttributes = useCallback(async (attributes: DirectAttributes): Promise<{ ok: boolean; message: string }> => {
+    const row = selectedRow
+    if (!row) return { ok: false, message: "행을 먼저 고르세요" }
+    const month = selectedMonth
+    const monthAmount = rowMonthAmount(row, month)
+    const input: LedgerDraftInput = {
+      kind: "edit-row",
+      sourceDealId: row.sourceDealId ?? row.id,
+      sourceSheetRow: row.sheetRow ?? null,
+      sourceSnapshot: {
+        capturedAt: new Date().toISOString(),
+        origin: "rail-attributes",
+        selectedMonth: month,
+        row: cellDraftSnapshotRow(row, monthAmount),
+        // 고치기 전 값(화면이 본 미러 값) — 서버가 시트를 다시 읽어 비교할 기준.
+        attributesBefore: selectedRowAttributes,
+      },
+      customer: row.customer.trim(),
+      manager: (row.manager ?? "").trim(),
+      team: (row.team ?? defaultBranchDraftTeam(team)).trim(),
+      month,
+      amount: monthAmount,
+      note: attributes.remark ?? "",
+      metadata: {
+        source: "sales-ledger-workbench",
+        origin: "rail-attributes",
+        operation: "attribute-edit",
+        attributes,
+        sourceDealId: row.sourceDealId ?? row.id,
+        saveMode: DIRECT_SAVE_MODE,
+      },
+    }
+    const result = await saveDirect(input)
+    if (!result.ok && !result.queued) announceDirectResult(row.id, result, false)
+    return result.ok
+      ? { ok: true, message: `'${sheetTabTitle}' 시트에 저장했습니다.` }
+      : { ok: false, message: result.queued ? "시트 쓰기가 꺼져 있어 속성은 시트에서 직접 고쳐 주세요." : result.message }
+  }, [announceDirectResult, saveDirect, selectedMonth, selectedRow, selectedRowAttributes, sheetTabTitle, team])
   // 시트 쓰기에서 막힌 체크완료(시트 잠김 · 권한, F-07) — 행마다 다시 누를 일이 아니라 화면 한 줄로 한 번만 말한다.
   // 시트 쓰기 꺼짐 · 시트 고정 중이면 null(다시 반영하면 장부에만 기록된다).
   const sheetProblem = sheetWritePageProblem(sheetWrites, drafts, sheetWrite)
@@ -3417,6 +3653,7 @@ export default function SalesLedgerWorkbench({
     applyBusy,
     sheetWriteMode: sheetWrite.mode,
     sheetWriteHealthMessage: sheetWrite.healthMessage,
+    sheetTabTitle,
     onCheckDrafts: checkDrafts,
     onApplyDrafts: applyDrafts,
     onShowQueue: () => selectRailView("queue"),
@@ -3430,6 +3667,7 @@ export default function SalesLedgerWorkbench({
   }
 
   return (
+    <LedgerDirectContext.Provider value={directView}>
     <div
       data-ledger-sheet={sheetActive ? "" : undefined}
       className={sheetActive ? "flex min-h-0 flex-1 flex-col bg-[#FAFAF8] text-[#111110]" : "min-h-screen bg-[#FAFAF8] pb-24 text-[#111110]"}
@@ -3878,6 +4116,7 @@ export default function SalesLedgerWorkbench({
                   </div>
                 ) : null}
                 <LedgerSheet
+                  tabTitle={sheetTabTitle}
                   columns={sheetColumns}
                   views={sheetViews}
                   allViews={sheetAllViews}
@@ -4871,6 +5110,17 @@ export default function SalesLedgerWorkbench({
                   }`}
                 >
                   <span className="pt-0.5">{toast.text}</span>
+                  {toast.link && (
+                    <a
+                      href={toast.link.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex h-6 shrink-0 items-center justify-center gap-1 rounded px-2 underline underline-offset-2 opacity-80 transition hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
+                    >
+                      <ExternalLink aria-hidden className="h-3 w-3" />
+                      {toast.link.label}
+                    </a>
+                  )}
                   {action && (
                     <button
                       type="button"
@@ -5149,9 +5399,30 @@ export default function SalesLedgerWorkbench({
                   {/* 계보(1열 다이어트로 매트릭스 ⓘ 배지에서 이동) — 시트 N행·원천 라벨을 뮤트 라인으로.
                       sheetRow 없는 행(장부 신규 등)은 생략한다. */}
                   {selectedRow.sheetRow != null && (
-                    <p className="mt-1 text-[10px] font-semibold text-[#A39E98]">
-                      {`시트 '2. REV' ${selectedRow.sheetRow}행 · 원천 ${revRowSourceLabel}`}
+                    <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[10px] font-semibold text-[#A39E98]">
+                      <span>{`시트 '${sheetTabTitle}' ${selectedRow.sheetRow}행 · 원천 ${revRowSourceLabel}`}</span>
+                      {sheetHrefForRow(selectedRow.id) ? (
+                        <a
+                          href={sheetHrefForRow(selectedRow.id) ?? undefined}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-0.5 text-[#084734] underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#084734]"
+                        >
+                          <ExternalLink aria-hidden className="h-3 w-3" />
+                          {DIRECT_OPEN_IN_SHEET_LABEL}
+                        </a>
+                      ) : null}
                     </p>
+                  )}
+                  {/* 바로 저장(T-D1) — 시트 행의 속성 칸을 여기서 고친다(펼치기 전에는 한 줄). */}
+                  {directSave && selectedRow.ledgerOrigin === "sheet" && selectedRow.sheetRow != null && (
+                    <DirectAttributeEditor
+                      key={selectedRow.id}
+                      initial={selectedRowAttributes}
+                      lockedReason={directMonthLock(selectedRow, businessMonth) === "other-manager" ? DIRECT_LOCK_MESSAGES["other-manager"] : null}
+                      sheetHref={sheetHrefForRow(selectedRow.id)}
+                      onSave={saveSelectedRowAttributes}
+                    />
                   )}
                   {selectedRow.ledgerOrigin === "draft" && (
                     <div className="mt-3 rounded-lg border border-[#ECD29C] bg-[#FBF1E0] p-3 text-[11.5px] leading-relaxed text-[#7A520F]">
@@ -5381,6 +5652,7 @@ export default function SalesLedgerWorkbench({
               recordErrors={recordErrors}
               sheetWrites={sheetWrites}
               sheetWriteMode={sheetWrite.mode}
+              tabTitle={sheetTabTitle}
               onReload={() => void reloadDrafts()}
               onEdit={editDraft}
               onToggle={toggleDraft}
@@ -5404,5 +5676,6 @@ export default function SalesLedgerWorkbench({
         )}
       </main>
     </div>
+    </LedgerDirectContext.Provider>
   )
 }

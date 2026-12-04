@@ -29,6 +29,7 @@ import { formatLockDayLabel, formatLockDayShort, revSheetLockNotice, revSnapshot
 import type { LensTabId } from "./ledger-lens-tabs"
 import { SHEET_FILTER_CONFIDENCES } from "./ledger-sheet-logic"
 import type { DraftConfidence } from "./shared"
+import { DEFAULT_REV_TAB_TITLE } from "./sheet-tab"
 
 const SEG_GROUP = "inline-flex shrink-0 overflow-hidden rounded-lg border border-[#E8E8E4] bg-white"
 const SEG_BUTTON = "h-8 px-3 text-[12.5px] transition focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#084734]"
@@ -103,10 +104,12 @@ export interface LedgerTopBarSync {
   title?: string
 }
 
-/** 시트 고정 뒤 1줄 아래 조용한 한 줄. */
+/** 시트 고정 뒤(또는 고정이 없을 때 '시트 기준 HH:mm') 1줄 아래 조용한 한 줄. */
 export interface LedgerTopBarSheetLock {
   text: string
   title?: string
+  /** "lock" = 시트 고정(자물쇠), "fresh" = 마지막으로 시트를 읽은 시각(새로고침 표지). 없으면 lock. */
+  kind?: "lock" | "fresh"
 }
 
 /** 관리자의 "12/1 스냅샷 다시 읽기" — 누르면 확인을 한 번 더 묻고, 확인해야 onClick 을 부른다. */
@@ -152,10 +155,32 @@ const LOCK_DAY_RE = /^\d{4}-\d{2}-\d{2}$/
  */
 export function ledgerTopBarLockView(
   lock: LedgerTopBarLockInput | null | undefined,
-  options: { canRereadSnapshot: boolean; lastRevReadLabel?: string | null },
+  options: {
+    canRereadSnapshot: boolean
+    lastRevReadLabel?: string | null
+    /** 매출 탭 이름(서버 sheetWrite.tabTitle, 없으면 '2. 매출'). */
+    tabTitle?: string
+    /**
+     * 고정이 없을 때 그 줄에 보일 '시트 기준 HH:mm'(sheetReadAtLabel — 마지막으로 시트를 읽은 시각, 양방향 싱크 P0-4).
+     * 없으면 고정 전 화면 그대로(줄 없음).
+     */
+    sheetReadLabel?: string | null
+  },
 ): LedgerTopBarLockView {
+  const tabTitle = options.tabTitle?.trim() || DEFAULT_REV_TAB_TITLE
   if (!lock?.active || typeof lock.lockedAt !== "string" || !LOCK_DAY_RE.test(lock.lockedAt)) {
-    return { sync: { ...DEFAULT_LEDGER_SYNC }, sheetLock: null, snapshotReread: null }
+    const readLabel = options.sheetReadLabel?.trim()
+    return {
+      sync: { ...DEFAULT_LEDGER_SYNC },
+      sheetLock: readLabel
+        ? {
+            kind: "fresh",
+            text: readLabel,
+            title: `'${tabTitle}' 시트를 마지막으로 읽은 시각입니다 — 시트에서 고친 값은 화면을 열거나 창으로 돌아올 때 바뀐 것이 있으면 바로 다시 읽습니다`,
+          }
+        : null,
+      snapshotReread: null,
+    }
   }
   const day = formatLockDayLabel(lock.lockedAt)
   const lastRead = options.lastRevReadLabel?.trim() || "확인 불가"
@@ -166,12 +191,12 @@ export function ledgerTopBarLockView(
     },
     sheetLock: {
       text: revSheetLockNotice(lock.lockedAt),
-      title: `'2. REV' 시트는 ${day}부터 다시 읽지 않습니다. 이후 매출은 장부에 넣은 값이 원본입니다 · 마지막으로 시트를 읽은 시각 ${lastRead} · DSH 목표·하드웨어는 계속 동기화됩니다`,
+      title: `'${tabTitle}' 시트는 ${day}부터 다시 읽지 않습니다. 이후 매출은 장부에 넣은 값이 원본입니다 · 마지막으로 시트를 읽은 시각 ${lastRead} · DSH 목표·하드웨어는 계속 동기화됩니다`,
     },
     snapshotReread: options.canRereadSnapshot
       ? {
           label: revSnapshotRereadLabel(lock.lockedAt),
-          title: "잠근 시트(2. REV)를 다시 읽어 장부의 기준값을 바꿉니다 — 시트를 잠근 직후 한 번, 또는 시트를 고친 뒤에만 누릅니다",
+          title: `잠근 시트(${tabTitle})를 다시 읽어 장부의 기준값을 바꿉니다 — 시트를 잠근 직후 한 번, 또는 시트를 고친 뒤에만 누릅니다`,
           confirm: `지금 시트 값이 장부 기준값(${formatLockDayShort(lock.lockedAt)} 스냅샷)이 됩니다`,
         }
       : null,
@@ -488,8 +513,13 @@ export default function LedgerTopBar({
         // 두고 이 줄만큼(약 26px) 늘어난다. 접힌 패널 안이 아니라 여기 두는 것은 펼치지 않아도 늘 보여야 해서다(design-1 F1).
         <div className="flex min-w-0 items-center gap-2 px-4 text-[12px] leading-5 text-[#615D59]">
           {sheetLock ? (
-            <p role="note" data-rev-sheet-lock="" title={sheetLock.title} className="flex min-w-0 items-center gap-1.5">
-              <Lock aria-hidden className="h-3.5 w-3.5 shrink-0" />
+            <p
+              role="note"
+              {...(sheetLock.kind === "fresh" ? { "data-rev-sheet-fresh": "" } : { "data-rev-sheet-lock": "" })}
+              title={sheetLock.title}
+              className="flex min-w-0 items-center gap-1.5"
+            >
+              {sheetLock.kind === "fresh" ? <RefreshCw aria-hidden className="h-3.5 w-3.5 shrink-0" /> : <Lock aria-hidden className="h-3.5 w-3.5 shrink-0" />}
               <span className="min-w-0 truncate">{sheetLock.text}</span>
             </p>
           ) : null}

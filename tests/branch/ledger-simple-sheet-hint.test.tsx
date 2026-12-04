@@ -201,8 +201,9 @@ function draft(id: string, status: LedgerDraft["status"], amount: number): Ledge
 }
 
 describe("ApprovalBar — 확인 문구·결과 줄", () => {
-  it("켜짐이면 시트(2. REV)와 장부에, 꺼짐이면 지금 문구", () => {
-    expect(approvalConfirmText(2, 12345, "on")).toBe("2건 · ¥12,345을 시트(2. REV)와 장부에 반영합니다")
+  it("켜짐이면 시트(매출 탭)와 장부에, 꺼짐이면 지금 문구 — 탭 이름은 서버 tabTitle, 없으면 '2. 매출'", () => {
+    expect(approvalConfirmText(2, 12345, "on")).toBe("2건 · ¥12,345을 시트(2. 매출)와 장부에 반영합니다")
+    expect(approvalConfirmText(2, 12345, "on", "2. 매출(v3)")).toBe("2건 · ¥12,345을 시트(2. 매출(v3))와 장부에 반영합니다")
     expect(approvalConfirmText(2, 12345, "off")).toBe("2건 · ¥12,345을 장부에 반영합니다")
   })
 

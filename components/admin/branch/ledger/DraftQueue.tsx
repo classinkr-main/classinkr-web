@@ -40,6 +40,7 @@ import {
   type SheetWriteBadgeTone,
   type SheetWriteMode,
   type SheetWriteView,
+  DEFAULT_REV_TAB_TITLE,
 } from "./sheet-write-view"
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import {
@@ -245,6 +246,7 @@ export function DraftQueue({
   recordErrors,
   sheetWrites,
   sheetWriteMode = "off",
+  tabTitle = DEFAULT_REV_TAB_TITLE,
   sheetLock = null,
   applyingIds,
   applyBusy = false,
@@ -279,6 +281,8 @@ export function DraftQueue({
   // 라운드 2: "4건 시트·장부에 적용" 바로 아래 "4건 시트·장부에 반영"). 줄 알약 "적용" · 상태 "적용완료"는 초안 한 건의
   // 단계 이름(SSOT)이라 그대로 둔다 — "적용하면 장부에 반영된다"(자가 체크 저장 안내)와 같은 짝이다. 없으면 꺼짐(장부에만).
   sheetWriteMode?: SheetWriteMode
+  /** 매출 탭 이름(서버 sheetWrite.tabTitle, 없으면 '2. 매출') — 일괄 반영 확인 문구. */
+  tabTitle?: string
   // 시트 고정(GET sheetWrite.lock) — 적용 중이면 되돌리기 막힘 사유를 고정 뒤 문구로(F-22). 없으면 지금 문구.
   sheetLock?: RevSheetLockView | null
   // F-20: 훅의 반영 진행 중 초안 id(결재 바·큐 일괄·줄 적용 공통)와 그 여부. 진행 중이면 줄 적용·일괄 반영을 잠근다.
@@ -1058,7 +1062,7 @@ export function DraftQueue({
             <span role="alert" className="flex basis-full flex-wrap items-center gap-1.5 text-[11px] font-bold text-[#111110]">
               <span className="min-w-0 flex-1">
                 {bulkApplyMultiOwner ? "전체 담당자 " : ""}
-                {bulkApplyPlan.count}건 · {formatMoney(bulkApplyPlan.total)}을 {sheetWriteMode === "on" ? "시트(2. REV)와 DB 장부에" : "DB 장부에"} 반영합니다
+                {bulkApplyPlan.count}건 · {formatMoney(bulkApplyPlan.total)}을 {sheetWriteMode === "on" ? `시트(${tabTitle})와 DB 장부에` : "DB 장부에"} 반영합니다
                 {bulkApplyPlan.skippedLocal > 0 ? ` (로컬 임시 ${bulkApplyPlan.skippedLocal}건 제외)` : ""}
                 {/* F-21: 담당자가 여럿이면 누구의 초안을 반영하는지 확인 문구에 담당자별 건수를 붙인다. */}
                 {bulkApplyMultiOwner ? <span className="block font-semibold text-[#615D59]">{bulkApplyOwners.text}</span> : null}
