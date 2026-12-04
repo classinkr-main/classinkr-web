@@ -8,6 +8,7 @@ import { resolveAdminLandingHref } from "@/components/admin/admin-nav-access"
 import { clearAdminSessionStorage } from "@/lib/admin-client"
 import { ADMIN_REQUESTS_HREF, canSubmitAdminRequest, requestContextQuery } from "@/lib/admin/requests"
 import { getAdminAuthErrorMessage } from "@/lib/admin-auth-errors"
+import { DEMO_AUTH_AUTHORIZE_PATH, DEMO_AUTH_CHALLENGE, DEMO_AUTH_START_PATH, PROD_ORIGIN } from "@/lib/admin/demo-auth-contract"
 import { getManagerBlogReaderPath } from "@/lib/blog-reader-link"
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser"
 import { hasSupabaseBrowserEnv } from "@/lib/supabase/public-env"
@@ -17,9 +18,16 @@ import { ADMIN_PASSWORD_CHANGED_NOTICE_KEY } from "@/lib/auth/admin-password"
 
 const INVALID_CREDENTIALS_MESSAGE = "이메일 또는 비밀번호가 올바르지 않습니다."
 const UNAUTHORIZED_MESSAGE = "관리자 권한이 있는 계정만 로그인할 수 있습니다."
+const isDemoLogin = process.env.NEXT_PUBLIC_CLASSIN_DEMO === "1"
 
 function adminReturnHref(role: string) {
   const params = new URLSearchParams(window.location.search)
+  if (params.get("return") === "demo-admin" && window.location.origin === PROD_ORIGIN) {
+    const challenges = params.getAll("challenge")
+    if (challenges.length === 1 && DEMO_AUTH_CHALLENGE.test(challenges[0])) {
+      return DEMO_AUTH_AUTHORIZE_PATH + "?" + new URLSearchParams({ challenge: challenges[0] })
+    }
+  }
   const slug = params.get("slug")
   if (params.get("return") === "manager-blog" && slug && /^[\p{L}\p{N}\p{M}_-]+$/u.test(slug)) {
     return getManagerBlogReaderPath(slug)
@@ -34,6 +42,17 @@ function adminReturnHref(role: string) {
 export default function AdminLoginPage() {
   const router = useRouter()
   const useSupabaseAuth = hasSupabaseBrowserEnv()
+  const [demoLogin, setDemoLogin] = useState({ failed: false, href: DEMO_AUTH_START_PATH })
+
+  useEffect(() => {
+    if (!isDemoLogin) return
+    const params = new URLSearchParams(window.location.search)
+    const slug = params.get("slug")
+    const href = params.get("return") === "manager-blog" && slug
+      ? DEMO_AUTH_START_PATH + "?" + new URLSearchParams({ return: "manager-blog", slug })
+      : DEMO_AUTH_START_PATH
+    setDemoLogin({ failed: params.has("demo_auth"), href })
+  }, [])
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
@@ -149,7 +168,12 @@ export default function AdminLoginPage() {
       sessionStorage.removeItem("admin_branch")
 
       const navPreset = (profile as { nav_preset?: string | null }).nav_preset ?? null
-      router.replace(adminReturnHref(profile.role) ?? resolveAdminLandingHref({ role: profile.role, preset: navPreset }))
+      const returnHref = adminReturnHref(profile.role)
+      if (returnHref?.startsWith(DEMO_AUTH_AUTHORIZE_PATH + "?")) {
+        window.location.assign(returnHref)
+        return
+      }
+      router.replace(returnHref ?? resolveAdminLandingHref({ role: profile.role, preset: navPreset }))
       router.refresh()
     } catch (err) {
       console.error("[AdminLogin] 오류:", err)
@@ -183,56 +207,69 @@ export default function AdminLoginPage() {
             Admin
           </h1>
           <p className="mb-6 text-center text-[13px] text-[#1a1a1a]/40">
-            {useSupabaseAuth
+            {isDemoLogin ? "기존 어드민 계정으로 테스트 환경에 로그인하세요." : useSupabaseAuth
               ? "관리자 계정으로 로그인하세요."
               : "관리자 비밀번호로 로그인하세요."}
           </p>
 
-          <form onSubmit={handleSubmit} className="space-y-3">
-            {notice ? (
-              <p
-                role="status"
-                aria-live="polite"
-                className="rounded-xl bg-[#ECFDF5] px-3 py-2 text-[13px] text-[#084734]"
-              >
-                {notice}
-              </p>
-            ) : null}
-            {useSupabaseAuth ? (
+          {isDemoLogin ? (
+            <div className="space-y-3">
+              {demoLogin.failed && (
+                <p role="alert" className="text-[13px] text-[#B85C33]">
+                  테스트 로그인에 실패했습니다. 운영 어드민 권한을 확인하고 다시 시도해 주세요.
+                </p>
+              )}
+              <form method="post" action={demoLogin.href}>
+                <Button type="submit" className="w-full">기존 어드민 계정으로 로그인</Button>
+              </form>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-3">
+              {notice ? (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-xl bg-[#ECFDF5] px-3 py-2 text-[13px] text-[#084734]"
+                >
+                  {notice}
+                </p>
+              ) : null}
+              {useSupabaseAuth ? (
+                <Input
+                  type="email"
+                  placeholder="이메일"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoFocus
+                  autoComplete="email"
+                  aria-invalid={!!error}
+                  aria-describedby="admin-login-error"
+                  className={shake ? "animate-shake" : undefined}
+                />
+              ) : null}
               <Input
-                type="email"
-                placeholder="이메일"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoFocus
-                autoComplete="email"
+                type="password"
+                placeholder={useSupabaseAuth ? "비밀번호" : "관리자 비밀번호"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoFocus={!useSupabaseAuth}
+                autoComplete="current-password"
                 aria-invalid={!!error}
                 aria-describedby="admin-login-error"
                 className={shake ? "animate-shake" : undefined}
               />
-            ) : null}
-            <Input
-              type="password"
-              placeholder={useSupabaseAuth ? "비밀번호" : "관리자 비밀번호"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoFocus={!useSupabaseAuth}
-              autoComplete="current-password"
-              aria-invalid={!!error}
-              aria-describedby="admin-login-error"
-              className={shake ? "animate-shake" : undefined}
-            />
-            {error ? (
-              <p id="admin-login-error" role="alert" aria-live="polite" className="text-[13px] text-[#B85C33]">{error}</p>
-            ) : null}
-            <Button
-              type="submit"
-              className="w-full"
-              disabled={loading || !password || (useSupabaseAuth && !email)}
-            >
-              {loading ? "로그인 중..." : "로그인"}
-            </Button>
-          </form>
+              {error ? (
+                <p id="admin-login-error" role="alert" aria-live="polite" className="text-[13px] text-[#B85C33]">{error}</p>
+              ) : null}
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={loading || !password || (useSupabaseAuth && !email)}
+              >
+                {loading ? "로그인 중..." : "로그인"}
+              </Button>
+            </form>
+          )}
         </div>
       </div>
     </div>
