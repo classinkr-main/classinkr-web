@@ -1,14 +1,22 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react"
 import { adminFetch } from "@/lib/admin-client"
-import { applyDraftReviewSuggestion, reviewSourceHash, type BlogDraftReview, type ReviewAnchor } from "@/lib/blog-draft-review"
+import { applyDraftReviewSuggestion, reviewSourceHash, type BlogDraftReview, type ReviewSelection } from "@/lib/blog-draft-review"
 import type { RichMarkdownEditorHandle } from "./RichMarkdownEditor"
+
+export interface DraftReviewTarget {
+  selection: ReviewSelection
+  markdown: string
+  focusOpinion?: boolean
+}
 
 interface Props {
   postId?: string
   editorRef: React.RefObject<RichMarkdownEditorHandle | null>
   getMarkdown: () => string
+  target: DraftReviewTarget | null
+  setTarget: Dispatch<SetStateAction<DraftReviewTarget | null>>
   saveDraft: () => void
   saving: boolean
 }
@@ -18,9 +26,9 @@ const field = "w-full rounded-md border border-[#e8e8e4] bg-white px-2.5 py-2 te
 const mergeReview = (rows: BlogDraftReview[], row: BlogDraftReview) =>
   [row, ...rows.filter(item => item.id !== row.id)].sort((a, b) => b.created_at.localeCompare(a.created_at))
 
-export default function BlogDraftReviewPanel({ postId, editorRef, getMarkdown, saveDraft, saving }: Props) {
+export default function BlogDraftReviewPanel({ postId, editorRef, getMarkdown, target, setTarget, saveDraft, saving }: Props) {
   const [rows, setRows] = useState<BlogDraftReview[]>([])
-  const [anchor, setAnchor] = useState<ReviewAnchor | null>(null)
+  const anchor = target?.selection
   const [comment, setComment] = useState("")
   const [suggestion, setSuggestion] = useState("")
   const [message, setMessage] = useState("")
@@ -28,7 +36,8 @@ export default function BlogDraftReviewPanel({ postId, editorRef, getMarkdown, s
   const [loading, setLoading] = useState(Boolean(postId))
   const [showResolved, setShowResolved] = useState(false)
   const [loaded, setLoaded] = useState(false)
-  const requestId = useRef("")
+  const opinionRef = useRef<HTMLTextAreaElement>(null)
+  const request = useRef<{ id: string; target: DraftReviewTarget | null } | null>(null)
   const lock = useRef(false)
   const api = `/api/admin/blog/${postId}/reviews`
 
@@ -57,6 +66,10 @@ export default function BlogDraftReviewPanel({ postId, editorRef, getMarkdown, s
     return () => controller.abort()
   }, [load])
 
+  useEffect(() => {
+    if (target?.focusOpinion) opinionRef.current?.focus()
+  }, [target])
+
   async function run(action: () => Promise<void>) {
     if (lock.current) return
     lock.current = true
@@ -70,9 +83,7 @@ export default function BlogDraftReviewPanel({ postId, editorRef, getMarkdown, s
   async function capture() {
     const selection = editorRef.current?.getReviewSelection()
     if (!selection) throw new Error("본문의 한 문단 안에서 첨삭할 문구를 1,500자 이내로 선택해 주세요.")
-    const source_hash = await reviewSourceHash(getMarkdown())
-    setAnchor({ ...selection, source_hash })
-    requestId.current = ""
+    setTarget({ selection, markdown: getMarkdown() })
   }
 
   async function write(method: "POST" | "PATCH", body: object) {
@@ -83,12 +94,17 @@ export default function BlogDraftReviewPanel({ postId, editorRef, getMarkdown, s
   }
 
   async function add() {
-    requestId.current ||= crypto.randomUUID()
-    await write("POST", { id: requestId.current, anchor, comment, suggestion })
+    if (!request.current || request.current.target !== target) {
+      request.current = { id: crypto.randomUUID(), target }
+    }
+    const reviewAnchor = target
+      ? { ...target.selection, source_hash: await reviewSourceHash(target.markdown) }
+      : null
+    await write("POST", { id: request.current.id, anchor: reviewAnchor, comment, suggestion })
     setComment("")
     setSuggestion("")
-    setAnchor(null)
-    requestId.current = ""
+    setTarget(current => current === target ? null : current)
+    request.current = null
     setMessage("첨삭을 등록했습니다.")
   }
 
@@ -115,13 +131,13 @@ export default function BlogDraftReviewPanel({ postId, editorRef, getMarkdown, s
             <button type="button" className={button} disabled={busy} onMouseDown={e => e.preventDefault()} onClick={() => void run(capture)}>선택한 본문 인용</button>
             {anchor && <div className="space-y-1">
               <blockquote className="border-l-2 border-[#084734] pl-2 text-sm break-words">{anchor.quote}</blockquote>
-              <button className={button} type="button" disabled={busy} onClick={() => { setAnchor(null); setSuggestion(""); requestId.current = "" }}>인용 해제</button>
+              <button className={button} type="button" disabled={busy} onClick={() => { setTarget(null); setSuggestion(""); request.current = null }}>인용 해제</button>
             </div>}
             <label className="block text-xs font-medium">첨삭 의견
-              <textarea rows={3} maxLength={2000} className={`${field} mt-1`} disabled={busy} value={comment} onChange={e => { setComment(e.target.value); requestId.current = "" }} />
+              <textarea ref={opinionRef} rows={3} maxLength={2000} className={`${field} mt-1`} disabled={busy} value={comment} onChange={e => { setComment(e.target.value); request.current = null }} />
             </label>
             {anchor && <label className="block text-xs font-medium">제안 문구 (선택)
-              <input maxLength={1500} className={`${field} mt-1`} disabled={busy} value={suggestion} onChange={e => { setSuggestion(e.target.value); requestId.current = "" }} />
+              <input maxLength={1500} className={`${field} mt-1`} disabled={busy} value={suggestion} onChange={e => { setSuggestion(e.target.value); request.current = null }} />
             </label>}
             <button type="button" disabled={busy || loading || (!comment.trim() && !suggestion.trim())} className="min-h-9 rounded-md bg-[#084734] px-3 text-xs font-semibold text-white disabled:opacity-50" onClick={() => void run(add)}>첨삭 등록</button>
           </div>

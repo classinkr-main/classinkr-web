@@ -47,7 +47,9 @@ import { getBlogTemplateStore, readBlogDraft, removeBlogDraft, storeBlogDraft } 
 import { getBlogReaderPath } from "@/lib/blog-reader-link"
 import BlogMarkdownRenderer from "@/components/blog/BlogMarkdownRenderer"
 import { SafeBlogImage } from "@/components/blog/SafeBlogImage"
+import type { DraftReviewTarget } from "./BlogDraftReviewPanel"
 import { type RichMarkdownEditorHandle } from "@/components/admin/RichMarkdownEditor"
+import type { ReviewSelection } from "@/lib/blog-draft-review"
 import {
   BLOG_AI_STREAM_ERROR_MARKER,
   BLOG_STATUS_OPTIONS,
@@ -525,6 +527,7 @@ export default function BlogPostEditor({
   const [savedPost, setSavedPost] = useState(initialPost)
   const restricted = (form.visibility ?? "public") !== "public" || (savedPost?.visibility ?? "public") !== "public"
   const [showReviews, setShowReviews] = useState<boolean | null>(openReviews || null)
+  const [reviewTarget, setReviewTarget] = useState<DraftReviewTarget | null>(null)
   const reviewable = canReviewDrafts && (!savedPost || savedPost.status === "draft" || savedPost.status === "review")
   const readerPath = savedPost && form.status === savedPost.status && form.slug === savedPost.slug &&
     form.visibility === (savedPost.visibility ?? "public") ? getBlogReaderPath(savedPost) : null
@@ -569,6 +572,14 @@ export default function BlogPostEditor({
   const pendingFocusIdRef = useRef<string | null>(null)
   const [leadOptions, setLeadOptions] = useState<readonly LeadMagnetOption[]>(leadMagnetOptions)
   const formRef = useRef(form)
+  const getReviewMarkdown = useCallback(() => {
+    editorRef.current?.flush()
+    return formRef.current.contentMarkdown
+  }, [])
+  const openLineReview = useCallback((selection: ReviewSelection) => {
+    setReviewTarget({ selection, markdown: getReviewMarkdown(), focusOpinion: true })
+    setShowReviews(true)
+  }, [getReviewMarkdown])
   const tagsInputRef = useRef(tagsInput)
   const slugEditedRef = useRef(slugEdited)
   const undoStackRef = useRef<EditorSnapshot[]>([])
@@ -2937,7 +2948,9 @@ export default function BlogPostEditor({
                     key={savedPost?._uuid ?? "new"}
                     postId={savedPost?._uuid}
                     editorRef={editorRef}
-                    getMarkdown={() => { editorRef.current?.flush(); return formRef.current.contentMarkdown }}
+                    getMarkdown={getReviewMarkdown}
+                    target={reviewTarget}
+                    setTarget={setReviewTarget}
                     saveDraft={() => void handleSubmit("draft")}
                     saving={isSubmitting}
                   />
@@ -2952,6 +2965,7 @@ export default function BlogPostEditor({
                     onTemplateClick={() => { setTemplateTab("load"); setShowTemplateModal(true) }}
                     onAiDraftClick={() => setShowAiTools(true)}
                     onSelectionOptimize={(text) => handleAiAction("optimize", undefined, text || undefined)}
+                    onLineComment={reviewable && savedPost?._uuid ? openLineReview : undefined}
                   />
                   <p className="mt-3 px-1 text-[11px] leading-5 text-[#615D59]">
                     문법 · **굵게** · *기울임* · ==강조== · {"{{green:브랜드색}}"} · [링크](url) · ![설명](/images/example.png) · {">"} 인용

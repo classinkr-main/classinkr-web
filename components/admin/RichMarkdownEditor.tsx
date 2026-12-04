@@ -19,8 +19,9 @@ import Placeholder from "@tiptap/extension-placeholder"
 import Link from "@tiptap/extension-link"
 import Image from "@tiptap/extension-image"
 import { TableKit } from "@tiptap/extension-table"
+import { TextSelection } from "@tiptap/pm/state"
 import { Markdown } from "tiptap-markdown"
-import { Image as ImageIcon, LayoutTemplate, Link2, Loader2, Sparkles, Upload, Wand2, X } from "lucide-react"
+import { Image as ImageIcon, LayoutTemplate, Link2, Loader2, MessageSquarePlus, Sparkles, Upload, Wand2, X } from "lucide-react"
 import type { EditorEvents, JSONContent, MarkdownParseHelpers, MarkdownParseResult, MarkdownToken } from "@tiptap/core"
 import {
   buildSlashCommandMarkdown,
@@ -38,7 +39,7 @@ import {
   TEMP_ATTACHMENT_IMAGE_ERROR,
   UNSAFE_IMAGE_URL_ERROR,
 } from "@/lib/admin/public-content-validation"
-import { reviewSelectionInDocument } from "@/lib/admin/blog-review-selection"
+import { reviewSelectionAtLine, reviewSelectionInDocument } from "@/lib/admin/blog-review-selection"
 import { MAX_SOURCE_IMAGE_BYTES, uploadAdminImage } from "@/lib/admin/upload-image"
 import type { ReviewSelection } from "@/lib/blog-draft-review"
 
@@ -345,6 +346,7 @@ interface RichMarkdownEditorProps {
   onTemplateClick?: () => void
   onAiDraftClick?: () => void
   onSelectionOptimize?: (text: string) => void
+  onLineComment?: (selection: ReviewSelection) => void
 }
 
 const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEditorProps>(
@@ -357,6 +359,7 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
       onTemplateClick,
       onAiDraftClick,
       onSelectionOptimize,
+      onLineComment,
     },
     ref
   ) {
@@ -367,6 +370,8 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
     const pendingEmitRef = useRef(false)
     const savedSelection = useRef<SavedSelection | null>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
+    const editorFrameRef = useRef<HTMLDivElement>(null)
+    const [lineCommentTop, setLineCommentTop] = useState<number | null>(null)
     const [hasSelection, setHasSelection] = useState(false)
     const [showImageDialog, setShowImageDialog] = useState(false)
     const [imageUrl, setImageUrl] = useState("")
@@ -750,6 +755,38 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
       },
     })
 
+    const canCommentOnLine = Boolean(onLineComment)
+    useEffect(() => {
+      const frame = editorFrameRef.current
+      if (!canCommentOnLine || !editor || !frame) return
+      let animationFrame = 0
+      const measure = () => {
+        const { selection, doc } = editor.state
+        if (!(selection instanceof TextSelection) ||
+            (selection.empty
+              ? !selection.$head.parent.textContent.trim()
+              : !reviewSelectionInDocument(doc, selection.from, selection.to))) {
+          setLineCommentTop(null)
+          return
+        }
+        const side = selection.head === selection.to && !selection.empty ? -1 : 1
+        const line = editor.view.coordsAtPos(selection.head, side)
+        setLineCommentTop(Math.round((line.top + line.bottom) / 2 - frame.getBoundingClientRect().top))
+      }
+      const scheduleMeasure = () => {
+        cancelAnimationFrame(animationFrame)
+        animationFrame = requestAnimationFrame(measure)
+      }
+      const resize = new ResizeObserver(scheduleMeasure)
+      resize.observe(editor.view.dom)
+      editor.on("focus", scheduleMeasure).on("selectionUpdate", scheduleMeasure).on("update", scheduleMeasure)
+      return () => {
+        cancelAnimationFrame(animationFrame)
+        resize.disconnect()
+        editor.off("focus", scheduleMeasure).off("selectionUpdate", scheduleMeasure).off("update", scheduleMeasure)
+      }
+    }, [canCommentOnLine, editor])
+
     // 외부에서 value가 변경될 때(언두/리두, 드래프트 불러오기 등) 에디터에 반영
     useEffect(() => {
       if (!editor || value === lastEmitted.current) return
@@ -1068,7 +1105,10 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
 
         {/* 파일과 함께 온 HTML을 ProseMirror가 먼저 삽입하지 않도록 캡처 단계에서 처리한다. */}
         <div
-          className={`relative min-h-[600px] rounded-2xl border bg-[#fcfcfb] px-5 py-4 transition-colors focus-within:border-[#084734] ${
+          ref={editorFrameRef}
+          className={`group/editor relative min-h-[600px] rounded-2xl border bg-[#fcfcfb] py-4 pl-5 transition-colors focus-within:border-[#084734] ${
+            canCommentOnLine ? "pr-11" : "pr-5"
+          } ${
             draggingImages ? "border-[#084734]" : "border-[#e8e8e4]"
           }`}
           onDragEnter={handleEditorDragEnter}
@@ -1079,6 +1119,25 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
           onKeyDown={handleEditorKeyDown}
         >
           <EditorContent editor={editor} />
+          {onLineComment && editor && lineCommentTop !== null && !showImageDialog && !slashMenu && (
+            <button
+              type="button"
+              aria-label="현재 줄에 댓글 달기"
+              aria-controls="blog-draft-reviews"
+              title="현재 줄에 댓글 달기"
+              className="invisible absolute right-0.5 z-10 grid size-10 -translate-y-1/2 place-items-center rounded-(--radius-control) text-fg-accent group-focus-within/editor:visible focus-visible:outline-2 focus-visible:outline-fg-accent"
+              style={{ top: lineCommentTop }}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const selection = reviewSelectionAtLine(editor.view)
+                if (selection) onLineComment(selection)
+              }}
+            >
+              <span className="grid size-7 place-items-center rounded-(--radius-control) border border-line-hair bg-surface-sheet hover:border-fg-accent">
+                <MessageSquarePlus aria-hidden="true" className="size-4" />
+              </span>
+            </button>
+          )}
           {(draggingImages || uploadingImages) && (
             <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-xl border border-dashed border-[#084734]/40 bg-[#ECFDF5]/80 text-sm font-semibold text-[#084734]">
               <span className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 shadow-sm">
