@@ -9,6 +9,9 @@ export const maxDuration = 120
 export async function GET(req: NextRequest) {
   if (checkCronAuth(req) !== "ok") return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const dryRun = req.nextUrl.searchParams.get("dryRun") === "1"
+  if (!dryRun && process.env.CRM_WECOM_ALERTS_ENABLED !== "1") {
+    return NextResponse.json({ status: "paused" })
+  }
   const now = new Date()
   if (!dryRun && !isLastWeekdayKst(now)) return NextResponse.json({ status: "outside_schedule" })
   const period = getBusinessDateParts(now).date
