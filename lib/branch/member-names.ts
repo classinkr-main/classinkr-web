@@ -77,3 +77,10 @@ export function branchMemberOwnerAliases(value: string): string[] {
   const canonical = normalizeBranchMemberName(value) ?? value
   return [...new Set([value, canonical, ...(MEMBER_KOREAN_ALIASES_BY_LOWER[canonical.toLowerCase()] ?? [])])]
 }
+
+/** 위컴 카드에는 확인된 한국어 이름을 우선 표시한다. */
+export function branchMemberDisplayName(value?: string | null): string {
+  const name = normalizeBranchMemberName(value)
+  if (!name) return "담당 미지정"
+  return MEMBER_KOREAN_ALIASES_BY_LOWER[name.toLowerCase()]?.[0] ?? name
+}

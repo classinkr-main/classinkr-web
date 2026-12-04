@@ -16,8 +16,8 @@ async function handle(req: NextRequest, sample: boolean) {
   if (!sample && !dryRun && day.getUTCDay() !== 5) return NextResponse.json({ status: "outside_schedule" })
   const period = day.toISOString().slice(0, 10)
   const checks: WeeklyCheck[] = sample
-    ? [{ label: "매출", counts: { "계약 금액 · 예시가람학원": 1, "입금 금액 · 예시나래교육": 1 } },
-       { label: "영업 지표", counts: { "방문 실적": 1 } }]
+    ? [{ label: "매출", counts: { "확정 매출": 2 }, details: ["김예시 · 예시가람학원", "이예시 · 예시나래교육"] },
+       { label: "영업 지표", counts: { "방문": 1 }, details: ["김예시 · 방문 (실적)"] }]
     : await readWeeklyChecks(now)
   const card = weeklyCard(period, checks, sample)
   if (dryRun || !card) return NextResponse.json({ status: dryRun ? "preview" : "quiet", checks })
