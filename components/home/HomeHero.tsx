@@ -1,14 +1,10 @@
-"use client"
-
-import { useState } from "react"
 import Image, { getImageProps } from "next/image"
-import { ArrowRight, Pause, Play } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { DemoModal } from "@/components/sections/DemoModal"
+import { ArrowRight } from "lucide-react"
 import { TrackedLink } from "@/components/TrackedLink"
 import { Reveal } from "@/components/landing/Reveal"
-import { HeroVideoBackdrop } from "@/components/media/HeroVideoBackdrop"
 import { CLASSIN_POSITIONING } from "@/lib/classin-positioning"
+import { HomeDemoButton } from "./HomeDemoButton"
+import { HomeHeroVideo } from "./HomeHeroVideo"
 import { HOME_COPY } from "./home-copy"
 
 const { hero } = HOME_COPY
@@ -21,76 +17,52 @@ const [h1Lead, h1Rest] = CLASSIN_POSITIONING.heroHeadline.split(", ")
 const POSTER = { alt: "", fill: true, sizes: "100vw", loading: "eager" } as const
 const { props: { srcSet: posterWide } } = getImageProps({ ...POSTER, src: hero.video.poster })
 const { props: { srcSet: posterTall, ...posterImg } } = getImageProps({ ...POSTER, src: hero.video.posterMobile })
-// 영상은 데스크톱 + 움직임 허용일 때만, 첫 화면이 뜬 뒤(idle) 받는다. 멈춤 버튼도 같은 조건(motion-safe:lg)에서만 보인다
-const VIDEO_MEDIA = "(min-width: 64rem) and (prefers-reduced-motion: no-preference)"
 // 높이가 낮은 화면(가로 휴대폰 등)에서 붙이면 무대 아래쪽 CTA 가 시트에 가려 닿지 않는다 → 높이 40rem 이상에서만 sticky
 const STICKY = "[@media(min-height:40rem)]:sticky [@media(min-height:40rem)]:top-(--header-h)"
 
 export function HomeHero() {
-  const [paused, setPaused] = useState(false)
-
   return (
     // 무대(sticky)와 시트를 한 래퍼에 둔다 — sticky 는 이 래퍼 안에서만 붙고, 시트가 무대를 덮은 뒤 함께 올라간다(V23-A)
     <div className="pt-(--header-h)">
       <section
         className={`surface-ink relative flex min-h-[calc(100svh-var(--header-h))] flex-col items-center justify-center overflow-hidden px-4 py-20 text-center sm:px-6 ${STICKY}`}
       >
-        {/* 먹 바탕 위에 포스터·영상을 40% 로 — 덮개·그라데이션 없이 단색 스크림과 같은 효과(가드 gradient) */}
-        <div aria-hidden="true" className="absolute inset-0 opacity-40">
-          <picture>
-            <source media="(min-width: 48rem)" srcSet={posterWide} sizes={POSTER.sizes} />
-            {/* eslint-disable-next-line jsx-a11y/alt-text -- getImageProps 아트 디렉션은 <picture> 안 원시 img 다. alt="" 는 posterImg 에 들어 있다 */}
-            <img {...posterImg} srcSet={posterTall} className="object-cover" />
-          </picture>
-          <HeroVideoBackdrop
-            src={hero.video.src}
-            className="absolute inset-0"
-            mediaQuery={VIDEO_MEDIA}
-            loadStrategy="idle"
-            preload="auto"
-            paused={paused}
-          />
-        </div>
-
-        <div className="relative max-w-[800px]">
-          <h1 className="text-display text-fg-ink break-keep">
-            <span className="block">{h1Lead},</span>{" "}
-            <span className="block text-balance">{h1Rest}</span>
-          </h1>
-          {/* 영상 위라 본문 회색(fg-body 72%) 대신 흰 글자 — 밝은 장면에서도 대비를 지킨다 */}
-          <p className="mx-auto mt-6 max-w-[680px] text-body-l text-fg-ink break-keep">
-            <span className="md:block">{hero.lead[0]}</span> <span className="md:block">{hero.lead[1]}</span>
-          </p>
-          <div className="mt-10 flex flex-col items-center gap-4 sm:flex-row sm:justify-center sm:gap-6">
-            <DemoModal trackingButton="hero_demo">
-              {/* 먹 지면 위 채움 버튼 0(C14) → line */}
-              <Button variant="line" size="cta" className="w-full sm:w-auto">
-                {hero.primaryCta}
-                <ArrowRight aria-hidden className="arrow-nudge" />
-              </Button>
-            </DemoModal>
-            {/* 먹 지면 링크는 보통 민트지만, 장면이 바뀌는 영상 위라 흰 글자가 대비가 안정적이다 */}
-            <TrackedLink
-              href={hero.secondaryHref}
-              ctaId="hero_lead_magnet"
-              tracking={{ lead_magnet: "academy-system-checklist" }}
-              className="inline-flex min-h-11 items-center gap-1 text-ui font-semibold text-fg-ink hover:underline underline-offset-4"
-            >
-              {hero.secondaryCta}
-              <ArrowRight aria-hidden className="size-4 arrow-nudge" />
-            </TrackedLink>
-          </div>
-        </div>
-
-        {/* WCAG 2.2.2 — 5초 넘게 움직이는 영상은 멈출 수 있어야 한다. 이름이 상태를 말하므로 aria-pressed 는 쓰지 않는다 */}
-        <button
-          type="button"
-          onClick={() => setPaused((p) => !p)}
-          aria-label={paused ? hero.video.playLabel : hero.video.pauseLabel}
-          className="hit-area absolute bottom-12 right-6 hidden size-6 items-center justify-center text-fg-muted hover:text-fg-ink motion-safe:lg:inline-flex"
+        <HomeHeroVideo
+          src={hero.video.src}
+          pauseLabel={hero.video.pauseLabel}
+          playLabel={hero.video.playLabel}
+          poster={
+            <picture>
+              <source media="(min-width: 48rem)" srcSet={posterWide} sizes={POSTER.sizes} />
+              {/* eslint-disable-next-line jsx-a11y/alt-text -- getImageProps가 alt=""를 넣는다. */}
+              <img {...posterImg} srcSet={posterTall} className="object-cover" />
+            </picture>
+          }
         >
-          {paused ? <Play aria-hidden className="size-4" /> : <Pause aria-hidden className="size-4" />}
-        </button>
+          <div className="relative max-w-[800px]">
+            <h1 className="text-display text-fg-ink break-keep">
+              <span className="block">{h1Lead},</span>{" "}
+              <span className="block text-balance">{h1Rest}</span>
+            </h1>
+            {/* 영상 위라 본문 회색(fg-body 72%) 대신 흰 글자 — 밝은 장면에서도 대비를 지킨다 */}
+            <p className="mx-auto mt-6 max-w-[680px] text-body-l text-fg-ink break-keep">
+              <span className="md:block">{hero.lead[0]}</span> <span className="md:block">{hero.lead[1]}</span>
+            </p>
+            <div className="mt-10 flex flex-col items-center gap-4 sm:flex-row sm:justify-center sm:gap-6">
+              <HomeDemoButton label={hero.primaryCta} trackingButton="hero_demo" />
+              {/* 먹 지면 링크는 보통 민트지만, 장면이 바뀌는 영상 위라 흰 글자가 대비가 안정적이다 */}
+              <TrackedLink
+                href={hero.secondaryHref}
+                ctaId="hero_lead_magnet"
+                tracking={{ lead_magnet: "academy-system-checklist" }}
+                className="inline-flex min-h-11 items-center gap-1 text-ui font-semibold text-fg-ink hover:underline underline-offset-4"
+              >
+                {hero.secondaryCta}
+                <ArrowRight aria-hidden className="size-4 arrow-nudge" />
+              </TrackedLink>
+            </div>
+          </div>
+        </HomeHeroVideo>
       </section>
 
       {/* 시트 — 무대 위로 24px 겹쳐 올라와 덮는다. 위 모서리 12px, 그림자 없음(V23-A) */}

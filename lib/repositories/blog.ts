@@ -1,9 +1,7 @@
 /**
  * Blog Repository — Supabase 전용
  *
- * 2026-06 듀얼 모드(JSON 폴백) 제거: data/blog-posts.json 은 읽기 전용 백업,
- * lib/blog-data.ts 는 레거시 참조용으로만 남아 있다.
- * 기존 lib/blog-data.ts 의 함수 시그니처를 유지
+ * data/blog-posts.json은 시드·백업용이다.
  */
 
 import "server-only";

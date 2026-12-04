@@ -17,7 +17,7 @@
 - `lib/seo.ts` — `createPublicMetadata`(canonical/OG/twitter) + JSON-LD 빌더. 기본 `SITE_URL=https://classin.co.kr`.
 - `components/seo/JsonLd.tsx` — JSON-LD 주입.
 - `components/sections/` — 홈 섹션 라이브러리(Hero, LogoBar, EraVision, ProblemCost, Manifesto, SolutionOverview, KeyUseCases, DashboardPreview, Comparison, FinalCTA, FAQ, Header/Footer 등).
-- `components/sections/Header.tsx`+`ConditionalHeader.tsx` / `Footer.tsx`+`ConditionalFooter.tsx` — fixed 헤더(스크롤 상태 전환), `/admin`·`/checkout`에서 숨김.
+- `components/sections/Header.tsx`와 `Footer.tsx` — 공개 헤더와 푸터. `components/AppChrome.tsx`가 `hidesPublicChrome`으로 경로별 노출을 결정한다.
 - `components/product/hw/` + `sw/` — 제품 상세 below-the-fold 섹션들.
 - `components/landing/SegmentLandingPage.tsx` — 세그먼트별(enterprise/managed/kids/online) 데이터 주도 랜딩 템플릿.
 - `app/l/[slug]/route.ts` — `public/l/{slug}/index.html` **정적 HTML** 캠페인 랜딩 서빙 + slug 별칭 308 리다이렉트.

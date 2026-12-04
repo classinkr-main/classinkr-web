@@ -47,7 +47,7 @@ describe("resolveContactLinkLocation", () => {
 describe("lead submission wiring", () => {
   const leadForms = [
     ["app/contact/page.tsx", 'formType: "contact"'],
-    ["components/sections/DemoModal.tsx", 'formType: "demo"'],
+    ["components/sections/DemoConsultationForm.tsx", 'formType: "demo"'],
     ["components/events/EventSignupModal.tsx", 'formType: "event"'],
     ["components/showroom/ShowroomBookingForm.tsx", 'formType: "showroom"'],
     ["components/checkout/CheckoutRequestForm.tsx", 'formType: "checkout_request"'],
@@ -76,7 +76,7 @@ describe("lead submission wiring", () => {
   it("forms whose server response carries stored pass it through", () => {
     for (const file of [
       "app/contact/page.tsx",
-      "components/sections/DemoModal.tsx",
+      "components/sections/DemoConsultationForm.tsx",
       "components/events/EventSignupModal.tsx",
     ]) {
       expect(read(file)).toContain("stored: data.stored,")
