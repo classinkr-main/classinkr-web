@@ -3,7 +3,7 @@
 상태: **기획(결정 대기)** — 코드는 고치지 않았다. 운영 DB · 시트는 읽기만 했다(SELECT, `spreadsheets.get`).
 요청(원문): "매출시트, 지금 기존 스프레드시트와 싱크 시간 더 자주 및 두개 연계, 문제 생기면 알림 및 알림 탭 신설해서 정리될 수 있도록 하는 기획"
 범위: 매출 장부(`/admin/branch/ledger`) · CRM 매출시트(`/admin/crm/deals/rev-sheet`) · 동기화(`lib/branch/sync/`) · 알림(`lib/notifications/`).
-시안: Design 캔버스 "매출시트 동기화 알림 탭 시안" — https://claude.ai/artifact/7aExsiyjEwGzdCbhuuLSCn (비공개 · 가명 예시 데이터, A · B · C 세 장).
+시안: Design 캔버스 "매출시트 동기화 알림 탭 시안" — https://claude.ai/artifact/7aExsiyjEwGzdCbhuuLSCn (비공개 · 가명 예시 데이터, A · B · C · D 네 장, 어드민 테마).
 관련 정본: [사용 점검 D1~D10](ledger-revenue-usage-review-2026-11-25.md), [미리 디버깅 R-01~R-31](ledger-prelock-debug-2026-11-25.md), [REV 시트 쓰기 런북 §8 · §9](rev-sheet-writeback-runbook.md), [운영 장애·Cron 지침](operational-failure-handling-guidelines.md).
 
 ## 0. 먼저 읽을 것 — 오늘 확인한 사실 세 가지
@@ -233,7 +233,13 @@ alter table public.ops_alert_events enable row level security;
 | B · 통합 알림함 | 탭 "처리할 일 · 받은 알림 · 보관함", 왼쪽 필터, 날짜 묶음, 일괄 처리(맡기 · 미루기 · 해결 · 모두 읽음 · 7일 지난 것 보관) | 벨의 2,883건도 같이 정리하고 싶을 때 |
 | C · 원천 상태판 + 알림 | 위에 원천 카드(2. 매출 · 1. 대시보드 · HW · 대조), 오늘 15분 칸 읽기 기록, 아래 알림 표 | "지금 시트가 앱에 들어오고 있나"를 한눈에 보고 싶을 때 |
 
-추천: **B의 틀 + A의 상세 + C의 원천 카드 한 줄**. 첫 탭 "처리할 일"이 A의 목록/상세, 맨 위에 C의 카드 4장, "받은 알림" 탭이 기존 `notifications`(읽음 · 보관 일괄)다. P1은 A+C 카드만, "받은 알림" 탭은 P2.
+| D · 매출 장부 하위 "알림" 탭(12/4 추가 요청) | 장부 보기 탭 `고객사 · 월 \| 건별 · 주 \| 매니저별 \| 알림 N` 의 넷째. 위에 동기화 실패 한 줄(전체 알림 탭으로 링크), 왼쪽 **안 맞는 것**(월 ≠ 주차 합 · CRM 수금과 다름 · 금액으로 못 읽음 — 시트 값 / 비교 값 / 시트 칸 · 장부 행 바로가기, 바닥에 시트 1행 합계 대조), 오른쪽 **수정 기록**(시트 `5. 수정이력`을 읽어 시각 · 수정자 · 고객사 · 항목 · 이전 → 이후 · 앱 반영 여부). 기본은 "내 고객사만" | 매니저가 자기 행만 보고 고칠 때. 전체 알림 탭(A~C)은 관리자용 |
+
+시안은 모두 어드민 테마(DESIGN.md — Classin Green `#084734` 단일 액센트, 웜 뉴트럴 `#FAFAF8` · `#615D59`, 운영 상태 스케일 Danger `#B43E3E` · Warning `#A8741A`, Pretendard, 컨트롤 반경 6px · 카드 12px + Card Shadow, 어드민 라벨 단순화)로 맞췄다.
+
+매출 장부 "알림" 탭은 같은 `ops_alerts`에서 `domain='revenue_sheet'`이고 행 담당이 로그인 매니저인 것만 보여 주는 **필터된 보기**다(따로 저장하지 않는다). 수정 기록은 알림이 아니라 시트 `5. 수정이력` 미러(P1, L2)이고, 같은 탭에서 함께 보여 준다. 장부 보기 탭(`ledger-lens-tabs.ts`)에 `alerts` 렌즈를 더하고 배지는 열린 주의 · 긴급 수.
+
+추천: **B의 틀 + A의 상세 + C의 원천 카드 한 줄**, 매출 장부 안에는 **D**. 첫 탭 "처리할 일"이 A의 목록/상세, 맨 위에 C의 카드 4장, "받은 알림" 탭이 기존 `notifications`(읽음 · 보관 일괄)다. P1은 A+C 카드만, "받은 알림" 탭은 P2.
 
 ## 4. 단계 계획
 
@@ -249,7 +255,7 @@ alter table public.ops_alert_events enable row level security;
 
 1. `ops_alerts` · `ops_alert_events` 마이그레이션 적용, 판정 함수 · 저장소, 크론에서 A-01~A-06 · A-10.
 2. 변경 감지(Drive `modifiedTime`) → 안 바뀌면 시트 읽기 · 캐시 만료 건너뜀, 그다음 15분 주기.
-3. `/admin/alerts` v1(A의 목록/상세 + C의 카드), 사이드바 배지, 벨 연결.
+3. `/admin/alerts` v1(A의 목록/상세 + C의 카드), 사이드바 배지, 벨 연결. 매출 장부 하위 "알림" 탭(D — 안 맞는 것 · 수정 기록).
 4. `5. 수정이력` · `3. 수정필요` 읽기(L2) — 장부 행 옆 "최근 수정", A-05 원천.
 5. 매일 대조 자동화(`lib/branch/reconcile/`를 크론 안에서 하루 한 번, 결과는 A-06).
 

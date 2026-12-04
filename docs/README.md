@@ -85,7 +85,7 @@ Admin 관련 작업은 [Admin 지침 맵](./active/admin-guidance-map.md)에서 
 - [active/ledger-my-accounts-default-plan-2026-12-03.md](./active/ledger-my-accounts-default-plan-2026-12-03.md)
   - **매출 장부 첫 화면 = 매니저별 내 고객사 × 월 · 필터 · 로직 점검(결정 대기).** 지금 기본값, 시안 D1~D5, 기본 전환 전 고칠 로직(새 고객 행 담당 빈칸 · 월 칸 입력이 주차를 지움 · 여러 건 칸 입력 · 0행 안내 · 필터가 보기마다 다름), 곧/나중 항목, 결정 D1~D5
 - [active/rev-sheet-sync-alerts-plan-2026-12-04.md](./active/rev-sheet-sync-alerts-plan-2026-12-04.md)
-  - **매출시트 동기화 주기 · 시트 ↔ 앱 연계 · 알림과 알림 탭 기획(결정 대기).** 읽기 전용 실측(고정 스위치는 12/1 오후부터 켜짐 · 장부 항목 0 · v2 시트 `2. 매출`에서 수정 계속 · 12/4 탭 이름 변경으로 DSH 동기화 실패), 현재 읽기/쓰기/실패 신호 지도, 원본 S1~S3 · 주기 Q1~Q4(Vercel 40항목 · Sheets 한도 · 캐시 만료) · 연계 L1~L4, 알림 조건 A-01~A-10 · 심각도 · 지문 묶음 · 저절로 해결, `ops_alerts` 마이그레이션 초안(미적용), `/admin/alerts` 화면과 벨 · 사이드바 관계, 시안 A · B · C(Design 캔버스), P0~P2, 결정 S-D1~S-D10, 예상 피드백 F-1~F-8
+  - **매출시트 동기화 주기 · 시트 ↔ 앱 연계 · 알림과 알림 탭 기획(결정 대기).** 읽기 전용 실측(고정 스위치는 12/1 오후부터 켜짐 · 장부 항목 0 · v2 시트 `2. 매출`에서 수정 계속 · 12/4 탭 이름 변경으로 DSH 동기화 실패), 현재 읽기/쓰기/실패 신호 지도, 원본 S1~S3 · 주기 Q1~Q4(Vercel 40항목 · Sheets 한도 · 캐시 만료) · 연계 L1~L4, 알림 조건 A-01~A-10 · 심각도 · 지문 묶음 · 저절로 해결, `ops_alerts` 마이그레이션 초안(미적용), `/admin/alerts` 화면과 벨 · 사이드바 관계, 시안 A~D(Design 캔버스, D = 매출 장부 하위 알림 탭: 안 맞는 것 · 수정 기록), P0~P2, 결정 S-D1~S-D10, 예상 피드백 F-1~F-8
 - [active/ledger-prelock-debug-2026-11-25.md](./active/ledger-prelock-debug-2026-11-25.md)
   - **매출 장부 12월 1일 시트 고정 전 미리 디버깅 — 구현 3단계 커밋됨, 검토 확인 31건(막는 것 4) 미수정 · 배포 보류.** 찾은 문제 48건 상태표, 채택한 결정(매출 하나 = 시트 + 장부, 환불 포함, 고정 스위치 `BRANCH_REV_SHEET_LOCKED_AT`, 확도 읽을 때 판정, KST 날짜, DSH 실적 장부 계산), 검토 결과 R-01~R-31, 검증 못 한 23건, 남은 일 순서
 - [active/admin-usage-triage-2026-09-25.md](./active/admin-usage-triage-2026-09-25.md)
