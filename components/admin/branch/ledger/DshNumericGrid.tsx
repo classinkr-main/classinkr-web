@@ -406,7 +406,7 @@ export function DshNumericGrid({ breakdown, view, onViewChange, loading = false,
         </div>
       ) : breakdown.length === 0 ? (
         <p className="px-4 py-10 text-center text-[12px] text-[#615D59]">
-          DSH 상세 데이터가 없습니다 — 시트 &lsquo;1. DSH&rsquo; 동기화 후 다시 확인하세요.
+          DSH 상세 데이터가 없습니다 — 시트 &lsquo;1. 대시보드&rsquo; 동기화 후 다시 확인하세요.
         </p>
       ) : (
         <>

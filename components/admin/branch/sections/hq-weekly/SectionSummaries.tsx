@@ -10,7 +10,7 @@ export type SummaryLang = "zh" | "ko"
 const L = {
   zh: {
     perfMonth: (m: number) => `${m}月回款 / 目标`, perfMonthRate: "月达成率", perfQ: "季累计 / 目标", perfQRate: "季达成率", wan: "万", hw: "硬件", sw: "软件",
-    perfSource: "来源 1. DSH(已批准) · 完整表格请点击最小化", perfScoped: "团队/个人范围无产品拆分，仅显示合计。",
+    perfSource: "来源 1. 대시보드(已批准) · 完整表格请点击最小化", perfScoped: "团队/个人范围无产品拆分，仅显示合计。",
     week: "周次", planned: "计划", actual: "实际", customers: "主要客户", expectedTag: "预计", collectSource: "来源 REV 台账 · 确认=实际，高确信+预计=计划",
     customer: "客户", qConfirmed: "季确认", open: "未确认", compass: "Compass", noMatch: "无匹配", weekCount: (n: number) => `本周 ${n} 条`,
     timeline: (name: string) => `${name} · Compass 最近记录(联系方式已遮蔽)`, noRecent: "最近 30 天没有记录", kaDown: "Compass 记录暂不可用", kaEmpty: "本季度没有标记为 KA 的 REV 交易。",
@@ -22,7 +22,7 @@ const L = {
   },
   ko: {
     perfMonth: (m: number) => `${m}월 회수 / 목표`, perfMonthRate: "월 달성률", perfQ: "분기 누계 / 목표", perfQRate: "분기 달성률", wan: "만", hw: "HW", sw: "SW",
-    perfSource: "원천 1. DSH(승인) · 표 전체는 최소화하면 보입니다", perfScoped: "팀·개인 범위는 제품 분해가 없어 합계만 보입니다.",
+    perfSource: "원천 1. 대시보드(승인) · 표 전체는 최소화하면 보입니다", perfScoped: "팀·개인 범위는 제품 분해가 없어 합계만 보입니다.",
     week: "주차", planned: "계획", actual: "실제", customers: "주요 고객", expectedTag: "예정", collectSource: "원천 REV 장부 · 확정=실제, 고확도+예정=계획",
     customer: "고객", qConfirmed: "분기 확정", open: "미확정", compass: "Compass", noMatch: "매칭 없음", weekCount: (n: number) => `이번 주 ${n}건`,
     timeline: (name: string) => `${name} · Compass 최근 기록(연락처 가림)`, noRecent: "최근 30일 기록 없음", kaDown: "Compass 기록을 읽지 못했습니다", kaEmpty: "이번 분기 KA로 표시된 REV 딜이 없습니다.",

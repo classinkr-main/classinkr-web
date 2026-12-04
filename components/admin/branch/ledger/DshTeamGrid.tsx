@@ -270,7 +270,7 @@ export function DshTeamGrid({ rows, loading = false, personalManager, ledger = n
         </div>
       ) : teams.length === 0 ? (
         <p className="px-4 py-10 text-center text-[12px] text-[#615D59]">
-          팀·멤버 수치가 없습니다 — 시트 &lsquo;1. DSH&rsquo; 동기화 후 다시 확인하세요(캐시된 이전
+          팀·멤버 수치가 없습니다 — 시트 &lsquo;1. 대시보드&rsquo; 동기화 후 다시 확인하세요(캐시된 이전
           응답이면 새로고침 시 채워집니다).
         </p>
       ) : (
