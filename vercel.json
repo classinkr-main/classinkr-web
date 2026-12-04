@@ -5,7 +5,7 @@
   "crons": [
     {
       "path": "/api/cron/monthly-crm-alert",
-      "schedule": "0 8 26-31 * *"
+      "schedule": "0 2 26-31 * *"
     },
     {
       "path": "/api/cron/weekly-crm-alert",
