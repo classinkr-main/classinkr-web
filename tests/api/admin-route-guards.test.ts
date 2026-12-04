@@ -24,6 +24,10 @@ const ADMIN_API_ROOT = join(process.cwd(), "app", "api", "admin")
 const PUBLIC_ROUTE_ALLOWLIST = [
   "app/api/admin/auth/route.ts",
   "app/api/admin/auth/logout/route.ts",
+  // Login handoff endpoints implement their own origin, role, and signed grant checks.
+  "app/api/admin/demo-auth/start/route.ts",
+  "app/api/admin/demo-auth/authorize/route.ts",
+  "app/api/admin/demo-auth/callback/route.ts",
 ] as const
 
 const GUARD_NAMES = [
