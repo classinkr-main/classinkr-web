@@ -313,11 +313,22 @@ function renderMarkdownTable(lines: string[], index: number) {
   }
 }
 
+const NOTES_HEADING = /^(각주|참고한 자료|출처)$/
+// 옅은 음영(sunken) + 위쪽 얇은 선, 안쪽 글자는 본문보다 한 단계 작고 muted. 본문 요소가 색·크기를 직접 달고 있어
+// 묶음에서 !로 덮는다(globals.css 모바일 본문 규칙보다 우선).
+const NOTES_CLASS = [
+  "blog-notes mt-14 rounded-b-xl border-t border-line-strong bg-surface-sunken px-5 pb-5 pt-1 sm:px-6",
+  "[&_h4]:!mt-5 [&_h4]:!text-ui [&_h4]:!text-fg-muted",
+  "[&_p]:!mt-2 [&_:is(p,ul,ol,li)]:!text-caption [&_:is(p,ul,ol,li)]:!leading-7 [&_:is(p,ul,ol,li)]:!text-fg-muted",
+].join(" ")
+
 export function renderMarkdownToHtml(markdown: string) {
   const lines = normalizeMarkdownBlockBoundaries(markdown).split("\n")
   const html: string[] = []
   let index = 0
   const uniqueSlug = createUniqueSlugger()
+  // 글 끝 각주·참고 자료(#### 각주 / 참고한 자료 / 출처)부터 끝까지를 옅은 음영 블록 하나로 묶는다.
+  let notesOpen = false
 
   while (index < lines.length) {
     const line = lines[index]
@@ -370,6 +381,10 @@ export function renderMarkdownToHtml(markdown: string) {
     // H4 이하는 목차에 넣지 않는 작은 소제목(id 없음). 예전엔 "#### 소제목"이 글자 그대로 문단에 나왔다.
     const minorHeading = trimmed.match(/^#{4,6}\s+(.*)$/)
     if (minorHeading) {
+      if (!notesOpen && NOTES_HEADING.test(minorHeading[1].trim())) {
+        notesOpen = true
+        html.push(`<aside class="${NOTES_CLASS}">`)
+      }
       html.push(
         `<h4 class="mt-8 text-xl font-semibold tracking-[-0.01em] text-[#111110]">${renderInline(minorHeading[1].trim())}</h4>`
       )
@@ -463,5 +478,6 @@ export function renderMarkdownToHtml(markdown: string) {
     )
   }
 
+  if (notesOpen) html.push("</aside>")
   return html.join("\n")
 }

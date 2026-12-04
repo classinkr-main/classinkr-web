@@ -3,6 +3,18 @@ import { describe, expect, it } from "vitest"
 import { extractMarkdownHeadings, renderMarkdownToHtml } from "@/lib/blog-markdown"
 
 describe("renderMarkdownToHtml", () => {
+  it("wraps the closing footnote and reference headings to the end in one notes block", () => {
+    const html = renderMarkdownToHtml("본문\n\n#### 작은 소제목\n\n글\n\n#### 각주\n\n¹ 설명\n\n#### 참고한 자료\n\n- 자료 하나")
+    expect(html.match(/<aside class="blog-notes/g)).toHaveLength(1)
+    expect(html.indexOf("작은 소제목")).toBeLessThan(html.indexOf('<aside class="blog-notes'))
+    expect(html.indexOf('<aside class="blog-notes')).toBeLessThan(html.indexOf("각주"))
+    expect(html.trimEnd().endsWith("</aside>")).toBe(true)
+  })
+
+  it("leaves posts without a notes heading unwrapped", () => {
+    expect(renderMarkdownToHtml("본문\n\n#### 작은 소제목\n\n글")).not.toContain("blog-notes")
+  })
+
   it("renders image markdown with a trailing backslash without hanging", () => {
     const html = renderMarkdownToHtml(
       "![Forum](https://kfoaodkgvhvmfrankeyu.supabase.co/storage/v1/object/public/blog-images/forum.jpg)\\"
