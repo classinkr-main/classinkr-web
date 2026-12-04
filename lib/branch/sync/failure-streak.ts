@@ -144,12 +144,15 @@ export function isPermissionError(error: string | null): boolean {
 }
 
 // 구조 변경 계열 — 탭 이름이 바뀌었거나 탭이 사라져 범위를 못 찾는다(2026-12-04 '1. DSH' → '1. 대시보드'). 재시도로
-// 풀리지 않고 사람이 시트 · 코드를 맞춰야 한다. gid 로 탭을 찾는 도우미의 "탭 없음" 문구도 같은 계열로 본다.
+// 풀리지 않고 사람이 시트 · 코드를 맞춰야 한다. gid 로 탭을 찾는 도우미(sheet-tabs.ts)의 "시트 구조 변경" 도 같은 계열이다.
 export function isStructureError(error: string | null): boolean {
   if (!error) return false
   const text = error.toLowerCase()
   return (
     text.includes("unable to parse range") ||
+    // lib/branch/sheet-tabs.ts BranchSheetTabMissingError — gid 로도 이름 후보로도 탭을 못 찾음.
+    error.includes("시트 구조 변경") ||
+    text.includes("sheet_tab_missing") ||
     text.includes("tab not found") ||
     /sheet (?:tab )?(?:with gid \S+ )?not found/.test(text) ||
     /탭[^|]{0,40}(?:없습니다|없음|찾지 못|찾을 수 없)/.test(error)
