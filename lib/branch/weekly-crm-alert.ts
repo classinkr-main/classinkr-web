@@ -129,27 +129,50 @@ export async function readWeeklyChecks(now: Date): Promise<WeeklyCheck[]> {
 }
 
 export function weeklyCard(period: string, checks: WeeklyCheck[], sample = false) {
-  const lines: string[] = []
-  for (const check of checks) {
-    const counts = Object.entries(check.counts).filter(([, n]) => n > 0)
-    if (!counts.length && !check.details?.length && !check.unavailable) continue
-    if (lines.length) lines.push("")
-    lines.push(check.label + (counts.length || check.details?.length ? " 불일치" : ""))
-    if (counts.length) lines.push(counts.map(([name, n]) => name + " " + n + "건").join(" · "))
+  const sections = checks.map(check => {
+    const totals = Object.entries(check.counts).filter(([, n]) => n > 0)
+      .map(([name, n]) => name + " " + n + "건")
     const details = check.details ?? []
-    for (const detail of details.slice(0, 5)) {
+    const visible = details.slice(0, 5).map(detail => {
       const chars = Array.from(detail.replace(/\s+/g, " ").trim())
-      lines.push("• " + chars.slice(0, 42).join("") + (chars.length > 42 ? "…" : ""))
+      return chars.length > 42 ? chars.slice(0, 42).join("") + "…" : chars.join("")
+    })
+    return {
+      label: check.label.replace(/^(\d{4})-(\d{2}) /, (_, _year, month) => Number(month) + "월 ").replace("영업 지표", "영업 KPI"),
+      mismatch: totals.length > 0 || details.length > 0,
+      unavailable: Boolean(check.unavailable),
+      summary: totals.join(" · "),
+      visible,
+      omitted: details.length - visible.length,
     }
-    if (details.length > 5) lines.push("외 " + (details.length - 5) + "개 항목")
-    if (check.unavailable) lines.push("원천 확인 불가")
-  }
-  if (!lines.length) return null
+  }).filter(section => section.mismatch || section.unavailable)
+  if (!sections.length) return null
+
+  const differences = sections.filter(section => section.mismatch).length
+  const status = differences ? "불일치" : "원천 확인 필요"
+  const rows = sections.flatMap(s => s.visible.map(value => ({ keyname: s.label, value })))
+  // WeCom shows up to six native key/value rows. Longer lists keep their
+  // monthly grouping and the existing five-detail limit in the text block.
+  const useRows = rows.length <= 6 && sections.every(s => !s.omitted && s.visible.every(v => Array.from(v).length <= 26))
+  const blocks = sections.map(s => {
+    const lines = []
+    if (s.summary) lines.push(s.label + "  ·  " + s.summary)
+    if (!useRows && s.visible.length) {
+      if (!s.summary) lines.push(s.label)
+      lines.push(...s.visible.map(v => "• " + v))
+      if (s.omitted) lines.push("외 " + s.omitted + "개 항목")
+    }
+    if (s.unavailable) lines.push(s.label + "  ·  원천 확인 불가")
+    return lines.join("\n")
+  }).filter(Boolean)
   const url = "https://classin.co.kr/admin/branch"
   return { msgtype: "template_card", template_card: {
-    card_type: "text_notice", source: { desc: sample ? "테스트 · 예시 데이터" : "클래스인 홈페이지" },
+    card_type: "text_notice",
+    source: { desc: (sample ? "테스트 · 예시 데이터" : "클래스인 홈페이지") + "  ·  " + status, desc_color: differences ? 2 : 1 },
     main_title: { title: "주간 매출·KPI 점검", desc: period + " · 한국 기준" },
-    sub_title_text: lines.join("\n"),
+    emphasis_content: { title: String(differences || sections.length), desc: differences ? "불일치 영역" : "확인 필요한 영역" },
+    sub_title_text: blocks.join(useRows ? "\n" : "\n\n"),
+    ...(useRows && rows.length ? { horizontal_content_list: rows } : {}),
     jump_list: [{ type: 1, title: "홈페이지 장부 열기", url }], card_action: { type: 1, url },
   } }
 }
