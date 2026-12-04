@@ -72,6 +72,8 @@ interface LedgerEntryLike { id: string; draftId: string | null; entryType: strin
 let ledgerEntries: LedgerEntryLike[] = []
 let ledgerEntriesFailure: Error | null = null
 const listEntriesSpy = vi.fn()
+// 장부 반영 직전에 상쇄한 앞 정정(시트에 쓴 것 — 양방향 싱크 supersede)
+const reversed: Array<{ draftId: string; reason: string | null }> = []
 // 초안 id → 최신 시트 쓰기 시도(status·code).
 let sheetWriteRecords = new Map<string, { status: string; code: string }>()
 vi.mock("@/lib/repositories/branch-sales-ledger-drafts", () => ({
@@ -95,6 +97,17 @@ vi.mock("@/lib/repositories/branch-sales-ledger-drafts", () => ({
   isBranchSalesLedgerDraftsNotReadyError: (e: unknown) => e instanceof Error && e.message.includes("매출 장부"),
   isBranchSalesLedgerDuplicateActiveCorrectionError: (e: unknown) => e instanceof Error && e.message === DUPLICATE,
   isBranchSalesLedgerNonPositiveAmountError: () => false,
+  updateBranchSalesLedgerDraft: async (id: string, input: Partial<DraftLike>) => {
+    calls.push(`draft-update:${id}=${input.status ?? ""}`)
+    const next = { ...drafts.get(id)!, ...input }
+    drafts.set(id, next)
+    return { outcome: "updated", draft: next }
+  },
+  reverseBranchSalesLedgerEntryByDraftId: async (draftId: string, _actor: string, reason?: string) => {
+    calls.push(`reverse:${draftId}`)
+    reversed.push({ draftId, reason: reason ?? null })
+    return null
+  },
   // 실제 조회처럼: 활성 manual-edit 중 (Row ID, 월) 쌍이 겹치는 항목만 돌려준다.
   findActiveManualEditEntriesByRowIds: async (pairs: Array<{ rowId: string; month: string }>) => {
     listEntriesSpy(pairs)
@@ -142,6 +155,24 @@ vi.mock("@/lib/repositories/branch-sales-ledger-sheet-writes", () => ({
     new Map(ids.filter((id) => sheetWriteRecords.has(id)).map((id) => [id, sheetWriteRecords.get(id)!])),
 }))
 
+// ── 미러(branch_rev_deals) 목 — 쓴 뒤 되읽은 행으로 한 행 갱신(P1-7) ─────────────────────
+interface MirrorRowLike { sheet_row: number; customer_name: string; manager: string | null; monthly_payments: Record<string, number>; raw: Record<string, unknown> }
+const mirrorUpdates: Array<{ match: { rowId: string; fallbackDealId?: string | null }; row: MirrorRowLike }> = []
+let mirrorFailure: Error | null = null
+vi.mock("@/lib/repositories/branch-deals", () => ({
+  insertBranchRevDealFromSheetRow: async (rowId: string, row: MirrorRowLike) => {
+    calls.push(`mirror-insert:${rowId}`)
+    mirrorUpdates.push({ match: { rowId }, row })
+    return { id: "mirror-new", ...row, monthly_red: {}, monthly_confirmed: {}, monthly_high_conf: {}, synced_at: "2026-10-23T03:00:00Z" }
+  },
+  updateBranchRevDealFromSheetRow: async (match: { rowId: string; fallbackDealId?: string | null }, row: MirrorRowLike) => {
+    calls.push(`mirror:${match.rowId}`)
+    mirrorUpdates.push({ match, row })
+    if (mirrorFailure) throw mirrorFailure
+    return { id: "mirror-1", ...row, monthly_red: {}, monthly_confirmed: {}, monthly_high_conf: {}, synced_at: "2026-10-23T03:00:00Z" }
+  },
+}))
+
 import { applyLedgerDraftsWithSheetWrite } from "@/lib/branch/sheet-writeback/apply-service"
 
 // ── 그리드 ↔ API 변환, batchUpdate 흉내 ──────────────────────────
@@ -174,17 +205,43 @@ function toApi(grid: LiveGrid) {
 type UpdateCells = { updateCells: { range: { startRowIndex: number; startColumnIndex: number }; rows: Array<{ values: Array<Record<string, { numberValue?: number; textFormat?: { foregroundColor: Record<string, number> } }>> }>; fields: string } }
 
 /** 요청을 그리드에 적용하고 월 합계 수식을 다시 계산한 그리드. */
-function simulate(grid: LiveGrid, requests: UpdateCells[]): LiveGrid {
+type AnyRequest = UpdateCells | { insertDimension: { range: { startIndex: number } } } | { copyPaste: { source: { startRowIndex: number; startColumnIndex: number }; destination: { startRowIndex: number; startColumnIndex: number } } }
+
+function simulate(grid: LiveGrid, requests: AnyRequest[]): LiveGrid {
   const next = cloneGrid(grid)
-  for (const { updateCells } of requests) {
+  const touched = new Set<number>()
+  for (const request of requests) {
+    if ("insertDimension" in request) {
+      const at = request.insertDimension.range.startIndex
+      next.rows.splice(at, 0, next.header.map(() => ({ value: null, formula: null, fg: null, text: null })))
+      continue
+    }
+    if ("copyPaste" in request) {
+      const { source, destination } = request.copyPaste
+      next.rows[destination.startRowIndex][destination.startColumnIndex] = {
+        ...next.rows[source.startRowIndex][source.startColumnIndex],
+        formula: next.rows[source.startRowIndex][source.startColumnIndex].formula,
+      }
+      touched.add(destination.startRowIndex)
+      continue
+    }
+    const { updateCells } = request
     const { startRowIndex: row, startColumnIndex: col } = updateCells.range
-    const data = updateCells.rows[0].values[0]
+    const data = updateCells.rows[0].values[0] as Record<string, { numberValue?: number; stringValue?: string; textFormat?: { foregroundColor: Record<string, number> } }>
     const cell = next.rows[row][col]
     if (updateCells.fields.includes("userEnteredValue")) {
-      cell.value = data.userEnteredValue?.numberValue ?? null
-      cell.text = cell.value != null ? `¥${cell.value}` : null
+      if (data.userEnteredValue?.stringValue != null) {
+        cell.value = null
+        cell.text = data.userEnteredValue.stringValue
+      } else {
+        cell.value = data.userEnteredValue?.numberValue ?? null
+        cell.text = cell.value != null ? `¥${cell.value}` : null
+      }
     }
     if (updateCells.fields.includes("foregroundColor")) cell.fg = data.userEnteredFormat?.textFormat?.foregroundColor ?? null
+    touched.add(row)
+  }
+  for (const row of touched) {
     for (const monthBlock of blocks()) {
       const sum = monthBlock.weekCols.reduce((total, weekCol) => total + (next.rows[row][weekCol].value ?? 0), 0)
       next.rows[row][monthBlock.totalCol].value = sum
@@ -195,10 +252,10 @@ function simulate(grid: LiveGrid, requests: UpdateCells[]): LiveGrid {
 
 // ── 시나리오 ─────────────────────────────────────────────────────
 const oct = block("2026-10")
-const rowA: RowSpec = { rowId: ROW_A, customer: "가나학원", months: { "2026-10": [{}, {}, {}, { v: 300, fg: RED }, {}] } }
+const rowA: RowSpec = { rowId: ROW_A, customer: "가나학원", months: { "2026-10": [{}, {}, {}, { v: 300, fg: BLUE }, {}] } }
 const rowB: RowSpec = { rowId: ROW_B, customer: "다라학원", months: { "2026-10": [{}, {}, {}, { v: 900, fg: BLUE }, {}] } }
 const baselineA = baselineFor(ROW_A, "가나학원", "2026-10", [
-  { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 300, color: "r" }, { value: 0, color: "k" },
+  { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 300, color: "b" }, { value: 0, color: "k" },
 ])
 
 function addDraft(partial: Partial<DraftLike> & { id: string }) {
@@ -221,7 +278,7 @@ function addDraft(partial: Partial<DraftLike> & { id: string }) {
     checkedAt: "2026-10-23T02:00:00Z",
     appliedBy: null,
     appliedAt: null,
-    metadata: { confidence: "confirmed", confidenceTouched: false },
+    metadata: { confidence: "high-confidence", confidenceTouched: false },
     createdAt: "2026-10-23T01:00:00Z",
     updatedAt: "2026-10-23T02:00:00Z",
     ...partial,
@@ -243,6 +300,9 @@ beforeEach(() => {
   ledgerEntries = []
   ledgerEntriesFailure = null
   sheetWriteRecords = new Map()
+  mirrorUpdates.length = 0
+  mirrorFailure = null
+  reversed.length = 0
   listEntriesSpy.mockClear()
   applyImpl.mockClear()
   sheetsGet.mockReset()
@@ -323,32 +383,70 @@ describe("on 모드 — 성공 경로와 순서", () => {
     expect(mode).toBe("on")
     expect(results).toEqual([expect.objectContaining({ id: "a", ok: true, status: 200, sheet: { code: "written", message: "시트에 반영됨" } })])
     expect(calls).toEqual([
-      "sheets.get",
+      "sheets.get", // gid → 탭 이름(resolveRevTabTitle)
+      "sheets.get", // 칸 다시 읽기
       "entries",
       "insert:a=sending",
       "sheets.batchUpdate",
       "apply:a",
       "update:attempt-1=written/written",
+      "mirror:r_0123456789ab", // 되읽은 행으로 미러 한 행 갱신(P1-7)
     ])
     expect(liveGrid.rows[2][oct.weekCols[3]].value).toBe(500)
     expect(attempts[0]).toMatchObject({ status: "written", code: "written", entryId: "entry-of-a", rowId: ROW_A })
     expect(attempts[0].writtenAt).toBeTruthy()
   })
 
-  it("new-row 는 시트를 읽지 않고 장부에만(new_row_app_only), 체크 안 된 초안은 409", async () => {
-    addDraft({ id: "n", kind: "new-row" })
+  it("new-row 는 시트에 행을 끼우고(P2-1) 확인한 뒤 장부(감사)·미러에 넣는다, 체크 안 된 초안은 409", async () => {
+    addDraft({
+      id: "n",
+      kind: "new-row",
+      customer: "새학원",
+      manager: "Han",
+      sourceSnapshot: {},
+      metadata: { confidence: "high-confidence", week: "w5", attributes: { remark: "신규" } },
+    })
     addDraft({ id: "u", status: "draft" })
     const { results } = await applyLedgerDraftsWithSheetWrite(["n", "u", "missing"], "tester")
     expect(results.map((result) => [result.id, result.ok, result.status, result.sheet.code])).toEqual([
-      ["n", true, 200, "new_row_app_only"],
+      ["n", true, 200, "written"],
       ["u", false, 409, "not_applied"],
       ["missing", false, 409, "not_applied"],
     ])
-    expect(calls).toEqual(["apply:n"])
+    expect(calls.filter((call) => !call.startsWith("sheets.get"))).toEqual([
+      "insert:n=sending",
+      "sheets.batchUpdate",
+      "apply:n",
+      "update:attempt-1=written/written",
+      expect.stringMatching(/^mirror-insert:r_/),
+    ])
+    // 마지막 고객 행(4행) 다음 5행에 끼웠다 — 고객·담당·비고·10월 W5 금액(파랑), 월 합계 수식은 위 행에서 복사
+    const inserted = liveGrid.rows[4]
+    expect(inserted[0].text).toBe("새학원")
+    expect(inserted[6].text).toBe("Han")
+    expect(inserted[11].text).toBe("신규")
+    expect(inserted[oct.weekCols[4]]).toMatchObject({ value: 500, fg: { red: 0, green: 0, blue: 1 } })
+    expect(inserted[oct.totalCol].formula).toBeTruthy()
+    expect(results[0].deal).toMatchObject({ customer: "새학원", monthlyPayments: { "2026-10": 500 } })
+  })
+
+  it("new-row 결과 모름 뒤 다시 반영하면 같은 Row ID 행을 찾아 두 번 끼우지 않는다(already_written)", async () => {
+    addDraft({ id: "n", kind: "new-row", customer: "새학원", manager: "Han", sourceSnapshot: {}, metadata: { confidence: "expected" } })
+    sheetsBatchUpdate.mockImplementationOnce(async (params: { requestBody: { requests: AnyRequest[] } }) => {
+      liveGrid = simulate(liveGrid, params.requestBody.requests)
+      throw { status: 503 }
+    })
+    const first = await applyLedgerDraftsWithSheetWrite(["n"], "tester")
+    expect(first.results[0].sheet.code).toBe("outcome_unknown")
+    const rowsAfterFirst = liveGrid.rows.length
+    const second = await applyLedgerDraftsWithSheetWrite(["n"], "tester")
+    expect(second.results[0]).toMatchObject({ ok: true, sheet: { code: "already_written" } })
+    expect(liveGrid.rows.length).toBe(rowsAfterFirst)
+    expect(sheetsBatchUpdate).toHaveBeenCalledTimes(1)
   })
 
   it("이미 시트에 의도한 값이 있으면(이전 결과 모름) 쓰지 않고 장부만 — already_written", async () => {
-    liveGrid = buildGrid([{ ...rowA, months: { "2026-10": [{}, {}, {}, { v: 500, fg: RED }, {}] } }, rowB])
+    liveGrid = buildGrid([{ ...rowA, months: { "2026-10": [{}, {}, {}, { v: 500, fg: BLUE }, {}] } }, rowB])
     addDraft({ id: "a" })
     const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
     expect(results[0]).toMatchObject({ ok: true, sheet: { code: "already_written" } })
@@ -379,9 +477,8 @@ describe("on 모드 — 실패는 장부를 건드리지 않는다", () => {
 
   it("거절과 쓰기가 섞이면 쓸 것만 보낸다", async () => {
     addDraft({ id: "a" })
-    addDraft({ id: "past", sourceSnapshot: { sheetBaseline: baselineFor(ROW_B, "다라학원", "2026-10", [
-      { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 900, color: "b" }, { value: 0, color: "k" },
-    ]) }, metadata: { weekly: [10, 0, 0, 900, 0], confidence: "expected" }, amount: 910 })
+    // 지난 달(9월) 칸은 금액·색 모두 거절(past_week) — 이번 달의 지난 주는 이제 쓸 수 있다(T-D3).
+    addDraft({ id: "past", month: "2026-09", sourceSnapshot: { sheetBaseline: baselineFor(ROW_B, "다라학원", "2026-09", []) }, metadata: { confidence: "expected" }, amount: 910 })
     const { results } = await applyLedgerDraftsWithSheetWrite(["a", "past"], "tester")
     expect(results.map((result) => [result.id, result.ok, result.sheet.code])).toEqual([["a", true, "written"], ["past", false, "past_week"]])
     expect(sheetsBatchUpdate).toHaveBeenCalledTimes(1)
@@ -595,7 +692,7 @@ describe("on 모드 — 장부가 막을 것이 확실한 반영은 시트에 �
   })
 
   it("이미 쓰인(already_written) 재시도도 활성 정정이 있으면 장부에서 실패하기 전에 멈춘다", async () => {
-    liveGrid = buildGrid([{ ...rowA, months: { "2026-10": [{}, {}, {}, { v: 500, fg: RED }, {}] } }, rowB])
+    liveGrid = buildGrid([{ ...rowA, months: { "2026-10": [{}, {}, {}, { v: 500, fg: BLUE }, {}] } }, rowB])
     activeEntries = [{ id: "entry-old", draftId: "old-draft", sourceDealId: "deal-a", month: "2026-10" }]
     addDraft({ id: "a" })
     const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
@@ -629,7 +726,7 @@ describe("on 모드 — 시트에 쓴 것과 다른 내용을 장부에 남기�
   })
 
   it("바꿀 칸이 없으면 no_change 로 장부만 기록한다(시트 반영됨이 아니다)", async () => {
-    addDraft({ id: "a", amount: 300, metadata: { confidence: "confirmed", confidenceTouched: false } })
+    addDraft({ id: "a", amount: 300, metadata: { confidence: "high-confidence", confidenceTouched: false } })
     const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
     expect(results[0]).toMatchObject({ ok: true, sheet: { code: "no_change", message: "시트에서 바뀌는 칸이 없어 장부만 기록" } })
     expect(sheetsBatchUpdate).not.toHaveBeenCalled()
@@ -844,5 +941,119 @@ describe("on 모드 — 회계연도는 KST 업무일(F-26)", () => {
     vi.setSystemTime(new Date("2027-03-31T15:05:00Z")) // KST 04-01 00:05 — FY2027
     const after = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
     expect(after.results[0]).toMatchObject({ ok: false, sheet: { code: "month_not_in_sheet" } })
+  })
+})
+
+describe("양방향 싱크 — 미러 즉시 갱신(P1-7) · 앞 정정 대체 · 자기 행만(T-D2)", () => {
+  it("쓴 뒤 되읽은 행을 동기화 파서로 읽어 미러 한 행을 바꾸고, 결과에 파이프라인 행(id = 초안 sourceDealId)을 싣는다", async () => {
+    addDraft({ id: "a" })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
+    expect(mirrorUpdates).toHaveLength(1)
+    expect(mirrorUpdates[0].match).toEqual({ rowId: ROW_A, fallbackDealId: "deal-a" })
+    expect(mirrorUpdates[0].row).toMatchObject({ customer_name: "가나학원", monthly_payments: { "2026-10": 500 } })
+    expect(mirrorUpdates[0].row.raw).toMatchObject({ rowId: ROW_A, weeklyPayments: { "2026-10": [0, 0, 0, 500, 0] } })
+    expect(results[0].deal).toMatchObject({ id: "deal-a", customer: "가나학원", monthlyPayments: { "2026-10": 500 } })
+  })
+
+  it("미러 갱신이 실패해도 반영 결과는 그대로(deal 만 없다)", async () => {
+    mirrorFailure = new Error("timeout")
+    addDraft({ id: "a" })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
+    expect(results[0]).toMatchObject({ ok: true, sheet: { code: "written" } })
+    expect(results[0].deal).toBeUndefined()
+  })
+
+  it("거절된 초안은 미러를 건드리지 않는다", async () => {
+    addDraft({ id: "past", month: "2026-09", sourceSnapshot: { sheetBaseline: baselineFor(ROW_A, "가나학원", "2026-09", []) } })
+    await applyLedgerDraftsWithSheetWrite(["past"], "tester")
+    expect(mirrorUpdates).toEqual([])
+  })
+
+  it("같은 (딜, 월)의 앞 정정이 시트에 쓴 것이면 막지 않고, 장부 반영 직전에 '대체됨'으로 상쇄한다", async () => {
+    activeEntries = [{ id: "entry-old", draftId: "old-draft", sourceDealId: "deal-a", month: "2026-10" }]
+    sheetWriteRecords.set("old-draft", { status: "written", code: "written" })
+    addDraft({ id: "a" })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
+    expect(results[0]).toMatchObject({ ok: true, sheet: { code: "written" } })
+    expect(reversed).toEqual([{ draftId: "old-draft", reason: "시트 쓰기로 대체됨 — 새 초안 a" }])
+    expect(calls.indexOf("reverse:old-draft")).toBeLessThan(calls.indexOf("apply:a"))
+    expect(calls.indexOf("sheets.batchUpdate")).toBeLessThan(calls.indexOf("reverse:old-draft"))
+  })
+
+  it("앞 정정이 시트에 안 쓴 것(꺼짐 때 장부에만)이면 지금처럼 active_correction", async () => {
+    activeEntries = [{ id: "entry-old", draftId: "old-draft", sourceDealId: "deal-a", month: "2026-10" }]
+    sheetWriteRecords.set("old-draft", { status: "refused", code: "conflict" })
+    addDraft({ id: "a" })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
+    expect(results[0]).toMatchObject({ ok: false, sheet: { code: "active_correction" } })
+    expect(reversed).toEqual([])
+  })
+
+  it("ownerManager 가 있으면 라이브 시트 Manager 칸이 그 사람인 행만 쓴다 — 아니면 not_own_row(쓰기 0)", async () => {
+    liveGrid.rows[2][6] = { value: null, formula: null, fg: null, text: "Han" }
+    addDraft({ id: "a" })
+    const own = await applyLedgerDraftsWithSheetWrite(["a"], "tester", { ownerManager: "han" })
+    expect(own.results[0]).toMatchObject({ ok: true, sheet: { code: "written" } })
+
+    liveGrid.rows[2][6] = { value: null, formula: null, fg: null, text: "Junhyuk" }
+    addDraft({ id: "b", sourceSnapshot: { sheetBaseline: baselineFor(ROW_A, "가나학원", "2026-10", [
+      { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 500, color: "b" }, { value: 0, color: "k" },
+    ]) }, amount: 600 })
+    sheetsBatchUpdate.mockClear()
+    const other = await applyLedgerDraftsWithSheetWrite(["b"], "tester", { ownerManager: "Han" })
+    expect(other.results[0]).toMatchObject({ ok: false, status: 409, sheet: { code: "not_own_row" } })
+    expect(sheetsBatchUpdate).not.toHaveBeenCalled()
+  })
+
+  it("conflict 면 지금 시트 값으로 미러 행을 바꿔 deal 로 돌려준다", async () => {
+    liveGrid = buildGrid([{ ...rowA, months: { "2026-10": [{}, {}, {}, { v: 350, fg: BLUE }, {}] } }, rowB])
+    addDraft({ id: "a" })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
+    expect(results[0]).toMatchObject({ ok: false, sheet: { code: "conflict" }, deal: { id: "deal-a", monthlyPayments: { "2026-10": 350 } } })
+  })
+})
+
+describe("바로 저장 감사 전용 — 칸 비우기(금액 0)·속성 칸(attribute-edit)", () => {
+  it("칸 비우기: draft 상태로 시트 칸을 비우고(값 없음 + 검정) 장부에는 적지 않으며 초안을 cancelled 로 닫는다", async () => {
+    addDraft({ id: "c", status: "draft", amount: 0, metadata: { confidence: "expected", week: "w4", clear: "w4", saveMode: "direct" } })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["c"], "tester")
+    expect(results[0]).toMatchObject({ ok: true, sheet: { code: "written" }, draft: { status: "cancelled", metadata: { directResult: "written" } } })
+    expect(liveGrid.rows[2][oct.weekCols[3]]).toMatchObject({ value: null, fg: { red: 0, green: 0, blue: 0 } })
+    expect(applyImpl).not.toHaveBeenCalled()
+    expect(calls).not.toContain("entries")
+    expect(attempts[0]).toMatchObject({ status: "written", code: "written" })
+  })
+
+  it("속성 칸: 행을 찾아 Remark·Importance 를 쓰고 되읽어 확인, 장부에는 적지 않는다 — 만들 때 본 값이 다르면 conflict", async () => {
+    addDraft({
+      id: "attr",
+      status: "draft",
+      amount: 300,
+      sourceSnapshot: { sheetBaseline: baselineA, attributesBefore: { importance: "" } },
+      metadata: { operation: "attribute-edit", attributes: { remark: "메모", importance: "KA" }, saveMode: "direct" },
+    })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["attr"], "tester")
+    expect(results[0]).toMatchObject({ ok: true, sheet: { code: "written" }, draft: { status: "cancelled" } })
+    expect(liveGrid.rows[2][11].text).toBe("메모")
+    expect(liveGrid.rows[2][4].text).toBe("KA")
+    expect(applyImpl).not.toHaveBeenCalled()
+    expect(results[0].deal?.sheetAttributes).toMatchObject({ remark: "메모", importance: "KA" })
+
+    addDraft({
+      id: "attr2",
+      status: "draft",
+      amount: 300,
+      sourceSnapshot: { sheetBaseline: baselineA, attributesBefore: { importance: "B" } },
+      metadata: { operation: "attribute-edit", attributes: { importance: "C" }, saveMode: "direct" },
+    })
+    const second = await applyLedgerDraftsWithSheetWrite(["attr2"], "tester")
+    expect(second.results[0]).toMatchObject({ ok: false, status: 409, sheet: { code: "conflict" } })
+  })
+
+  it("속성 칸: Status·Sum·Manager 같은 칸 키는 받지 않는다(attribute_not_writable)", async () => {
+    addDraft({ id: "attr", status: "draft", amount: 300, sourceSnapshot: { sheetBaseline: baselineA }, metadata: { operation: "attribute-edit", attributes: { manager: "X" } } })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["attr"], "tester")
+    expect(results[0]).toMatchObject({ ok: false, sheet: { code: "attribute_not_writable" } })
+    expect(sheetsBatchUpdate).not.toHaveBeenCalled()
   })
 })

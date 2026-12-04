@@ -79,6 +79,10 @@ describe("GET /api/admin/branch/ledger-drafts — sheetWrite.lock", () => {
     stubEnv("2026-12-01", "2026-11-30T15:00:00Z")
     expect(await getSheetWrite()).toEqual({
       mode: "off",
+      directSave: false,
+      tabTitle: "2. 매출",
+      sheetUrl: "https://docs.google.com/spreadsheets/d/1vBYyKc_pd5Kb2xyhDWG8lWMAd7fGsRcBoF_wK1wUc7Q/edit#gid=957802439",
+      lockedConfirmedCells: true,
       lastRevSyncStartedAt: "2026-11-30T08:00:00.000Z",
       health: { ok: true, message: null },
       lock: { lockedAt: "2026-12-01", active: true },
@@ -95,6 +99,10 @@ describe("GET /api/admin/branch/ledger-drafts — sheetWrite.lock", () => {
     const sheetWrite = await getSheetWrite()
     expect(sheetWrite).toEqual({
       mode: "on",
+      directSave: true,
+      tabTitle: "2. 매출",
+      sheetUrl: "https://docs.google.com/spreadsheets/d/1vBYyKc_pd5Kb2xyhDWG8lWMAd7fGsRcBoF_wK1wUc7Q/edit#gid=957802439",
+      lockedConfirmedCells: true,
       lastRevSyncStartedAt: "2026-11-30T08:00:00.000Z",
       health: { ok: true, message: null },
     })
