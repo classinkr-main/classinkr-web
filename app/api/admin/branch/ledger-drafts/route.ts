@@ -5,7 +5,8 @@ import { BRANCH_READ_ADMIN_API_ROLES, CRM_STAFF_ADMIN_API_ROLES, requireVerified
 import { businessFy, fiscalYearMonths } from "@/lib/branch/fiscal"
 import { isLedgerDraftBodyError, parseLedgerDraftCreateBody } from "@/lib/branch/ledger-draft-body"
 import { currentRevSheetLock, revSheetLockView } from "@/lib/branch/rev-sheet-lock"
-import { currentSheetWriteMode } from "@/lib/branch/sheet-writeback/config"
+import { BRANCH_SHEET_TABS } from "@/lib/branch/sheet-tabs"
+import { currentSheetWriteMode, REV_SHEET_URL } from "@/lib/branch/sheet-writeback/config"
 import { isSheetWriteCode, SHEET_WRITE_MESSAGES } from "@/lib/branch/sheet-writeback/messages"
 import {
   BRANCH_SALES_LEDGER_DRAFT_STATUSES,
@@ -24,6 +25,8 @@ import {
 } from "@/lib/repositories/branch-sales-ledger-sheet-writes"
 
 const STATUSES = new Set<string>(BRANCH_SALES_LEDGER_DRAFT_STATUSES)
+/** 화면 표시용 탭 이름(지금 이름) — 쓰기는 gid 로 찾으므로 이름이 바뀌어도 쓰기는 그대로다. */
+const REV_TAB_TITLE = BRANCH_SHEET_TABS.rev.titleCandidates[0]
 
 type SheetWriteView = Pick<SheetWriteRecord, "status" | "code" | "writtenAt" | "rowId"> & { message: string }
 
@@ -170,6 +173,7 @@ export async function GET(req: NextRequest) {
     // 시트 고정(lib/branch/rev-sheet-lock.ts) — 예정·적용 중일 때만 {lockedAt, active} 를 싣는다. 없음·형식 틀림이면 칸을
     // 아예 싣지 않는다(응답이 지금과 같다 — 화면은 칸이 없으면 null 로 읽는다). 적용 중이면 mode 도 늘 "off" 다(config.ts).
     const lock = revSheetLockView(currentRevSheetLock())
+    const sheetWriteMode = currentSheetWriteMode()
 
     return adminCachedJson({
       ...draftResult,
@@ -181,7 +185,13 @@ export async function GET(req: NextRequest) {
         entries: entryResult.truncated === true,
       },
       sheetWrite: {
-        mode: currentSheetWriteMode(),
+        mode: sheetWriteMode,
+        // 양방향 싱크(2026-12-04) — directSave 면 칸 저장이 POST /api/admin/branch/ledger-drafts/direct 로 바로 시트에 쓴다(체크 큐는
+        // 확인용). 확정(빨간 글자) 칸은 앱에서 잠근다(lockedConfirmedCells — 정책 표시, 칸 판정은 weeklyColors 의 "r").
+        directSave: sheetWriteMode === "on",
+        tabTitle: REV_TAB_TITLE,
+        sheetUrl: REV_SHEET_URL,
+        lockedConfirmedCells: true,
         lastRevSyncStartedAt: lastRevSync.value,
         health: sheetWriteHealth,
         ...(lock ? { lock } : {}),

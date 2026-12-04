@@ -72,6 +72,8 @@ interface LedgerEntryLike { id: string; draftId: string | null; entryType: strin
 let ledgerEntries: LedgerEntryLike[] = []
 let ledgerEntriesFailure: Error | null = null
 const listEntriesSpy = vi.fn()
+// 장부 반영 직전에 상쇄한 앞 정정(시트에 쓴 것 — 양방향 싱크 supersede)
+const reversed: Array<{ draftId: string; reason: string | null }> = []
 // 초안 id → 최신 시트 쓰기 시도(status·code).
 let sheetWriteRecords = new Map<string, { status: string; code: string }>()
 vi.mock("@/lib/repositories/branch-sales-ledger-drafts", () => ({
@@ -95,6 +97,11 @@ vi.mock("@/lib/repositories/branch-sales-ledger-drafts", () => ({
   isBranchSalesLedgerDraftsNotReadyError: (e: unknown) => e instanceof Error && e.message.includes("매출 장부"),
   isBranchSalesLedgerDuplicateActiveCorrectionError: (e: unknown) => e instanceof Error && e.message === DUPLICATE,
   isBranchSalesLedgerNonPositiveAmountError: () => false,
+  reverseBranchSalesLedgerEntryByDraftId: async (draftId: string, _actor: string, reason?: string) => {
+    calls.push(`reverse:${draftId}`)
+    reversed.push({ draftId, reason: reason ?? null })
+    return null
+  },
   // 실제 조회처럼: 활성 manual-edit 중 (Row ID, 월) 쌍이 겹치는 항목만 돌려준다.
   findActiveManualEditEntriesByRowIds: async (pairs: Array<{ rowId: string; month: string }>) => {
     listEntriesSpy(pairs)
@@ -140,6 +147,19 @@ vi.mock("@/lib/repositories/branch-sales-ledger-sheet-writes", () => ({
   // 다른 초안의 최신 시트 쓰기 시도(행 겹침 검사가 시트에 쓴 정정을 뺄 때 읽는다).
   latestSheetWritesByDraftIds: async (ids: string[]) =>
     new Map(ids.filter((id) => sheetWriteRecords.has(id)).map((id) => [id, sheetWriteRecords.get(id)!])),
+}))
+
+// ── 미러(branch_rev_deals) 목 — 쓴 뒤 되읽은 행으로 한 행 갱신(P1-7) ─────────────────────
+interface MirrorRowLike { sheet_row: number; customer_name: string; manager: string | null; monthly_payments: Record<string, number>; raw: Record<string, unknown> }
+const mirrorUpdates: Array<{ match: { rowId: string; fallbackDealId?: string | null }; row: MirrorRowLike }> = []
+let mirrorFailure: Error | null = null
+vi.mock("@/lib/repositories/branch-deals", () => ({
+  updateBranchRevDealFromSheetRow: async (match: { rowId: string; fallbackDealId?: string | null }, row: MirrorRowLike) => {
+    calls.push(`mirror:${match.rowId}`)
+    mirrorUpdates.push({ match, row })
+    if (mirrorFailure) throw mirrorFailure
+    return { id: "mirror-1", ...row, monthly_red: {}, monthly_confirmed: {}, monthly_high_conf: {}, synced_at: "2026-10-23T03:00:00Z" }
+  },
 }))
 
 import { applyLedgerDraftsWithSheetWrite } from "@/lib/branch/sheet-writeback/apply-service"
@@ -243,6 +263,9 @@ beforeEach(() => {
   ledgerEntries = []
   ledgerEntriesFailure = null
   sheetWriteRecords = new Map()
+  mirrorUpdates.length = 0
+  mirrorFailure = null
+  reversed.length = 0
   listEntriesSpy.mockClear()
   applyImpl.mockClear()
   sheetsGet.mockReset()
@@ -330,6 +353,7 @@ describe("on 모드 — 성공 경로와 순서", () => {
       "sheets.batchUpdate",
       "apply:a",
       "update:attempt-1=written/written",
+      "mirror:r_0123456789ab", // 되읽은 행으로 미러 한 행 갱신(P1-7)
     ])
     expect(liveGrid.rows[2][oct.weekCols[3]].value).toBe(500)
     expect(attempts[0]).toMatchObject({ status: "written", code: "written", entryId: "entry-of-a", rowId: ROW_A })
@@ -844,5 +868,67 @@ describe("on 모드 — 회계연도는 KST 업무일(F-26)", () => {
     vi.setSystemTime(new Date("2027-03-31T15:05:00Z")) // KST 04-01 00:05 — FY2027
     const after = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
     expect(after.results[0]).toMatchObject({ ok: false, sheet: { code: "month_not_in_sheet" } })
+  })
+})
+
+describe("양방향 싱크 — 미러 즉시 갱신(P1-7) · 앞 정정 대체 · 자기 행만(T-D2)", () => {
+  it("쓴 뒤 되읽은 행을 동기화 파서로 읽어 미러 한 행을 바꾸고, 결과에 파이프라인 행(id = 초안 sourceDealId)을 싣는다", async () => {
+    addDraft({ id: "a" })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
+    expect(mirrorUpdates).toHaveLength(1)
+    expect(mirrorUpdates[0].match).toEqual({ rowId: ROW_A, fallbackDealId: "deal-a" })
+    expect(mirrorUpdates[0].row).toMatchObject({ customer_name: "가나학원", monthly_payments: { "2026-10": 500 } })
+    expect(mirrorUpdates[0].row.raw).toMatchObject({ rowId: ROW_A, weeklyPayments: { "2026-10": [0, 0, 0, 500, 0] } })
+    expect(results[0].deal).toMatchObject({ id: "deal-a", customer: "가나학원", monthlyPayments: { "2026-10": 500 } })
+  })
+
+  it("미러 갱신이 실패해도 반영 결과는 그대로(deal 만 없다)", async () => {
+    mirrorFailure = new Error("timeout")
+    addDraft({ id: "a" })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
+    expect(results[0]).toMatchObject({ ok: true, sheet: { code: "written" } })
+    expect(results[0].deal).toBeUndefined()
+  })
+
+  it("거절된 초안은 미러를 건드리지 않는다", async () => {
+    addDraft({ id: "past", month: "2026-09", sourceSnapshot: { sheetBaseline: baselineFor(ROW_A, "가나학원", "2026-09", []) } })
+    await applyLedgerDraftsWithSheetWrite(["past"], "tester")
+    expect(mirrorUpdates).toEqual([])
+  })
+
+  it("같은 (딜, 월)의 앞 정정이 시트에 쓴 것이면 막지 않고, 장부 반영 직전에 '대체됨'으로 상쇄한다", async () => {
+    activeEntries = [{ id: "entry-old", draftId: "old-draft", sourceDealId: "deal-a", month: "2026-10" }]
+    sheetWriteRecords.set("old-draft", { status: "written", code: "written" })
+    addDraft({ id: "a" })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
+    expect(results[0]).toMatchObject({ ok: true, sheet: { code: "written" } })
+    expect(reversed).toEqual([{ draftId: "old-draft", reason: "시트 쓰기로 대체됨 — 새 초안 a" }])
+    expect(calls.indexOf("reverse:old-draft")).toBeLessThan(calls.indexOf("apply:a"))
+    expect(calls.indexOf("sheets.batchUpdate")).toBeLessThan(calls.indexOf("reverse:old-draft"))
+  })
+
+  it("앞 정정이 시트에 안 쓴 것(꺼짐 때 장부에만)이면 지금처럼 active_correction", async () => {
+    activeEntries = [{ id: "entry-old", draftId: "old-draft", sourceDealId: "deal-a", month: "2026-10" }]
+    sheetWriteRecords.set("old-draft", { status: "refused", code: "conflict" })
+    addDraft({ id: "a" })
+    const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
+    expect(results[0]).toMatchObject({ ok: false, sheet: { code: "active_correction" } })
+    expect(reversed).toEqual([])
+  })
+
+  it("ownerManager 가 있으면 라이브 시트 Manager 칸이 그 사람인 행만 쓴다 — 아니면 not_own_row(쓰기 0)", async () => {
+    liveGrid.rows[2][6] = { value: null, formula: null, fg: null, text: "Han" }
+    addDraft({ id: "a" })
+    const own = await applyLedgerDraftsWithSheetWrite(["a"], "tester", { ownerManager: "han" })
+    expect(own.results[0]).toMatchObject({ ok: true, sheet: { code: "written" } })
+
+    liveGrid.rows[2][6] = { value: null, formula: null, fg: null, text: "Junhyuk" }
+    addDraft({ id: "b", sourceSnapshot: { sheetBaseline: baselineFor(ROW_A, "가나학원", "2026-10", [
+      { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 500, color: "b" }, { value: 0, color: "k" },
+    ]) }, amount: 600 })
+    sheetsBatchUpdate.mockClear()
+    const other = await applyLedgerDraftsWithSheetWrite(["b"], "tester", { ownerManager: "Han" })
+    expect(other.results[0]).toMatchObject({ ok: false, status: 409, sheet: { code: "not_own_row" } })
+    expect(sheetsBatchUpdate).not.toHaveBeenCalled()
   })
 })

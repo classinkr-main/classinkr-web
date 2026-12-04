@@ -11,6 +11,7 @@
 //   바꿀 칸 없음 → noop(code no_change — 시트에 쓴 것이 없으므로 장부 되돌리기를 막지 않는다)
 
 import type { FormattedCell } from "@/lib/branch/google-sheets"
+import { isOwnManager } from "./ownership"
 
 import { REV_WRITE_TARGET } from "./config"
 import {
@@ -96,6 +97,24 @@ export function liveRowId(grid: LiveGrid, rowIndex: number, rowIdCol: number): s
 
 export function liveText(cell: LiveCell): string {
   return (cell.text ?? (cell.value != null ? String(cell.value) : "")).trim()
+}
+
+const META_REGION_END = 13 // A~M(속성·Sum)
+const MANAGER_HEADERS = new Set(["manager", "owner", "담당", "담당자"])
+
+/** 2행 머리에서 Manager 칸(0-based). 속성 영역(A~M)에서만 찾는다. 없으면 -1. */
+export function managerColumn(header: ReadonlyArray<string | number | null>): number {
+  for (let col = 0; col < Math.min(header.length, META_REGION_END); col += 1) {
+    if (MANAGER_HEADERS.has(String(header[col] ?? "").trim().toLowerCase())) return col
+  }
+  return -1
+}
+
+/** 그 행의 시트 Manager 칸이 owner 와 같은 사람인가(별칭·대소문자 무시 — branchManagerMatches). */
+export function isOwnRow(live: LiveGrid, rowIndex: number, owner: string): boolean {
+  const col = managerColumn(live.header)
+  if (col < 0) return false
+  return isOwnManager(liveText(liveCell(live, rowIndex, col)), owner)
 }
 
 /** 칸에 숫자 말고 글자만 있으면(예: "TBD") 덮지 않는다. */
@@ -240,6 +259,7 @@ function evaluateEditDraft(
   rowIdIndex: Map<string, number[]>,
   draft: DraftForWrite,
   today: string,
+  ownerManager: string | null,
 ): { plan: DraftPlan; key: string | null } {
   const refuse = (code: SheetWriteCode, key: string | null = null) => ({
     plan: { draftId: draft.id, action: "refuse" as const, code },
@@ -258,6 +278,8 @@ function evaluateEditDraft(
   const rowIndex = matches[0]
 
   if (liveText(liveCell(live, rowIndex, 0)) !== baseline.customer) return refuse("identity_changed", key)
+  // T-D2: 매니저는 자기 행만 — 시트 Manager 칸(라이브)으로 본다. 칸을 못 찾으면 막는다(fail closed).
+  if (ownerManager != null && !isOwnRow(live, rowIndex, ownerManager)) return refuse("not_own_row", key)
 
   const block = layout.monthBlocks.find((candidate) => candidate.ym === draft.month)
   if (!block) return refuse("month_not_in_sheet", key)
@@ -368,7 +390,7 @@ function isLater(a: EvaluatedDraft, b: EvaluatedDraft): boolean {
 export function planDraftWrites(
   live: LiveGrid,
   drafts: DraftForWrite[],
-  opts: { today: string; refFy: number },
+  opts: { today: string; refFy: number; ownerManager?: string | null },
 ): { layoutError?: string; layout?: RevLayout; plans: DraftPlan[] } {
   const targetMatches = live.sheetId === REV_WRITE_TARGET.sheetId
   const resolved = targetMatches ? resolveRevLayout(live.header, opts.refFy) : null
@@ -382,7 +404,7 @@ export function planDraftWrites(
     }
     if (!targetMatches) return { draft, order, key: null, plan: { draftId: draft.id, action: "refuse", code: "not_allowed" } }
     if (!layout) return { draft, order, key: null, plan: { draftId: draft.id, action: "refuse", code: "layout_changed" } }
-    const { plan, key } = evaluateEditDraft(live, layout, rowIdIndex, draft, opts.today)
+    const { plan, key } = evaluateEditDraft(live, layout, rowIdIndex, draft, opts.today, opts.ownerManager ?? null)
     return { draft, order, plan, key }
   })
 

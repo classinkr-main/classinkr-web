@@ -40,6 +40,7 @@ import {
   isBranchSalesLedgerDraftsNotReadyError,
   isBranchSalesLedgerDuplicateActiveCorrectionError,
   isBranchSalesLedgerNonPositiveAmountError,
+  reverseBranchSalesLedgerEntryByDraftId,
   type BranchSalesLedgerDraft,
 } from "@/lib/repositories/branch-sales-ledger-drafts"
 import {
@@ -52,9 +53,12 @@ import {
   type SheetWriteRecord,
   type SheetWriteStatus,
 } from "@/lib/repositories/branch-sales-ledger-sheet-writes"
+import { updateBranchRevDealFromSheetRow } from "@/lib/repositories/branch-deals"
+import type { BranchPipelineRevenueRow } from "@/lib/branch/pipeline-rows"
 
 import { currentSheetWriteMode, REV_WRITE_MAX_DRAFTS, REV_WRITE_TARGET, type SheetWriteMode } from "./config"
 import { sheetWriteBlocksReverse } from "./ledger-rules"
+import { parsedSheetRowById, pipelineRowForDeal } from "./mirror-row"
 import { SHEET_WRITE_MESSAGES, type SheetWriteCode } from "./messages"
 import type { RevLayout } from "./layout"
 import { planDraftWrites, planHasClear, type DraftForWrite, type DraftPlan, type LiveGrid, type WriteDraftPlan } from "./plan"
@@ -76,6 +80,20 @@ export interface ApplyItemResult {
   draft?: BranchSalesLedgerDraft
   error?: string
   sheet: { code: SheetWriteCode; message: string }
+  /**
+   * 시트에 반영된 뒤(written·already_written·no_change) 되읽은 그 행을 동기화 파서로 읽어 미러(branch_rev_deals)를 바꾼 결과 —
+   * GET /api/admin/branch/pipeline 의 rows 한 행과 같은 모양(id 는 화면이 들고 있는 초안의 sourceDealId). 미러 갱신이
+   * 실패했거나 행을 못 찾으면 없다(다음 동기화가 맞춘다).
+   */
+  deal?: BranchPipelineRevenueRow
+}
+
+export interface ApplyOptions {
+  /**
+   * T-D2: 이 이름(정규 매니저명)의 행만 시트에 쓴다 — 시트 Manager 칸(라이브)으로 본다. null·생략이면 제한 없음(관리자).
+   * 다른 사람 행은 not_own_row(409).
+   */
+  ownerManager?: string | null
 }
 
 const NOT_CHECKED_MESSAGE = "체크 완료 초안만 적용할 수 있습니다."
@@ -121,6 +139,7 @@ async function applyAppOnly(id: string, actor: string, code: SheetWriteCode): Pr
 export async function applyLedgerDraftsWithSheetWrite(
   ids: string[],
   actor: string,
+  opts: ApplyOptions = {},
 ): Promise<{ mode: SheetWriteMode; results: ApplyItemResult[] }> {
   const mode = currentSheetWriteMode()
   if (mode === "off") {
@@ -130,7 +149,7 @@ export async function applyLedgerDraftsWithSheetWrite(
     for (const id of ids) results.push(await applyAppOnly(id, actor, "disabled"))
     return { mode, results }
   }
-  return { mode, results: await applyWithSheetWrite(ids, actor) }
+  return { mode, results: await applyWithSheetWrite(ids, actor, opts) }
 }
 
 /** 다른 반영 요청이 방금(CONCURRENT_APPLY_WINDOW_MS 안) 반영한 초안인가. */
@@ -312,20 +331,51 @@ type ProceedingPlan = Extract<DraftPlan, { action: "write" | "skip_write" | "noo
  * 같은 (딜, 월)에 활성 정정(manual-edit) 항목이 이미 있는 초안 — 장부 반영 RPC 가 유일성 인덱스(23505)로 실패할 것이
  * 확실하다. 자기 자신에게서 나온 항목은 세지 않는다. sourceDealId 가 없는 초안은 인덱스 대상이 아니다.
  */
-async function draftsWithActiveCorrection(drafts: BranchSalesLedgerDraft[]): Promise<Set<string>> {
+async function draftsWithActiveCorrection(
+  drafts: BranchSalesLedgerDraft[],
+): Promise<{ blocked: Set<string>; supersede: Map<string, string[]> }> {
   const candidates = drafts.filter((draft) => Boolean(draft.sourceDealId))
-  if (candidates.length === 0) return new Set()
+  const supersede = new Map<string, string[]>()
+  if (candidates.length === 0) return { blocked: new Set(), supersede }
   const entries = await findActiveManualEditEntries(
     candidates.map((draft) => ({ sourceDealId: draft.sourceDealId as string, month: draft.month })),
   )
+  // 양방향 싱크(2026-12-04): 쓴 뒤 미러 행을 그 자리에서 바꾸므로(딜 id 유지) 같은 칸을 다시 고치면 앞 정정이 같은 (딜, 월)에
+  // 남아 있다. 앞 정정이 시트에 쓴 것(값은 시트 칸에 있고 장부 항목은 감사 기록)이면 막지 않고, 장부 반영 직전에 그 항목을
+  // "대체됨"으로 상쇄한다(supersede). 시트에 쓰지 않은 정정(꺼짐 때 장부에만 남은 값)은 지금처럼 막는다.
+  const clashing = [...new Set(entries.map((entry) => entry.draftId).filter((id): id is string => Boolean(id)))]
+  const sheetWritten = new Set<string>()
+  if (clashing.length > 0) {
+    try {
+      for (const [draftId, record] of await latestSheetWritesByDraftIds(clashing)) {
+        if (sheetWriteBlocksReverse(record.status, record.code) || record.code === "no_change") sheetWritten.add(draftId)
+      }
+    } catch (e) {
+      if (!isSheetWritesNotReadyError(e)) throw e
+    }
+  }
   const blocked = new Set<string>()
   for (const draft of candidates) {
-    const clash = entries.some(
+    const clashes = entries.filter(
       (entry) => entry.sourceDealId === draft.sourceDealId && entry.month === draft.month && entry.draftId !== draft.id,
     )
-    if (clash) blocked.add(draft.id)
+    if (clashes.length === 0) continue
+    if (clashes.every((entry) => entry.draftId && sheetWritten.has(entry.draftId))) {
+      supersede.set(draft.id, clashes.map((entry) => entry.draftId as string))
+    } else {
+      blocked.add(draft.id)
+    }
   }
-  return blocked
+  return { blocked, supersede }
+}
+
+const SUPERSEDED_REASON_PREFIX = "시트 쓰기로 대체됨 — 새 초안 "
+
+/** 앞 정정(시트에 쓴 것)을 상쇄한다 — 새 정정이 같은 (딜, 월)에 들어가기 직전. 실패는 던진다(장부 반영을 하지 않는다). */
+async function supersedeSheetWrittenEntries(draftId: string, previousDraftIds: string[], actor: string): Promise<void> {
+  for (const previous of previousDraftIds) {
+    await reverseBranchSalesLedgerEntryByDraftId(previous, actor, `${SUPERSEDED_REASON_PREFIX}${draftId}`)
+  }
 }
 
 /**
@@ -364,7 +414,7 @@ async function restoreShifted(
   }))
 }
 
-async function applyWithSheetWrite(ids: string[], actor: string): Promise<ApplyItemResult[]> {
+async function applyWithSheetWrite(ids: string[], actor: string, opts: ApplyOptions): Promise<ApplyItemResult[]> {
   const unique = [...new Set(ids)]
   const inScope = unique.slice(0, REV_WRITE_MAX_DRAFTS)
   const results = new Map<string, ApplyItemResult>()
@@ -400,12 +450,12 @@ async function applyWithSheetWrite(ids: string[], actor: string): Promise<ApplyI
   }
 
   if (editDrafts.length > 0) {
-    for (const result of await applyEditDrafts(editDrafts, actor)) results.set(result.id, result)
+    for (const result of await applyEditDrafts(editDrafts, actor, opts)) results.set(result.id, result)
   }
   return ids.map((id) => results.get(id) as ApplyItemResult)
 }
 
-async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string): Promise<ApplyItemResult[]> {
+async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string, opts: ApplyOptions): Promise<ApplyItemResult[]> {
   const batchId = globalThis.crypto.randomUUID()
   const byId = new Map(drafts.map((draft) => [draft.id, draft]))
   const results = new Map<string, ApplyItemResult>()
@@ -437,6 +487,7 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string):
   const { plans, layout, layoutError } = planDraftWrites(live, drafts.map(toDraftForWrite), {
     today,
     refFy: fiscalYearOfYm(today),
+    ownerManager: opts.ownerManager ?? null,
   })
   if (layoutError) console.error(LOG_LABEL, "시트 머리 구조 이상", layoutError)
 
@@ -450,6 +501,8 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string):
   let proceeding = plans.filter(
     (plan): plan is ProceedingPlan => plan.action === "write" || plan.action === "skip_write" || plan.action === "noop",
   )
+  /** 장부 반영 직전에 상쇄할 앞 정정(시트에 쓴 것) — 초안 id → 앞 초안 id 들 */
+  const supersedes = new Map<string, string[]>()
 
   // 같은 딜·월에 활성 정정이 이미 있으면 장부 반영은 유일성 제약(딜·월당 활성 정정 1건)에 걸린다 — 시트를 먼저 쓰고
   // 장부에서 실패하면 시트만 바뀐 채 남으므로, 시트에 쓰기 전에 멈춘다. 확인 자체가 실패하면 쓰지 않는다(fail closed).
@@ -459,7 +512,9 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string):
     let blocked: Set<string>
     try {
       rowBlocked = await draftsWithActiveRowCorrection(proceeding.map((plan) => byId.get(plan.draftId)!))
-      blocked = await draftsWithActiveCorrection(proceeding.map((plan) => byId.get(plan.draftId)!))
+      const dealCheck = await draftsWithActiveCorrection(proceeding.map((plan) => byId.get(plan.draftId)!))
+      blocked = dealCheck.blocked
+      for (const [draftId, previous] of dealCheck.supersede) supersedes.set(draftId, previous)
     } catch (e) {
       console.error(LOG_LABEL, "활성 정정 확인 실패 — 시트에 쓰지 않음", e)
       const translated = isBranchSalesLedgerDraftsNotReadyError(e)
@@ -513,6 +568,7 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string):
   }
 
   const writePlans = proceeding.filter((plan): plan is WriteDraftPlan => plan.action === "write")
+  let afterGrid: LiveGrid | null = null
   if (writePlans.length > 0 && layout) {
     let after: LiveGrid | null = null
     try {
@@ -539,6 +595,7 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string):
     }
 
     if (after) {
+      afterGrid = after
       const verified = verifyWrites(after, writePlans, layout)
       const shifted: WriteDraftPlan[] = []
       for (const [index, outcome] of verified.entries()) {
@@ -593,6 +650,9 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string):
     const attempt = attempts.get(draftId)
     const writtenAt = new Date().toISOString()
     try {
+      // 같은 (딜, 월)의 앞 정정이 시트에 쓴 것이면 먼저 "대체됨"으로 상쇄한다(장부 유일성 — 값은 이미 시트 칸에 있다).
+      const previous = supersedes.get(draftId)
+      if (previous?.length) await supersedeSheetWrittenEntries(draftId, previous, actor)
       const applied = await applyBranchSalesLedgerDraftIfUnchanged(draftId, actor, byId.get(draftId)!.updatedAt)
       if (!applied) {
         // 동시에 들어온 다른 반영 요청이 그사이 장부에 적었다(F-20) — 장부 기록 실패가 아니다. 시트는 이미 의도한 값이다.
@@ -640,5 +700,42 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string):
     }
   }
 
+  // 미러 즉시 갱신(P1-7) — 시트에 반영된 행을 되읽은 그리드(쓴 것은 after, 이미 쓰였거나 바꿀 것 없으면 live)에서 동기화와
+  // 같은 파서로 읽어 branch_rev_deals 그 행을 바꾼다. 실패는 경고만(시트·장부는 이미 맞다 — 다음 동기화가 맞춘다).
+  const readBack = afterGrid ?? live
+  for (const plan of proceeding) {
+    const result = results.get(plan.draftId)
+    if (!result?.ok) continue
+    const draft = byId.get(plan.draftId)!
+    const rowId = plan.action === "noop" ? snapshotRowId(draft.sourceSnapshot) : plan.rowId
+    if (!rowId) continue
+    const grid = plan.action === "write" ? readBack : live
+    const deal = await refreshMirrorRow(grid, rowId, draft.sourceDealId ?? null, today)
+    if (deal) results.set(plan.draftId, { ...result, deal })
+  }
+
   return drafts.map((draft) => results.get(draft.id) as ApplyItemResult)
+}
+
+/**
+ * 되읽은 그리드의 그 행(Row ID)을 동기화 파서(parsers/rev.ts parseRevWithStats)로 읽어 미러 한 행을 바꾸고, 파이프라인
+ * 행 모양(GET /api/admin/branch/pipeline rows 한 행)으로 돌려준다. id 는 화면이 들고 있는 딜 id(초안 sourceDealId —
+ * 액티브 임포트 모드면 branch_rev_lines.id)로 맞춘다. 못 하면 null.
+ */
+async function refreshMirrorRow(
+  grid: LiveGrid,
+  rowId: string,
+  displayId: string | null,
+  today: string,
+): Promise<BranchPipelineRevenueRow | null> {
+  const parsedRow = parsedSheetRowById(grid, rowId, today)
+  if (!parsedRow) return null
+  try {
+    const deal = await updateBranchRevDealFromSheetRow({ rowId, fallbackDealId: displayId }, parsedRow)
+    if (!deal) return null
+    return pipelineRowForDeal(deal, displayId)
+  } catch (e) {
+    console.warn(LOG_LABEL, "미러 행 갱신 실패 — 다음 동기화가 맞춘다", rowId, e)
+    return null
+  }
 }
