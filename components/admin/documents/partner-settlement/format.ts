@@ -4,7 +4,7 @@ import type { DealStatus, ReceiptKind, Route } from "@/lib/partner-settlement"
 
 export type Tone = "danger" | "warn" | "info" | "muted" | "ok"
 
-const MINUS = "−"
+export const MINUS = "−"
 
 export const won = (n: number) => {
   const v = Math.round(n)

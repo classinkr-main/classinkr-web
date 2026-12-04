@@ -34,6 +34,17 @@ export interface Deal {
   status: DealStatus
   /** 한 줄 판정 */
   note: string
+  /** 정산 묶음 이름표 (예: "8~10월") — 최근 스냅샷부터 들어온다 */
+  period?: string
+  /** 정렬용 날짜(ISO) */
+  date?: string
+  /** 품목 설명 */
+  items?: string
+  /** 공급가 중 하드웨어 · 소프트웨어 몫 */
+  hw?: number
+  sw?: number
+  /** NEO 에만 입금으로 적혀 있는 건 */
+  neoHint?: boolean
 }
 
 /** NEO 回款 1건. collected = NEO 의 수금일 */
@@ -46,10 +57,17 @@ export interface NeoClaim {
   /** 같은 날 들어온 입금(묶음 이체). 없으면 null */
   receipt: string | null
   receiptLabel: string | null
+  deal?: string | null
+  /** NEO 등록일 */
+  date?: string
+  receiptAmount?: number | null
 }
 
 export interface Receipt {
   id: string
+  /** 정렬용 날짜(ISO). approx 가 true 면 일자는 어림값이다 */
+  date?: string
+  approx?: boolean
   dateLabel: string
   kind: ReceiptKind
   amount: number
@@ -80,6 +98,12 @@ export interface MonthRow {
   /** "8월" 형태 */
   month: string
   endBalance: number
+  /** 그 달 청구 합계와 건수, 받은 돈 경로별 합계 — 최근 스냅샷부터 들어온다. 없으면 buildMonthFlows 가 계정 원장에서 센다 */
+  charges?: number
+  chargeCount?: number
+  transfer?: number
+  card?: number
+  ledger?: number
 }
 
 export interface Issue {
@@ -130,11 +154,20 @@ export interface Totals {
   low: number
   /** balance + outflow (쿼드로 보낸 돈이 '더 받은 돈' 반환이면) */
   high: number
+  /** 아래는 최근 스냅샷부터 들어온다 — 보드는 읽지 않고 대조용으로만 남긴다 */
+  paid?: number
+  bankMatchedAmount?: number
+  cardCredit?: number
+  transferCredit?: number
+  neoSameTransfer?: number
+  routes?: Partial<Record<Route, number>>
 }
 
 export interface PartnerSettlementSnapshot {
   generatedAt: string
   partner: string
+  /** 매출장부 위안 → 원 환산 기준 */
+  krwPerCny?: number
   /** 정산 방식 예시 (가격표의 대표 1세트) */
   rule: { item: string; market: number; supply: number; margin: number }
   sources: Array<{ key: string; name: string; detail: string }>
@@ -211,4 +244,64 @@ export function summarizePartnerSettlement(snapshot: PartnerSettlementSnapshot):
     balance: totals.balance,
     generatedAt: snapshot.generatedAt,
   }
+}
+
+export type FlowKind = StatementEntry["type"]
+export const RECEIPT_KINDS: readonly ReceiptKind[] = ["transfer", "card", "ledger"]
+
+/** 잔액 흐름 그래프의 한 달 — 지난달 말 잔액에서 청구만큼 올라가고 받은 만큼 내려간다. */
+export interface MonthFlow {
+  month: string
+  /** 달 시작 잔액 = 지난달 말 잔액 (첫 달은 0) */
+  startBalance: number
+  charges: number
+  chargeCount: number
+  transfer: number
+  card: number
+  ledger: number
+  endBalance: number
+  /** 그 달의 계정 원장 줄 (툴팁용) */
+  entries: Record<FlowKind, StatementEntry[]>
+}
+
+const monthLabelOf = (iso: string) => `${Number(iso.slice(5, 7))}월`
+
+/**
+ * 달마다 청구 · 받은 돈(경로별) · 월말 잔액을 묶는다.
+ * 금액은 스냅샷의 달 줄에 있으면 그 값을 쓰고, 없으면(옛 스냅샷) 계정 원장에서 더한다.
+ * 정산 기간 밖 날짜의 원장 줄은 가까운 앞 달에 붙인다 — 첫 달보다 이르면 첫 달
+ * (예: 7/30 에 먼저 들어온 입금은 8월 받은 돈으로 센다. 스냅샷의 달 합계도 그렇게 센다).
+ */
+export function buildMonthFlows(snapshot: Pick<PartnerSettlementSnapshot, "months" | "statement">): MonthFlow[] {
+  const flows: MonthFlow[] = snapshot.months.map((m, i) => ({
+    month: m.month,
+    startBalance: i === 0 ? 0 : snapshot.months[i - 1].endBalance,
+    charges: 0,
+    chargeCount: 0,
+    transfer: 0,
+    card: 0,
+    ledger: 0,
+    endBalance: m.endBalance,
+    entries: { charge: [], transfer: [], card: [], ledger: [] },
+  }))
+  if (!flows.length) return flows
+
+  let at = 0
+  for (const entry of snapshot.statement) {
+    const found = flows.findIndex((f) => f.month === monthLabelOf(entry.date))
+    if (found >= 0) at = found
+    flows[at].entries[entry.type]?.push(entry)
+  }
+
+  flows.forEach((flow, i) => {
+    const row = snapshot.months[i]
+    const sumOf = (kind: FlowKind) => flow.entries[kind].reduce((a, e) => a + Math.abs(e.amount), 0)
+    const pick = (given: number | undefined, kind: FlowKind) => (isFiniteNumber(given) ? (given as number) : sumOf(kind))
+    flow.charges = pick(row.charges, "charge")
+    flow.chargeCount = isFiniteNumber(row.chargeCount) ? (row.chargeCount as number) : flow.entries.charge.length
+    flow.transfer = pick(row.transfer, "transfer")
+    flow.card = pick(row.card, "card")
+    flow.ledger = pick(row.ledger, "ledger")
+  })
+  return flows
 }
