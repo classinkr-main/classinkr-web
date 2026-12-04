@@ -112,6 +112,13 @@ interface LedgerOverlaySources {
   months?: readonly string[]
   /** 이 팀의 항목만 얹는다. 없거나 "ALL"이면 전부. */
   team?: string | null
+  /**
+   * 양방향 싱크(시트 쓰기 모드 켜짐, 2026-12-04 P1-8) — 값은 시트 칸에만 있다. 장부 항목·적용 초안을 시트 값 위에 얹지 않는다.
+   * 예외는 시트에 쓰고 확인한(sheetWrites status written) 정정(edit-row)뿐이다 — 그 행을 읽는 쪽(액티브 임포트·옛 미러)이
+   * 아직 그 쓰기를 못 본 동안(흡수 전)만 그 (행, 달)을 시트에 쓴 값으로 바꿔 보인다. 더하지 않고 바꾸므로 두 번 세지 않는다.
+   * 신규(new-row)·시트에 안 쓴 정정·꺼짐 때 남은 항목은 세지 않는다. 생략·false 면 지금 동작(D1).
+   */
+  valueLivesInSheet?: boolean
 }
 
 export interface LedgerOverlayInput extends LedgerOverlaySources {
@@ -294,6 +301,24 @@ export function sheetAbsorbedDraftIds(
     if (isSheetWriteAbsorbed(sw, cutoff)) ids.add(draftId)
   }
   return ids
+}
+
+/**
+ * 시트에 쓰고 확인한 정정인가(양방향 싱크 valueLivesInSheet) — edit-row 이고 그 초안의 최신 시트 쓰기 시도가 written.
+ * 이 정정만 시트 값 위에서 (행, 달)을 바꿔 보일 수 있다(값이 시트 칸에 있는 것이 확인됐다).
+ */
+export function isSheetWrittenCorrection(
+  row: { draftId?: string; draftKind?: DraftKind },
+  sheetWrites: Readonly<Record<string, LedgerOverlaySheetWrite>>,
+): boolean {
+  return row.draftKind === "edit-row" && Boolean(row.draftId) && sheetWrites[row.draftId as string]?.status === "written"
+}
+
+/** 바로 저장 표지(metadata.saveMode === "direct") — components/admin/branch/ledger/direct-save.ts DIRECT_SAVE_MODE 와 같은 글자. */
+export const DIRECT_SAVE_MODE = "direct"
+
+export function isDirectSaved(metadata: Record<string, unknown> | null | undefined): boolean {
+  return metadata?.saveMode === DIRECT_SAVE_MODE
 }
 
 /** 적용 초안 오버레이에서 미러가 이미 읽은 시트 쓰기 초안을 뺀다(draftId 없는 행은 그대로). */
@@ -504,6 +529,10 @@ function planLedgerOverlay(sheetRows: LedgerRevenueRow[], sources: LedgerOverlay
     ? fallbackCandidates
     : [...entryCandidates, ...fallbackCandidates.filter((candidate) => !candidate.row.draftId || !entryDraftIds.has(candidate.row.draftId))]
   ).filter((candidate) => !candidate.row.draftId || !absorbedDraftIds.has(candidate.row.draftId))
+    .filter((candidate) => !sources.valueLivesInSheet || isSheetWrittenCorrection(candidate.row, sources.sheetWrites ?? {}))
+    // 바로 저장(metadata.saveMode "direct") 초안·항목은 값이 이미 시트 칸에 있다 — 쓰기 모드와 상관없이 얹지 않는다(화면은 받은
+    // 미러 행으로 바꿔 끼운다). 감사 기록일 뿐이다.
+    .filter((candidate) => !isDirectSaved(candidate.row.draftMetadata))
   const candidateByRowId = new Map(appliedCandidates.map((candidate) => [candidate.row.id, candidate]))
 
   // 반영값·초안이 만들 때 본 시트 Row ID(시트 쓰기 baseline) — 원본 행을 찾는 1순위 키. 초안 → 항목 순(항목이 이긴다).

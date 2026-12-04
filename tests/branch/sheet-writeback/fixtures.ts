@@ -114,6 +114,97 @@ export function cloneGrid(grid: LiveGrid): LiveGrid {
   return JSON.parse(JSON.stringify(grid)) as LiveGrid
 }
 
+// ── v2('2. 매출', 2026-12-04) — 12월부터 주차 칸마다 ✓ 칸이 붙고(w1, ✓, w2, ✓ …), 마지막 ✓ 가 CY, Row ID 가 CZ. ──
+
+export const V2_META_HEADERS = [
+  "Account", "Branch", "Manager", "Team", "Location", "Scale", "Importance", "Status", "Type", "Product",
+  "First Payment", "Remark", "Sum",
+]
+export const V2_ROW_ID_COL = 103 // CZ
+
+export function buildHeaderV2(opts: { rowId?: boolean } = {}): Array<string | number | null> {
+  const header: Array<string | number | null> = [...V2_META_HEADERS]
+  for (const month of MONTHS) {
+    header.push(String(month))
+    const weeks = month === 2 ? 4 : 5
+    const checkbox = month === 12 || month <= 3
+    for (let week = 1; week <= weeks; week += 1) {
+      header.push(`w${week}`)
+      if (checkbox) header.push("✓")
+    }
+  }
+  if (opts.rowId !== false) header.push("Row ID")
+  return header
+}
+
+export function blocksV2(): Array<BlockSpec & { checkboxCols: number[] }> {
+  const header = buildHeaderV2()
+  const out: Array<BlockSpec & { checkboxCols: number[] }> = []
+  for (let col = 13; col < header.length; col += 1) {
+    const text = String(header[col] ?? "")
+    if (/^\d+$/.test(text)) {
+      const month = Number(text)
+      const year = month >= 4 ? REF_FY : REF_FY + 1
+      out.push({ ym: `${year}-${String(month).padStart(2, "0")}`, totalCol: col, weekCols: [], checkboxCols: [] })
+    } else if (/^w\d$/.test(text)) out[out.length - 1].weekCols.push(col)
+    else if (text === "✓") out[out.length - 1].checkboxCols.push(col)
+  }
+  return out
+}
+
+export function blockV2(ym: string) {
+  const found = blocksV2().find((candidate) => candidate.ym === ym)
+  if (!found) throw new Error(`no v2 block ${ym}`)
+  return found
+}
+
+export interface RowSpecV2 extends RowSpec {
+  manager?: string
+  /** A~L 속성 칸 글자(0-based 열 → 글자) */
+  attrs?: Record<number, string>
+}
+
+export function buildRowV2(spec: RowSpecV2, rowIndex: number): LiveCell[] {
+  const row1 = rowIndex + 1
+  const row: LiveCell[] = Array.from({ length: V2_ROW_ID_COL + 1 }, () => cell({}))
+  row[0] = cell({ text: spec.customer, fg: BROWN })
+  if (spec.manager) row[2] = cell({ text: spec.manager })
+  for (const [col, text] of Object.entries(spec.attrs ?? {})) row[Number(col)] = cell({ text })
+  row[7] = cell({ text: "진행", formula: `=IF(M${row1}>0,"진행","")` })
+  for (const monthBlock of blocksV2()) {
+    const weeks = spec.months?.[monthBlock.ym] ?? []
+    let sum = 0
+    for (const [index, col] of monthBlock.weekCols.entries()) {
+      const week = weeks[index]
+      if (!week) continue
+      const value = week.v ?? null
+      if (value != null) sum += value
+      row[col] = cell({ value, fg: week.fg ?? null, formula: week.formula ?? null, text: week.text ?? (value != null ? `¥${value}` : null) })
+    }
+    for (const col of monthBlock.checkboxCols) row[col] = cell({ text: "FALSE" })
+    const override = spec.totalFormula?.[monthBlock.ym]
+    const formula = override === undefined
+      ? `=${monthBlock.weekCols.map((col) => `${colToA1(col)}${row1}`).join("+")}`
+      : override
+    row[monthBlock.totalCol] = cell({ value: sum, formula, text: `¥${sum}` })
+  }
+  row[12] = cell({ value: 0, formula: `=SUM(N${row1}:CY${row1})`, text: "¥0" })
+  if (spec.rowId) row[V2_ROW_ID_COL] = cell({ text: spec.rowId })
+  return row
+}
+
+export function buildGridV2(rows: RowSpecV2[], opts: { rowIdHeader?: boolean; title?: string; sheetId?: number } = {}): LiveGrid {
+  const header = buildHeaderV2({ rowId: opts.rowIdHeader !== false })
+  const headerRow = header.map((value) => cell({ text: value == null ? null : String(value) }))
+  const totalRow = header.map(() => cell({}))
+  return {
+    title: opts.title ?? "2. 매출",
+    sheetId: opts.sheetId ?? 957802439,
+    header,
+    rows: [totalRow, headerRow, ...rows.map((spec, index) => buildRowV2(spec, index + 2))],
+  }
+}
+
 export const ROW_A = "r_0123456789ab"
 export const ROW_B = "r_abcdefghjkmn"
 export const ROW_C = "r_pqrstvwxyz01"

@@ -1,4 +1,4 @@
-// '2. REV' 행 ID 일괄 부여(scripts/assign-rev-row-ids.ts)의 순수 계획·허용 목록·사후 검증.
+// 매출 탭('2. 매출', 옛 '2. REV', gid 957802439) 행 ID 일괄 부여(scripts/assign-rev-row-ids.ts)의 순수 계획·허용 목록·사후 검증.
 //
 // 이 파일은 시트를 부르지 않는다 — 읽은 응답을 받아 "무엇을 보낼지"를 정하고, 보내기 직전 요청이
 // 허용 목록 안인지, 보낸 뒤 다시 읽은 시트가 기대와 같은지를 판정만 한다. 테스트는
@@ -13,10 +13,21 @@
 //   4) 고객(A)이 있는 행 중 Row ID 칸이 빈 행에만 새 ID(generateRowId)를 stringValue 로 쓴다.
 //      형식 오류·중복은 보고만 하고 고치지 않는다 — 있으면 --apply 를 막는다(사람이 시트에서 정리).
 // 쓰는 칸은 Row ID 열 하나뿐이다. 주차·월 합계·속성 칸에 닿는 요청은 assertRowIdRequestsAllowed 가 거절한다.
+//
+// v2('2. 매출', 2026-12-04): 탭은 이름이 아니라 gid(REV_WRITE_TARGET.sheetId)로 찾는다(이름은 출력용). 머리에 ✓ 칸이 섞여도
+// resolveRevLayout 이 받는다. 사람이 마지막 ✓(CY) 다음 CZ 에 숨김 "Row ID" 머리를 먼저 넣는 것이 기본 경로다 — 그러면
+// 스크립트는 열을 붙이지 않고 빈 칸에 ID 만 채운다. 머리가 없으면 "머리 마지막 열 + 1" 이 그리드 끝일 때만 열을 붙인다
+// (v1 은 84열 → CG, v2 는 103열 → CZ). 오른쪽에 빈 열이 남아 있으면 위치를 짐작하지 않고 멈춘다.
 
 import type { sheets_v4 } from "googleapis"
 
-import { REV_ROW_ID_HEADER, REV_WRITE_TARGET } from "../../lib/branch/sheet-writeback/config"
+import {
+  REV_ROW_ID_HEADER,
+  REV_WRITE_READ_LAST_COL,
+  REV_WRITE_READ_MAX_ROWS,
+  REV_WRITE_TARGET,
+} from "../../lib/branch/sheet-writeback/config"
+import { a1Range, isBranchSheetTabMissingError, resolveBranchTab, toSheetTabMetas } from "../../lib/branch/sheet-tabs"
 import { colToA1, isRevLayoutError, resolveRevLayout } from "../../lib/branch/sheet-writeback/layout"
 import { generateRowId, isValidRowId } from "../../lib/branch/sheet-writeback/row-id"
 
@@ -25,11 +36,11 @@ type GridRange = sheets_v4.Schema$GridRange
 type FilterSpec = sheets_v4.Schema$FilterSpec
 type SortSpec = sheets_v4.Schema$SortSpec
 
-/** 지금 시트(A~CF). Row ID 열이 없을 때 이 열 수에서만 맨 끝에 붙인다. */
+/** v1 시트(A~CF) 열 수 — 참고용. Row ID 머리가 없을 때 붙일 자리는 머리 마지막 열 + 1 로 정한다(appendColumnFor). */
 export const REV_ROW_ID_EXPECTED_COLUMNS = 84
-/** 읽기 범위 상한 — 앱(REV_WRITE_READ_RANGE)·동기화(REV_RANGE)와 같은 'A1:CZ1000'. 넘는 행·열은 앱이 못 본다. */
-export const REV_ROW_ID_MAX_ROWS = 1000
-export const REV_ROW_ID_MAX_COLUMNS = 104
+/** 읽기 범위 상한 — 앱 쓰기 다시 읽기(REV_WRITE_READ_RANGE 'A1:DF1000')와 같다. 넘는 행·열은 앱이 못 본다. */
+export const REV_ROW_ID_MAX_ROWS = REV_WRITE_READ_MAX_ROWS
+export const REV_ROW_ID_MAX_COLUMNS = REV_WRITE_READ_LAST_COL + 1
 const HEADER_ROW_INDEX = 1 // 2행
 const FIRST_DATA_ROW_INDEX = 2 // 3행
 const CUSTOMER_COL = 0 // A(Account) — resolveRevLayout 이 A2 머리를 확인한다
@@ -37,7 +48,7 @@ const CUSTOMER_COL = 0 // A(Account) — resolveRevLayout 이 A2 머리를 확�
 export interface RowIdSheetSnapshot {
   spreadsheetId: string
   spreadsheetTitle: string | null
-  /** '2. REV' 탭을 못 찾으면 null */
+  /** 매출 탭(gid)을 못 찾으면 null */
   sheetId: number | null
   title: string | null
   rowCount: number
@@ -102,22 +113,34 @@ export interface RowIdPlan {
 
 /* ── 응답 → 스냅샷 ─────────────────────────────────────────── */
 
-function quoteSheetTitle(title: string): string {
-  return `'${title.replace(/'/g, "''")}'`
-}
-
 /** 메타 응답의 그리드 크기 그대로 읽는다(범위가 그리드를 넘지 않게). 상한은 앱 읽기 범위와 같다. */
-export function gridReadRange(rowCount: number, columnCount: number, tabTitle: string = REV_WRITE_TARGET.tabTitle): string {
+export function gridReadRange(rowCount: number, columnCount: number, tabTitle: string): string {
   const lastCol = Math.max(1, Math.min(columnCount, REV_ROW_ID_MAX_COLUMNS))
   const lastRow = Math.max(1, Math.min(rowCount, REV_ROW_ID_MAX_ROWS))
-  return `${quoteSheetTitle(tabTitle)}!A1:${colToA1(lastCol - 1)}${lastRow}`
+  return a1Range(tabTitle, `A1:${colToA1(lastCol - 1)}${lastRow}`)
 }
 
+/** 매출 탭을 gid 로 찾는다(이름은 바뀔 수 있다 — '2. REV' → '2. 매출'). 판정은 A1 의 sheet-tabs.ts resolveBranchTab(gid 만 — 이름 후보 폴백은 쓰기 대상이 아니다). */
 export function findRevSheet(
   spreadsheet: sheets_v4.Schema$Spreadsheet | null | undefined,
-  tabTitle: string = REV_WRITE_TARGET.tabTitle,
+  sheetId: number = REV_WRITE_TARGET.sheetId,
 ): sheets_v4.Schema$Sheet | null {
-  return spreadsheet?.sheets?.find((sheet) => sheet.properties?.title === tabTitle) ?? null
+  try {
+    const tab = resolveBranchTab(toSheetTabMetas(spreadsheet?.sheets), "rev", { BRANCH_REV_SHEET_GID: String(sheetId) })
+    if (tab.resolvedBy !== "gid") return null
+    return spreadsheet?.sheets?.find((sheet) => sheet.properties?.sheetId === tab.sheetId) ?? null
+  } catch (e) {
+    if (isBranchSheetTabMissingError(e)) return null
+    throw e
+  }
+}
+
+/** 머리 행에서 글자가 있는 마지막 열(0-based). 없으면 -1. */
+export function lastHeaderCol(headerRow: ReadonlyArray<string | null | undefined>): number {
+  for (let col = headerRow.length - 1; col >= 0; col -= 1) {
+    if (trimmed(headerRow[col])) return col
+  }
+  return -1
 }
 
 function cellText(cell: sheets_v4.Schema$CellData | undefined): string | null {
@@ -131,7 +154,7 @@ function cellText(cell: sheets_v4.Schema$CellData | undefined): string | null {
 
 /**
  * meta = spreadsheets.get(그리드 없이: 속성·basicFilter·filterViews), grid = spreadsheets.get(gridReadRange, includeGridData).
- * 두 응답에서 '2. REV' 탭만 골라 한 스냅샷으로 만든다. 탭이 없으면 sheetId·title 이 null 이다.
+ * 두 응답에서 매출 탭(gid)만 골라 한 스냅샷으로 만든다. 탭이 없으면 sheetId·title 이 null 이다.
  */
 export function snapshotFromResponses(
   spreadsheetId: string,
@@ -322,12 +345,12 @@ export function planRowIdAssignment(snapshot: RowIdSheetSnapshot, opts: RowIdPla
   }
   if (!envId) blockers.push("env GOOGLE_BRANCH_DASHBOARD_SHEET_ID 가 비어 있습니다")
   else if (!envMatches) blockers.push("env GOOGLE_BRANCH_DASHBOARD_SHEET_ID 가 허용 목록 id 와 다릅니다")
-  if (snapshot.sheetId == null || snapshot.title !== REV_WRITE_TARGET.tabTitle) {
-    blockers.push(`'${REV_WRITE_TARGET.tabTitle}' 탭을 찾지 못했습니다`)
+  if (snapshot.sheetId == null) {
+    blockers.push(`gid ${REV_WRITE_TARGET.sheetId} 매출 탭을 찾지 못했습니다`)
     return finish()
   }
   if (snapshot.sheetId !== REV_WRITE_TARGET.sheetId) {
-    blockers.push(`'${REV_WRITE_TARGET.tabTitle}' 탭 gid 가 ${snapshot.sheetId} 입니다(허용 목록 ${REV_WRITE_TARGET.sheetId})`)
+    blockers.push(`'${snapshot.title ?? "?"}' 탭 gid 가 ${snapshot.sheetId} 입니다(허용 목록 ${REV_WRITE_TARGET.sheetId})`)
     return finish()
   }
   const sheetId = snapshot.sheetId
@@ -335,7 +358,7 @@ export function planRowIdAssignment(snapshot: RowIdSheetSnapshot, opts: RowIdPla
     blockers.push(`행이 ${snapshot.rowCount}개입니다 — 앱 읽기 범위(${REV_ROW_ID_MAX_ROWS}행) 밖 행은 행 ID 를 확인할 수 없습니다`)
   }
   if (snapshot.columnCount > REV_ROW_ID_MAX_COLUMNS) {
-    blockers.push(`열이 ${snapshot.columnCount}개입니다 — 앱 읽기 범위(CZ) 밖입니다`)
+    blockers.push(`열이 ${snapshot.columnCount}개입니다 — 앱 읽기 범위(${colToA1(REV_ROW_ID_MAX_COLUMNS - 1)}) 밖입니다`)
   }
 
   // 2) 머리 — 앱 쓰기와 같은 판정(resolveRevLayout). Row ID 열은 이 결과만 믿는다.
@@ -346,13 +369,15 @@ export function planRowIdAssignment(snapshot: RowIdSheetSnapshot, opts: RowIdPla
   }
   let rowIdCol = layout.rowIdCol
   if (rowIdCol == null) {
-    if (snapshot.columnCount !== REV_ROW_ID_EXPECTED_COLUMNS) {
+    // 머리 마지막 열(v1 CF · v2 마지막 ✓ CY) 바로 다음이 그리드 끝일 때만 맨 끝에 열을 붙인다.
+    const appendAt = lastHeaderCol(snapshot.rows[HEADER_ROW_INDEX] ?? []) + 1
+    if (appendAt <= 0 || snapshot.columnCount !== appendAt) {
       blockers.push(
-        `Row ID 머리가 없고 열이 ${snapshot.columnCount}개입니다(${REV_ROW_ID_EXPECTED_COLUMNS}개일 때만 맨 끝에 열을 붙입니다) — 사람이 시트 오른쪽 열을 확인해야 합니다`,
+        `Row ID 머리가 없고 열이 ${snapshot.columnCount}개입니다(${appendAt}개일 때만 맨 끝에 열을 붙입니다) — 사람이 시트 오른쪽 열을 확인하거나 ${colToA1(Math.max(appendAt, 0))}2 에 "Row ID" 머리를 먼저 넣습니다`,
       )
       return finish()
     }
-    rowIdCol = REV_ROW_ID_EXPECTED_COLUMNS
+    rowIdCol = appendAt
     plan.appendColumn = true
   }
   plan.rowIdCol = rowIdCol

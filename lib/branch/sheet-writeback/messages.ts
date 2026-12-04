@@ -36,6 +36,11 @@ export const SHEET_WRITE_CODES = [
   "draft_changed",
   "sheet_locked",
   "row_corrected",
+  "confirmed_cell",
+  "confirm_in_sheet",
+  "not_own_row",
+  "attribute_invalid",
+  "attribute_not_writable",
 ] as const
 
 export type SheetWriteCode = (typeof SHEET_WRITE_CODES)[number]
@@ -44,9 +49,9 @@ export const SHEET_WRITE_MESSAGES: Record<SheetWriteCode, string> = {
   written: "시트에 반영됨",
   already_written: "이미 시트에 같은 값이 있어 장부만 기록",
   conflict: "시트가 바뀌었습니다 — 새로고침 뒤 다시 입력해 주세요",
-  past_week: "지난 주차 금액은 시트에서 직접 고쳐 주세요 · 이번 달 지난 주는 확도만 바꿀 수 있습니다",
+  past_week: "지난 달 이전 칸은 시트에서 직접 고쳐 주세요(팀장 확인) · 이번 달은 지난 주도 앱에서 고칠 수 있습니다",
   week_ambiguous: "주차가 여럿인 달 — ⋯에서 주차별로 고쳐 주세요",
-  clear_not_supported: "칸 비우기·달 삭제는 시트에서 직접 해 주세요",
+  clear_not_supported: "달 전체 삭제는 시트에서 직접 해 주세요",
   amount_invalid: "정수 금액만 쓸 수 있습니다",
   no_row_id: "행 ID 없음 — 관리자가 행 ID 스크립트를 다시 돌려야 합니다",
   row_not_found: "시트에서 이 행을 찾지 못했습니다 — 새로고침해 주세요",
@@ -85,6 +90,16 @@ export const SHEET_WRITE_MESSAGES: Record<SheetWriteCode, string> = {
   // 같은 시트 행(Row ID)·월에 이미 활성 정정이 있다 — 동기화마다 바뀌는 딜 id 로는 못 막는 겹침(F-04). 겹쳐 적으면 두 정정이
   // 함께 읽힐 수 있어 반영하지 않는다(시트·장부 그대로).
   row_corrected: "이 시트 행·월에 이미 적용된 장부 정정이 있어 반영하지 않았습니다 — 기존 정정을 되돌린 뒤 다시 입력해 주세요",
+  // 값이 있고 글자가 빨간(확정) 칸에 닿는 쓰기 — 확정은 시트의 ✓ 로만 생기고 풀린다(T-D4). 앱은 그 칸을 잠근다.
+  confirmed_cell: "확정(빨간 글자) 칸은 앱에서 고칠 수 없습니다 — 시트에서 ✓ 를 풀고 고쳐 주세요",
+  // 사용자가 확도로 '확정'을 직접 골랐다 — 앱은 빨강을 쓰지 않는다(사용자 결정 1).
+  confirm_in_sheet: "확정은 시트에서 ✓ 로만 표시합니다 — 앱에서는 고확도(파랑)·예정(검정)만 고를 수 있습니다",
+  // 매니저는 자기 행(시트 Manager 칸)만 고친다(T-D2). 관리자(ADMIN·SUPER_ADMIN)는 전체.
+  not_own_row: "본인 담당 행만 고칠 수 있습니다 — 담당 매니저나 관리자에게 요청해 주세요",
+  // 속성 칸(드롭다운) 값이 시트의 데이터 확인 목록에 없다(P2-2).
+  attribute_invalid: "시트 드롭다운에 없는 값입니다 — 목록에 있는 값을 골라 주세요",
+  // 앱이 고칠 수 없는 칸(Account·Manager·Team·Status·Sum) 또는 시트 머리에서 그 속성 칸을 찾지 못했다.
+  attribute_not_writable: "이 칸은 앱에서 고칠 수 없습니다 — 시트에서 직접 고쳐 주세요",
 }
 
 /**

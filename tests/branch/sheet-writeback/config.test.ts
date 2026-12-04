@@ -8,8 +8,10 @@ import {
   REV_WRITE_MAX_DRAFTS,
   REV_WRITE_READ_RANGE,
   REV_WRITE_TARGET,
+  REV_SHEET_URL,
   REV_WRITE_TIMEOUT_MS,
   resolveSheetWriteMode,
+  revWriteReadRange,
 } from "@/lib/branch/sheet-writeback/config"
 
 describe("resolveSheetWriteMode — 글자 그대로 '1' + 'production' 일 때만 켜짐", () => {
@@ -54,13 +56,15 @@ describe("currentSheetWriteMode — process.env 를 읽는다", () => {
 })
 
 describe("쓰기 대상 상수(실측)", () => {
-  it("'2. REV' 한 탭만 가리킨다", () => {
+  it("매출 탭 한 개(gid 957802439)만 가리킨다 — 탭 이름은 고정하지 않는다(v2 '2. 매출')", () => {
     expect(REV_WRITE_TARGET).toEqual({
       spreadsheetId: "1vBYyKc_pd5Kb2xyhDWG8lWMAd7fGsRcBoF_wK1wUc7Q",
-      tabTitle: "2. REV",
       sheetId: 957802439,
     })
-    expect(REV_WRITE_READ_RANGE).toBe("'2. REV'!A1:CZ1000")
+    expect(REV_WRITE_READ_RANGE).toBe("A1:DF1000")
+    expect(revWriteReadRange("2. 매출")).toBe("'2. 매출'!A1:DF1000")
+    expect(revWriteReadRange("Bob's")).toBe("'Bob''s'!A1:DF1000")
+    expect(REV_SHEET_URL).toBe("https://docs.google.com/spreadsheets/d/1vBYyKc_pd5Kb2xyhDWG8lWMAd7fGsRcBoF_wK1wUc7Q/edit#gid=957802439")
   })
 
   it("한 번 50건·호출당 8초 — 읽기+쓰기+되돌리기가 라우트 maxDuration 60 안에 든다", () => {
