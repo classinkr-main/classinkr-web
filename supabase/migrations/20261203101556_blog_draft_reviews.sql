@@ -1,8 +1,9 @@
 begin;
+set local lock_timeout = '4s';
 
 create table if not exists public.blog_draft_reviews (
   id uuid primary key,
-  post_id uuid not null references public.blog_posts(id) on delete cascade,
+  post_id uuid not null references public.blog_post_records(id) on delete cascade,
   author_name text not null,
   author_user_id uuid,
   comment text not null check (length(comment) <= 2000),
@@ -33,7 +34,7 @@ create or replace function public.guard_blog_draft_review() returns trigger lang
 declare
   markdown text;
 begin
-  select coalesce(content_markdown, '') into markdown from public.blog_posts
+  select coalesce(content_markdown, '') into markdown from public.blog_post_records
     where id = new.post_id and status in ('DRAFT', 'IN_REVIEW') and deleted_at is null for share;
   if not found then
     raise exception 'Draft unavailable' using errcode = 'BR001';
@@ -53,4 +54,5 @@ drop trigger if exists blog_draft_reviews_guard on public.blog_draft_reviews;
 create trigger blog_draft_reviews_guard before insert or update on public.blog_draft_reviews
   for each row execute function public.guard_blog_draft_review();
 
+notify pgrst, 'reload schema';
 commit;

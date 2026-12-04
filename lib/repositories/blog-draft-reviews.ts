@@ -5,7 +5,7 @@ import type { BlogDraftReview, NewDraftReview } from "@/lib/blog-draft-review"
 const fields = "id,author_name,comment,suggestion,quote,from_pos,to_pos,source_hash,created_at,resolved_at,resolved_by"
 
 export async function listBlogDraftReviews(postId: string) {
-  const { data, error } = await createSupabaseAdminClient().from("blog_posts")
+  const { data, error } = await createSupabaseAdminClient().from("blog_post_records")
     .select(`id,blog_draft_reviews(${fields})`).eq("id", postId).is("deleted_at", null)
     .in("status", ["DRAFT", "IN_REVIEW"])
     .order("created_at", { referencedTable: "blog_draft_reviews", ascending: false }).maybeSingle()
@@ -25,17 +25,17 @@ export async function addBlogDraftReview(postId: string, review: NewDraftReview,
   if (error.code === "23505") {
     // An earlier identical request may already have committed before its response reached the reviewer.
     const { data: existing, error: lookupError } = await client.from("blog_draft_reviews")
-      .select(`${fields},author_user_id,blog_posts!inner(status,deleted_at)`)
-      .eq("post_id", postId).eq("id", id).is("blog_posts.deleted_at", null)
-      .in("blog_posts.status", ["DRAFT", "IN_REVIEW"]).maybeSingle()
+      .select(`${fields},author_user_id,post:blog_post_records!inner(status,deleted_at)`)
+      .eq("post_id", postId).eq("id", id).is("post.deleted_at", null)
+      .in("post.status", ["DRAFT", "IN_REVIEW"]).maybeSingle()
     if (lookupError) throw lookupError
     if (existing && existing.author_user_id === (userId ?? null) && existing.author_name === name &&
         existing.comment === comment && existing.suggestion === suggestion && existing.quote === (anchor?.quote ?? "") &&
         existing.from_pos === (anchor?.from_pos ?? null) && existing.to_pos === (anchor?.to_pos ?? null) &&
         existing.source_hash === (anchor?.source_hash ?? null)) {
-      const { author_user_id, blog_posts, ...note } = existing
+      const { author_user_id, post, ...note } = existing
       void author_user_id
-      void blog_posts
+      void post
       return note as BlogDraftReview
     }
   }

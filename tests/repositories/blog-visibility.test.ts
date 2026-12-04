@@ -38,6 +38,7 @@ describe("블로그 공개 범위 조회", () => {
     expect(clients.public).toHaveBeenCalledTimes(4)
     expect(clients.admin).not.toHaveBeenCalled()
     for (const { url } of requests) {
+      expect(url.pathname).toBe("/rest/v1/blog_posts")
       expect(url.searchParams.get("status")).toMatch(/PUBLISHED/)
       expect(url.searchParams.get("deleted_at")).toBe("is.null")
       expect(url.searchParams.get("or")).toMatch(/published_at.lte/)
@@ -50,6 +51,7 @@ describe("블로그 공개 범위 조회", () => {
     respond = () => [{ ...row, visibility: "unlisted", share_token: token }]
     expect(await getUnlistedBlogPostByToken(token)).toMatchObject({ slug: row.slug })
     expect(await getManagerBlogPostBySlug(row.slug)).toBeNull()
+    expect(requests.every(r => r.url.pathname === "/rest/v1/blog_post_records")).toBe(true)
     const [unlisted, managers] = requests.map(r => r.url.searchParams)
     expect(unlisted.get("share_token")).toBe(`eq.${token}`)
     expect(unlisted.get("visibility")).toBe("eq.unlisted")
@@ -70,6 +72,7 @@ describe("블로그 공개 범위 조회", () => {
     expect(JSON.stringify(list)).not.toContain(token)
     expect(requests[0].url.searchParams.get("select")).not.toContain("share_token")
     expect(requests[0].url.searchParams.get("visibility")).toBe("eq.public")
+    expect(requests.map(r => r.url.pathname)).toEqual(["/rest/v1/blog_posts", "/rest/v1/blog_post_records"])
     expect(adminList[1].shareToken).toBe(token)
   })
 

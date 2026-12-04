@@ -144,7 +144,7 @@ async function readAdminBlogRows(
   const supabase = createSupabaseAdminClient();
   const columns = view === "overview" ? OVERVIEW_COLUMNS : LIST_COLUMNS;
   function query(selection: string, scopeFilter: boolean) {
-    let rows = supabase.from("blog_posts").select(selection);
+    let rows = supabase.from(includeRestricted ? "blog_post_records" : "blog_posts").select(selection);
     if (scopeFilter) rows = rows.eq("visibility", "public");
     if (view === "trash") return rows.not("deleted_at", "is", null).order("deleted_at", { ascending: false });
     rows = rows.is("deleted_at", null);
@@ -285,7 +285,7 @@ async function readPublishedPost({
   const client = visibility === "public" ? createSupabasePublicReadClient() : createSupabaseAdminClient();
   const timeout = createBlogQueryTimeout();
   try {
-    let query = client.from("blog_posts").select("*");
+    let query = client.from(visibility === "public" ? "blog_posts" : "blog_post_records").select("*");
     if (visibility !== "public") query = query.eq("visibility", visibility);
     const { data, error } = await query
       .eq(visibility === "unlisted" ? "share_token" : "slug", key)
@@ -323,7 +323,7 @@ export async function getPostById(id: number | string, includeRestricted = false
   if (!uuid) return null;
 
   const { data, error } = await supabase
-    .from("blog_posts")
+    .from(includeRestricted ? "blog_post_records" : "blog_posts")
     .select("*")
     .eq("id", uuid)
     .single();
@@ -342,7 +342,7 @@ export async function createPost(data: Partial<BlogPostInput>): Promise<BlogPost
   await assertBlogSlugAvailable(supabase, insert.slug);
 
   const { data: row, error } = await supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .insert(insert)
     .select()
     .single();
@@ -412,7 +412,7 @@ export async function updatePost(
   }
 
   let query = supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .update(update)
     .match(includeRestricted ? { id: targetUuid } : { id: targetUuid, visibility: "public" });
   if (expectedUpdatedAt !== undefined) {
@@ -435,7 +435,7 @@ export async function trashPost(id: number, uuid?: string, includeRestricted = f
   if (!targetUuid) return false;
 
   const { data: row, error } = await supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .update({ deleted_at: new Date().toISOString() })
     .match(includeRestricted ? { id: targetUuid } : { id: targetUuid, visibility: "public" })
     .select("id").maybeSingle();
@@ -451,7 +451,7 @@ export async function restorePost(id: number, uuid?: string, includeRestricted =
   if (!targetUuid) return null;
 
   const { data: row, error } = await supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .update({ deleted_at: null })
     .match(includeRestricted ? { id: targetUuid } : { id: targetUuid, visibility: "public" })
     .select()
@@ -473,7 +473,7 @@ export async function permanentDeletePost(id: number, uuid?: string, includeRest
   if (!targetUuid) return false;
 
   const { data: row, error } = await supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .delete()
     .match(includeRestricted ? { id: targetUuid } : { id: targetUuid, visibility: "public" })
     .select("id").maybeSingle();
@@ -584,7 +584,7 @@ async function resolveRelatedUuids(
 ): Promise<string[]> {
   if (!legacyIds || legacyIds.length === 0) return [];
   const { data, error } = await supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .select("id")
     .is("deleted_at", null);
   if (error || !data) return [];
@@ -647,7 +647,7 @@ async function assertBlogSlugAvailable(
   slug: string,
   exceptId?: string
 ): Promise<void> {
-  let query = supabase.from("blog_posts").select("id").eq("slug", slug).limit(1);
+  let query = supabase.from("blog_post_records").select("id").eq("slug", slug).limit(1);
   if (exceptId) query = query.neq("id", exceptId);
 
   const { data, error } = await query;
@@ -666,7 +666,7 @@ async function findUuidByLegacyId(
   if (!Number.isFinite(legacyId)) return null;
   // legacy number id = hashUuidToNumber(uuid) — id 컬럼만 받아 해시 매칭 (전체 글 로드 불필요)
   const { data, error } = await supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .select("id")
     .is("deleted_at", null);
   if (error || !data) return null;

@@ -867,13 +867,20 @@ export type NewsletterSubscriberUpdate = Partial<
 
 export interface Database {
   public: {
+    Views: {
+      blog_posts: {
+        Row: BlogPost;
+        Insert: BlogPostInsert;
+        Update: BlogPostUpdate;
+      };
+    };
     Tables: {
       admin_profiles: {
         Row: AdminProfile;
         Insert: AdminProfileInsert;
         Update: AdminProfileUpdate;
       };
-      blog_posts: {
+      blog_post_records: {
         Row: BlogPost;
         Insert: BlogPostInsert;
         Update: BlogPostUpdate;
