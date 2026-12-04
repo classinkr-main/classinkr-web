@@ -6,8 +6,11 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 
 // "dsh"·"dsh+hw" — 시트 고정(lib/branch/rev-sheet-lock.ts) 뒤 REV 대신 DSH·KPI 만 읽은 런(lib/branch/sync/sync-parts.ts).
 // source 칸은 CHECK 제약 없는 text 라 스키마 변경이 없다. REV 를 읽은 런만 "all"·"rev" 다.
-export type SyncSource = "rev" | "hw" | "all" | "insights" | "dsh" | "dsh+hw"
-export type SyncTrigger = "cron" | "manual"
+// "unchanged" — 바뀐 시트가 없어 아무것도 읽지 않은 런(status success, lib/branch/sync/change-detection.ts). 연속 실패
+// 판정은 성공으로, 변경 감지 · 이중 집계 기준 시각(source all · rev)은 읽은 런이 아니므로 기준에서 뺀다.
+export type SyncSource = "rev" | "hw" | "all" | "insights" | "dsh" | "dsh+hw" | "unchanged"
+// "push" — 시트 편집 알림 웹훅(app/api/webhook/branch-sheet-edit). trigger 칸도 CHECK 제약 없는 text 다.
+export type SyncTrigger = "cron" | "manual" | "push"
 export type SyncStatus = "running" | "success" | "failed"
 
 /** branch_sync_runs.runtime(20261028_branch_sync_runs_runtime.sql) — 이 런을 쓴 환경·배포·커밋·리전. */
@@ -55,7 +58,11 @@ export async function startSyncRun(source: SyncSource, trigger: SyncTrigger, run
   revalidateTag(BRANCH_SYNC_RUNS_CACHE_TAG, "max")
   return result.data.id
 }
-export async function finishSyncRun(id: string, patch: { status: SyncStatus; rows_affected?: number; error?: string }): Promise<void> {
+// source 는 시작 때 계획한 부분과 실제로 읽은 부분이 다를 때만 넘긴다(변경 감지로 일부 · 전부를 건너뛴 런).
+export async function finishSyncRun(
+  id: string,
+  patch: { status: SyncStatus; rows_affected?: number; error?: string; source?: SyncSource },
+): Promise<void> {
   const sb = createSupabaseAdminClient()
   const { error } = await sb.from("branch_sync_runs").update({ ...patch, finished_at: new Date().toISOString() }).eq("id", id)
   if (error) throw error
