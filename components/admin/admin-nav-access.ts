@@ -540,15 +540,28 @@ export function resolveNavAccess(
  * 자리를 옮기거나 내 목록에서 숨길(hidden) 뿐이다. role 은 정규화해서 넘긴다(레거시 소문자·대문자
  * 혼재 대비).
  */
-export function resolveAdminNavAccess(ctx: NavAccessContext): ResolvedNavAccess {
+export function resolveAdminNavAccess(
+  ctx: NavAccessContext,
+  items: readonly AdminNavItem[] = ADMIN_NAV
+): ResolvedNavAccess {
   return resolveNavAccess(
     {
       role: normalizeAdminRole(ctx.role),
       preset: ctx.preset ?? null,
       overrides: normalizeNavOverrides(ctx.overrides),
     },
-    ADMIN_NAV
+    items
   )
+}
+
+export const ADMIN_SIDEBAR_FOOTER_ITEMS = ADMIN_NAV.filter(
+  ({ href }) => href === "/admin/settings" || href === "/admin/requests"
+)
+
+const ADMIN_SIDEBAR_SCROLL_ITEMS = ADMIN_NAV.filter((item) => !ADMIN_SIDEBAR_FOOTER_ITEMS.includes(item))
+
+export function resolveAdminSidebarAccess(ctx: NavAccessContext): ResolvedNavAccess {
+  return resolveAdminNavAccess(ctx, ADMIN_SIDEBAR_SCROLL_ITEMS)
 }
 
 /**

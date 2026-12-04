@@ -49,7 +49,8 @@ import {
   getAccessibleAdminNavItems,
   getVisibleAdminNavItems,
   normalizeNavOverrides,
-  resolveAdminNavAccess,
+  ADMIN_SIDEBAR_FOOTER_ITEMS,
+  resolveAdminSidebarAccess,
   resolveNavPlacement,
   setNavOverride,
   type NavOverrideValue,
@@ -658,7 +659,7 @@ function AdminSidebarContent({ role, name, email, navPreset, navOverrides, onNav
   // 어느 쪽이든 목록 정리일 뿐 접근을 막지 않는다 — 주소로는 모든 화면이 열린다.
   const navAccess = useMemo(
     () =>
-      resolveAdminNavAccess({
+      resolveAdminSidebarAccess({
         role: normalizedRole,
         preset: navPreset,
         overrides: normalizedOverrides,
@@ -670,7 +671,7 @@ function AdminSidebarContent({ role, name, email, navPreset, navOverrides, onNav
   const fullNav = navAccess.fullNav
   // accessibleNav 는 숨긴 항목까지 포함한 전체다(admin-nav-access 불변식) — active 판정의 형제
   // 목록과 모바일 헤더 라벨은 숨긴 화면에 있을 때도 맞아야 하므로 이것을 쓴다.
-  const accessibleNav = useMemo(() => getAccessibleAdminNavItems(navAccess), [navAccess])
+  const accessibleNav = useMemo(() => [...getAccessibleAdminNavItems(navAccess), ...ADMIN_SIDEBAR_FOOTER_ITEMS], [navAccess])
   // visibleNav 는 목록에 실제로 그리는 상시 + 접힘 — 모바일 하단 바로가기·유휴 프리페치 기준.
   const visibleNav = useMemo(() => getVisibleAdminNavItems(navAccess), [navAccess])
   const isNavActive = (href: string) =>
@@ -846,6 +847,55 @@ function AdminSidebarContent({ role, name, email, navPreset, navOverrides, onNav
     return () => window.clearTimeout(timeoutId)
   }, [visibleNav, currentNavItem, prefetchAdminRoute])
 
+  const renderNavLink = (item: AdminNavItem, variant: "mobile" | "desktop") => {
+    const mobile = variant === "mobile"
+    const iconOnly = !mobile && effectiveCollapsed
+    const isActive = isNavActive(item.href)
+    const isWip = item.maturity === "wip"
+
+    return (
+      <Link
+        aria-current={isActive ? "page" : undefined}
+        key={`${variant}-${item.href}`}
+        href={item.href}
+        aria-label={iconOnly ? item.label : undefined}
+        title={iconOnly ? item.label : undefined}
+        onFocus={() => warmAdminTab(item.href)}
+        onMouseEnter={() => scheduleWarmAdminTab(item.href)}
+        onMouseLeave={cancelWarmAdminTab}
+        onPointerDown={() => warmAdminTab(item.href)}
+        onTouchStart={() => warmAdminTab(item.href)}
+        onClick={() => {
+          warmAdminTab(item.href, "click")
+          if (mobile) setMobileMenuOpen(false)
+        }}
+        className={`group flex items-center font-medium transition-colors ${
+          mobile ? "min-h-11 gap-3 rounded-md px-3 text-[14px]" : iconOnly ? "justify-center rounded-lg px-2 py-2.5" : "gap-2.5 rounded-lg px-3 py-2 text-[13px]"
+        } ${
+          isActive
+            ? "bg-[#ECFDF5] text-[#084734]"
+            : isWip
+              ? mobile
+                ? "text-[#1a1a1a]/40 hover:bg-[#f5f5f2] hover:text-[#1a1a1a]/65"
+                : "text-[#1a1a1a]/35 hover:bg-[#f5f5f2] hover:text-[#1a1a1a]/60"
+              : mobile
+                ? "text-[#1a1a1a]/65 hover:bg-[#f5f5f2] hover:text-[#111110]"
+                : "text-[#1a1a1a]/60 hover:bg-[#f5f5f2] hover:text-[#111110]"
+        }`}
+      >
+        <span className={isActive ? "text-[#084734]" : mobile ? "text-[#1a1a1a]/40" : "text-[#1a1a1a]/30"}>
+          <item.icon className="h-4 w-4" />
+        </span>
+        {!iconOnly && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+        {!iconOnly && isWip && !isActive && (
+          <span className="rounded bg-[#f0f0ec] px-1.5 py-0.5 text-[10px] font-normal text-[#1a1a1a]/40">
+            다듬는 중
+          </span>
+        )}
+      </Link>
+    )
+  }
+
   // 상시 목록 — 소제목 없이 범주 묶음 사이에 간격만 둔다(2026-11-09 D안). 묶음은 선언 순서를 지키는
   // 분할이라 항목 순서는 평면 목록과 같다. 모바일 드로어와 데스크톱이 같은 묶음을 쓰고 항목 마크업만 다르다.
   //
@@ -873,54 +923,12 @@ function AdminSidebarContent({ role, name, email, navPreset, navOverrides, onNav
       )
     }
 
-    const renderItem = (item: AdminNavItem) => {
-      const isActive = isNavActive(item.href)
-      const isWip = item.maturity === "wip"
-
-      return (
-        <Link
-          aria-current={isActive ? "page" : undefined}
-          key={`${variant}-${item.href}`}
-          href={item.href}
-          onFocus={() => warmAdminTab(item.href)}
-          onMouseEnter={() => scheduleWarmAdminTab(item.href)}
-          onMouseLeave={cancelWarmAdminTab}
-          onPointerDown={() => warmAdminTab(item.href)}
-          onTouchStart={() => warmAdminTab(item.href)}
-          onClick={() => {
-            warmAdminTab(item.href, "click")
-            if (mobile) setMobileMenuOpen(false)
-          }}
-          className={`group flex items-center font-medium transition-colors ${
-            mobile ? "min-h-11 gap-3 rounded-md px-3 text-[14px]" : "gap-2.5 rounded-lg px-3 py-2 text-[13px]"
-          } ${
-            isActive
-              ? "bg-[#ECFDF5] text-[#084734]"
-              : isWip
-                ? mobile
-                  ? "text-[#1a1a1a]/40 hover:bg-[#f5f5f2] hover:text-[#1a1a1a]/65"
-                  : "text-[#1a1a1a]/35 hover:bg-[#f5f5f2] hover:text-[#1a1a1a]/60"
-                : mobile
-                  ? "text-[#1a1a1a]/65 hover:bg-[#f5f5f2] hover:text-[#111110]"
-                  : "text-[#1a1a1a]/60 hover:bg-[#f5f5f2] hover:text-[#111110]"
-          }`}
-        >
-          <span className={isActive ? "text-[#084734]" : mobile ? "text-[#1a1a1a]/40" : "text-[#1a1a1a]/30"}>
-            <item.icon className="h-4 w-4" />
-          </span>
-          <span className="min-w-0 flex-1 truncate">{item.label}</span>
-          {isWip && !isActive && (
-            <span className="rounded bg-[#f0f0ec] px-1.5 py-0.5 text-[10px] font-normal text-[#1a1a1a]/40">
-              다듬는 중
-            </span>
-          )}
-        </Link>
-      )
-    }
+    const renderItem = (item: AdminNavItem) => renderNavLink(item, variant)
 
     return (
       <div className={`mt-5 border-t border-[#f0f0ec] pt-4 ${mobile ? "space-y-1" : "space-y-0.5"}`}>
         {fullNav ? navAccess.folded.flatMap(({ items }) => items.map(renderItem)) : navAccess.folded.map(({ category, items }) => {
+          if (category === "system") return items.map(renderItem)
           const expanded = isFoldExpanded(category)
 
           return (
@@ -1198,7 +1206,8 @@ function AdminSidebarContent({ role, name, email, navPreset, navOverrides, onNav
             )}
           </nav>
 
-          <div className="border-t border-[#e8e8e4] p-3">
+          <div className="shrink-0 space-y-1 border-t border-[#e8e8e4] p-3">
+            {ADMIN_SIDEBAR_FOOTER_ITEMS.map((item) => renderNavLink(item, "mobile"))}
             <button
               onClick={() => {
                 setMobileMenuOpen(false)
@@ -1413,6 +1422,9 @@ function AdminSidebarContent({ role, name, email, navPreset, navOverrides, onNav
             <SlidersHorizontal className="h-4 w-4 shrink-0" />
           </button>
         ) : null}
+        <div className="space-y-0.5">
+          {ADMIN_SIDEBAR_FOOTER_ITEMS.map((item) => renderNavLink(item, "desktop"))}
+        </div>
         <button
           onClick={handleLogout}
           title={effectiveCollapsed ? "로그아웃" : undefined}

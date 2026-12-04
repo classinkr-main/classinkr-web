@@ -31,7 +31,8 @@ import {
   buildCrmSubnavPreferenceRows,
   buildNavPreferenceRows,
   getSimpleNavPrimaryLabels,
-  resolveAdminNavAccess,
+  ADMIN_SIDEBAR_FOOTER_ITEMS,
+  resolveAdminSidebarAccess,
   resolveAdminLandingHref,
   setCrmSubnavOverride,
   setNavOverride,
@@ -106,16 +107,18 @@ export default function NavPreferenceEditor({
   const reasonId = useId()
   const crmHeadingId = useId()
   const ctx = useMemo<NavAccessContext>(() => ({ role, preset, overrides }), [role, preset, overrides])
-  const rows = useMemo(() => buildNavPreferenceRows(ctx), [ctx])
+  const rows = useMemo(() => buildNavPreferenceRows(ctx).filter(({ item }) => !ADMIN_SIDEBAR_FOOTER_ITEMS.includes(item)), [ctx])
   const crmRows = useMemo(() => buildCrmSubnavPreferenceRows(overrides), [overrides])
-  const preview = useMemo(() => resolveAdminNavAccess(ctx), [ctx])
+  const preview = useMemo(() => resolveAdminSidebarAccess(ctx), [ctx])
   const landingHref = resolveAdminLandingHref(ctx)
 
   const foldedItems = preview.folded.flatMap((group) => group.items)
   const foldedLabel = preview.fullNav ? "하단" : "접힘"
   const foldedSummary = preview.fullNav
     ? foldedItems.map((item) => item.label).join(" · ")
-    : preview.folded.map((group) => `${ADMIN_NAV_CATEGORY_META[group.category].label} ${group.items.length}`).join(" · ")
+    : preview.folded.flatMap(({ category, items }) => category === "system"
+      ? items.map((item) => item.label)
+      : [`${ADMIN_NAV_CATEGORY_META[category].label} ${items.length}`]).join(" · ")
   const crmHiddenRows = crmRows.filter((row) => row.preference === "hidden")
   const exceptionCount =
     rows.filter((row) => row.isException).length + crmRows.filter((row) => row.isException).length
@@ -303,6 +306,9 @@ export default function NavPreferenceEditor({
             {preview.fullNav ? null : "▸ "}{foldedLabel} {foldedItems.length} — {foldedSummary}
           </p>
         ) : null}
+        <p className="text-[11px] text-[#1a1a1a]/50">
+          로그아웃 위 고정 · {ADMIN_SIDEBAR_FOOTER_ITEMS.map((item) => item.label).join(" · ")}
+        </p>
         {preview.hidden.length > 0 ? (
           <p className="text-[11px] text-[#1a1a1a]/50">
             숨김 {preview.hidden.length} — {preview.hidden.map((item) => item.label).join(" · ")}
