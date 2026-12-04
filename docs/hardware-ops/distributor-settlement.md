@@ -169,3 +169,13 @@
   `lib/repositories/partner-settlement-snapshot.ts`, API `app/api/admin/partner-settlement`(`?summary=1` = Overview),
   화면 `components/admin/documents/partner-settlement/`, 마이그레이션
   [20261123_partner_settlement_snapshots.sql](../../supabase/migrations/20261123_partner_settlement_snapshots.sql)
+  - 2026-12-04: 보드를 계정 보드 시안의 뒤 판에 맞췄다. 잔액 흐름은 **월별 다리 그래프**다 — 달마다 지난달 말 잔액에서
+    청구만큼 올라가고 받은 만큼(쿼드 이체 · 고객 카드 · 장부 기준) 내려온다. 달 합계는 스냅샷 `months[]`의
+    `charges · chargeCount · transfer · card · ledger`를 쓰고, 이 칸이 없는 옛 스냅샷은 계정 원장(`statement`)에서 센다
+    (`buildMonthFlows`). 정산 기간 전에 먼저 들어온 입금은 첫 달 받은 돈으로 센다.
+  - 받은 돈 경로 · 상태 타일 · NEO에만 있는 금액 · 쿼드로 보낸 돈은 **건이 있을 때만** 줄을 낸다(통장 대조가 끝나면 사라진다).
+  - 아래 패널의 탭은 주소 `#`에 남는다: `/admin/quotes?tab=receivables#checks`(확인할 것) · `#ledger` · `#receipts` ·
+    `#backlog` · `#prices`. 기본 탭(건별)은 `#` 없이 둔다.
+  - 색은 어드민 팔레트([DESIGN.md](../../DESIGN.md))를 따른다. 시안의 파랑(고객 카드 · 더 받은 돈)은 회색 · 잉크로 옮겼다.
+  - 테스트는 합성 스냅샷(`tests/fixtures/partner-settlement-snapshot.ts`)으로 한다. 실제 정산 스냅샷(고객명 · 금액)은
+    DB에만 두고 저장소에 넣지 않는다.

@@ -1,14 +1,16 @@
 "use client"
 
-import { Component, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react"
+import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react"
 
 import { adminFetchJson } from "@/lib/admin-client"
-import type { Deal, DealStatus, PartnerSettlementSnapshot, StatementEntry } from "@/lib/partner-settlement"
+import type { Deal, DealStatus, PartnerSettlementSnapshot } from "@/lib/partner-settlement"
 
-import { FlowChart, KIND_FILL, peakOf } from "./flow-chart"
-import { KIND_META, STATUS_META, man, mdOf, snapshotTime, won } from "./format"
+import { FlowCard } from "./flow-chart"
+import { STATUS_META, man, mdOf, snapshotTime, won } from "./format"
 import { BacklogPanel, DealsPanel, PricesPanel, ReceiptsPanel } from "./panels"
 import {
+  CARD,
+  CARD_HEAD,
   Chip,
   IssueList,
   OutflowNote,
@@ -24,6 +26,7 @@ import {
 // 견적·문서 › 총판 미수금 위쪽 — 쿼드러닝 계정 잔액 보드(시안 B1 한 화면 보드를 옮긴 것, 2026-11-23).
 // 잔액·흐름·지금 확인할 것을 첫 화면에 두고, 나머지는 아래 패널 하나를 바꿔 본다.
 // 데이터는 정산 대조 스크립트가 올린 스냅샷 한 덩어리다(GET /api/admin/partner-settlement).
+// 2026-12-04: 시안의 뒤 판(월별 다리 그래프 · 범위 막대 · 받은 돈 안내)에 맞추고, 아래 패널 탭을 주소(#checks 등)에 남긴다.
 
 const PARTNER_SETTLEMENT_API = "/api/admin/partner-settlement"
 
@@ -32,8 +35,6 @@ type BoardPayload = { available: boolean; warning: string | null; snapshot: Part
 const WRAP = "mx-auto max-w-7xl px-4 pt-4 sm:px-6 sm:pt-5"
 // 숫자(.num)는 고정폭·tabular. 보드 밖으로 새지 않게 루트에서만 건다.
 const ROOT = `${WRAP} break-keep text-[#111110] [&_.num]:font-mono [&_.num]:tabular-nums [&_.num]:tracking-[-0.01em] [&_h2]:text-balance [&_h3]:text-balance`
-const CARD = "min-w-0 rounded-lg border border-[#e8e8e4] bg-white p-4"
-const CARD_HEAD = "text-[13.5px] font-semibold"
 
 function QuietLine({ children }: { children: ReactNode }) {
   return (
@@ -88,21 +89,72 @@ export default function PartnerSettlementBoard() {
     return <QuietLine>{(payload.available && payload.warning) || "정산 스냅샷이 아직 올라오지 않았습니다."}</QuietLine>
   }
 
+  return <PartnerSettlementBoardView snapshot={payload.snapshot} />
+}
+
+/** 스냅샷을 받아 그리는 보드 본체 — 불러오기는 위 기본 내보내기가 한다. */
+export function PartnerSettlementBoardView({ snapshot }: { snapshot: PartnerSettlementSnapshot }) {
   return (
     <BoardBoundary>
-      <SnapshotProvider value={payload.snapshot}>
+      <SnapshotProvider value={snapshot}>
         <Board />
       </SnapshotProvider>
     </BoardBoundary>
   )
 }
 
-type Tab = "deals" | "ledger" | "receipts" | "issues" | "backlog" | "prices"
+const TAB_IDS = ["deals", "ledger", "receipts", "checks", "backlog", "prices"] as const
+type Tab = (typeof TAB_IDS)[number]
+
+/** 주소의 # 뒤가 아래 패널 탭이면 그 탭, 아니면 null */
+export function panelTabFromHash(hash: string): Tab | null {
+  const key = hash.replace(/^#/, "")
+  return (TAB_IDS as readonly string[]).includes(key) ? (key as Tab) : null
+}
+
+// 아래 패널의 탭은 주소의 # 에 둔다 — 새로고침해도 그 탭이고, "확인할 것"을 주소(#checks)로 건넬 수 있다.
+// 기본 탭(건별)은 # 없이 둔다. replaceState 는 hashchange 를 내지 않아 바꾼 쪽이 직접 알린다.
+const hashListeners = new Set<() => void>()
+let mountedBoards = 0
+
+function subscribePanelHash(onChange: () => void) {
+  hashListeners.add(onChange)
+  window.addEventListener("hashchange", onChange)
+  return () => {
+    hashListeners.delete(onChange)
+    window.removeEventListener("hashchange", onChange)
+  }
+}
+
+const readPanelTab = (): Tab => panelTabFromHash(window.location.hash) ?? "deals"
+const serverPanelTab = (): Tab => "deals"
+
+/** 주소의 # 만 바꾼다(기록은 쌓지 않는다). next 가 null 이면 # 를 지운다 */
+function writePanelHash(next: Tab | null) {
+  const url = new URL(window.location.href)
+  url.hash = next ?? ""
+  window.history.replaceState(window.history.state, "", url.toString())
+  hashListeners.forEach((listener) => listener())
+}
 
 function Board() {
-  const [tab, setTab] = useState<Tab>("deals")
+  const tab = useSyncExternalStore(subscribePanelHash, readPanelTab, serverPanelTab)
   const [filter, setFilter] = useState<DealStatus | null>(null)
   const panel = useRef<HTMLElement>(null)
+
+  const setTab = useCallback((next: Tab) => writePanelHash(next === "deals" ? null : next), [])
+
+  // 다른 문서 탭으로 넘어갈 때 이 보드의 # 가 주소에 남지 않게 한다.
+  // 한 박자 미뤄서, 보드가 곧바로 다시 붙는 경우(개발 모드의 effect 재실행)에는 지우지 않는다.
+  useEffect(() => {
+    mountedBoards += 1
+    return () => {
+      mountedBoards -= 1
+      window.setTimeout(() => {
+        if (mountedBoards === 0 && panelTabFromHash(window.location.hash)) writePanelHash(null)
+      }, 0)
+    }
+  }, [])
 
   const pickStatus = (s: DealStatus) => {
     setFilter((f) => (f === s ? null : s))
@@ -110,7 +162,7 @@ function Board() {
   }
 
   const openIssues = () => {
-    setTab("issues")
+    setTab("checks")
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
     panel.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" })
   }
@@ -153,7 +205,7 @@ function TitleStrip() {
           C물량 · {period} · 스냅샷 <span className="num">{snapshotTime(S.generatedAt)}</span>
         </span>
         <span className="ml-auto">
-          <Chip tone="warn">
+          <Chip tone={t.bankMatched >= t.receiptCount ? "ok" : "warn"}>
             통장 대조&nbsp;<span className="num">{t.bankMatched} / {t.receiptCount}</span>건
           </Chip>
         </span>
@@ -180,10 +232,11 @@ function TitleStrip() {
 function BalanceCard() {
   const S = useSnapshot()
   const t = S.totals
+  // 건수가 있는 받은 돈 경로만 식에 넣는다
   const rows: Array<[ReactNode, number]> = [
     [<>공급가 청구 · <span className="num">{S.deals.length}</span>건</>, t.supply],
-    [<>− 쿼드 이체 · <span className="num">{t.transferCount}</span>건</>, t.transfer],
-    [<>− 고객 카드 · <span className="num">{t.cardCount}</span>건</>, t.card],
+    ...(t.transferCount > 0 ? [[<>− 쿼드 이체 · <span className="num">{t.transferCount}</span>건</>, t.transfer] as [ReactNode, number]] : []),
+    ...(t.cardCount > 0 ? [[<>− 고객 카드 · <span className="num">{t.cardCount}</span>건</>, t.card] as [ReactNode, number]] : []),
     ...(hasLedger(S)
       ? [
           [
@@ -208,7 +261,14 @@ function BalanceCard() {
           <span className={`num text-[44px] font-medium leading-none tracking-tight ${t.balance < 0 ? "text-[#31302E]" : "text-[#B43E3E]"}`}>{man(t.balance)}</span>
           <span className="text-[18px]"> 원</span>
         </p>
-        <p className="text-[11.5px] text-[#78736D]">카드 <span className="num">{t.cardCount}</span>건은 Airwallex 확인 전</p>
+        <p className="text-[11.5px] text-[#78736D]">
+          정산시트와 신한 통장 기준
+          {t.cardCount > 0 ? (
+            <>
+              {" "}· 카드 <span className="num">{t.cardCount}</span>건은 Airwallex 확인 전
+            </>
+          ) : null}
+        </p>
       </div>
       <dl className="mt-2.5 text-[12.5px] leading-[18px]">
         {rows.map(([label, value], i) => (
@@ -230,7 +290,10 @@ function BalanceCard() {
 
 function RangeBar() {
   const S = useSnapshot()
-  const { low, high, balance, outflow } = S.totals
+  const { low, balance, outflow } = S.totals
+  // 쿼드로 보낸 돈이 없으면 막대는 low → 지금 잔액까지만
+  const out = outflow > 0
+  const high = out ? S.totals.high : balance
   const p = (v: number) => Math.min(100, Math.max(0, ((v - low) / (high - low || 1)) * 100))
   const zero = p(0)
   const at = p(balance)
@@ -238,7 +301,7 @@ function RangeBar() {
     <div className="mt-3">
       <div
         role="img"
-        aria-label={`통장을 확인하면 잔액은 ${man(low)}에서 ${man(high)} 사이에서 정해집니다. 지금은 ${man(balance)}입니다.`}
+        aria-label={`남은 확인이 끝나면 잔액은 ${man(low)}에서 ${man(high)} 사이에서 정해집니다. 지금은 ${man(balance)}입니다.`}
         className="flex items-center gap-2.5"
       >
         <span className="num text-[12px] font-medium text-[#31302E]">{man(low)}</span>
@@ -254,53 +317,20 @@ function RangeBar() {
             style={{ left: `${at}%` }}
           />
         </div>
-        <span className="num text-[12px] font-medium">{man(high)}</span>
+        {out ? <span className="num text-[12px] font-medium">{man(high)}</span> : null}
       </div>
-      <p className="mt-3 text-[11.5px] leading-snug text-[#78736D]">
-        NEO에만 있는 {S.neoOnly.map((n) => `${n.customer} ${n.channel} ${man(n.amount)}`).join(" · ")}이 실제 결제면{" "}
-        <span className="num">{man(low)}</span>
-      </p>
-      {outflow > 0 && S.outflows[0] ? (
-        <p className="text-[11.5px] leading-snug text-[#78736D]">
-          {mdOf(S.outflows[0].at)} 쿼드로 보낸 돈이 더 받은 돈 반환이면 <span className="num">{man(high)}</span>
+      {S.neoOnly.length ? (
+        <p className="mt-3 text-[11.5px] leading-snug text-[#78736D]">
+          NEO에만 있는 {S.neoOnly.map((n) => `${n.customer} ${n.channel} ${man(n.amount)}`).join(" · ")}이 실제 결제면{" "}
+          <span className="num">{man(low)}</span>
+        </p>
+      ) : null}
+      {out && S.outflows[0] ? (
+        <p className={`text-[11.5px] leading-snug text-[#78736D] ${S.neoOnly.length ? "" : "mt-3"}`}>
+          <span className="num">{mdOf(S.outflows[0].at)}</span> 쿼드로 보낸 돈이 더 받은 돈 반환이면 <span className="num">{man(high)}</span>
         </p>
       ) : null}
     </div>
-  )
-}
-
-function FlowCard() {
-  const S = useSnapshot()
-  return (
-    <section aria-labelledby="ps-flow" className={`${CARD} flex flex-col xl:col-span-5`}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 id="ps-flow" className={CARD_HEAD}>
-          잔액 흐름
-        </h2>
-        <p className="text-[11.5px] text-[#78736D]">
-          최고 <span className="num">{man(peakOf(S.statement))}</span> · 지금 <span className="num">{man(S.totals.balance)}</span>
-        </p>
-      </div>
-      <ul className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-[#615D59]" aria-label="점 색">
-        {(Object.keys(KIND_FILL) as Array<StatementEntry["type"]>).filter((k) => k !== "ledger" || hasLedger(S)).map((k) => (
-          <li key={k} className="flex items-center gap-1">
-            <span aria-hidden className="inline-block size-2 rounded-full" style={{ background: KIND_FILL[k] }} />
-            {KIND_META[k].label}
-          </li>
-        ))}
-      </ul>
-      <div className="mt-1 flex-1">
-        <FlowChart />
-      </div>
-      <dl className="mt-1 grid grid-cols-4 border-t border-[#e8e8e4] pt-2">
-        {S.months.map((m) => (
-          <div key={m.month} className="min-w-0">
-            <dt className="text-[11px] text-[#78736D]">{m.month} 말</dt>
-            <dd className={`num text-[13px] ${m.endBalance < 0 ? "text-[#31302E]" : ""}`}>{man(m.endBalance)}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
   )
 }
 
@@ -348,7 +378,8 @@ function StatusTiles({ filter, onPick }: { filter: DealStatus | null; onPick: (s
   const statuses = visibleStatuses(S)
   return (
     <section aria-label="상태별 건" className="mt-4">
-      <div className={`grid gap-3 ${statuses.length > 3 ? "grid-cols-2 xl:grid-cols-4" : "grid-cols-1 sm:grid-cols-3"}`}>
+      {/* 좁은 화면은 두 칸(홀수면 마지막 타일이 한 줄을 다 쓴다), 넓은 화면은 상태 수만큼 */}
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-[repeat(var(--ps-tiles),minmax(0,1fr))]" style={{ "--ps-tiles": statuses.length } as CSSProperties}>
         {statuses.map((s) => {
           const meta = STATUS_META[s]
           const list = S.deals.filter((d) => d.status === s)
@@ -359,7 +390,7 @@ function StatusTiles({ filter, onPick }: { filter: DealStatus | null; onPick: (s
               type="button"
               aria-pressed={on}
               onClick={() => onPick(s)}
-              className={`flex min-w-0 flex-col items-start rounded-lg border-2 bg-white px-3.5 py-2.5 text-left transition-colors ${on ? "border-[#111110]" : "border-[#e8e8e4] hover:border-[#A39E98]"}`}
+              className={`flex min-w-0 flex-col items-start rounded-lg border-2 bg-white px-3.5 py-2.5 text-left transition-colors max-xl:last:odd:col-span-2 ${on ? "border-[#111110]" : "border-[#e8e8e4] hover:border-[#A39E98]"}`}
             >
               <span className="flex flex-wrap items-baseline gap-x-2">
                 <span className={`text-[13px] font-bold ${toneText(meta.tone)}`}>{meta.label}</span>
@@ -408,7 +439,7 @@ function Panel({
     ["deals", "건별", S.deals.length],
     ["ledger", "타임라인", S.statement.length],
     ["receipts", "받은 돈", S.receipts.length],
-    ["issues", "확인할 것", S.issues.length],
+    ["checks", "확인할 것", S.issues.length],
     ["backlog", "못 넣은 것", S.backlog.length],
     ["prices", "가격표 · 트래킹", null],
   ]
@@ -453,7 +484,7 @@ function Panel({
         {tab === "deals" ? <DealsPanel filter={filter} onClear={clearFilter} /> : null}
         {tab === "ledger" ? <StatementTable /> : null}
         {tab === "receipts" ? <ReceiptsPanel /> : null}
-        {tab === "issues" ? <IssueList /> : null}
+        {tab === "checks" ? <IssueList /> : null}
         {tab === "backlog" ? <BacklogPanel /> : null}
         {tab === "prices" ? <PricesPanel /> : null}
       </div>

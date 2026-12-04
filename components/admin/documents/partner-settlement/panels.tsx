@@ -5,9 +5,8 @@ import { Fragment } from "react"
 import type { DealStatus } from "@/lib/partner-settlement"
 
 import { KIND_META, ROUTE_LABEL, STATUS_META, STATUS_ORDER, signedWon, won } from "./format"
-import { BankCell, BankExtras, Chip, PriceTable, TrackingSteps, useSnapshot } from "./ui"
+import { BankCell, BankExtras, Chip, INTRO, PriceTable, TABLE_BOX, TrackingSteps, useSnapshot } from "./ui"
 
-const TABLE_BOX = "overflow-x-auto rounded-lg border border-[#e8e8e4] bg-white"
 const HEAD_ROW = "border-b border-[#e8e8e4] text-[11.5px] text-[#615D59]"
 const ROW = "border-b border-[#e8e8e4]/70 align-top last:border-0"
 const TH = "px-3 py-2 font-semibold"
@@ -110,8 +109,34 @@ const shortDate = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slic
 
 export function ReceiptsPanel() {
   const S = useSnapshot()
+  const t = S.totals
+  // 통장과 맞춘 이체 건수 — 다 맞췄을 때만 "N건은 맞췄습니다"로 적는다
+  const matchedTransfers = S.receipts.filter((r) => r.kind === "transfer" && r.bank).length
   return (
     <div className="grid gap-5">
+      <div>
+        {t.transferCount > 0 || t.cardCount > 0 ? (
+          <p className="mb-2 text-[12.5px] leading-normal text-[#615D59]">
+            {t.transferCount > 0 ? (
+              <>
+                쿼드 이체 <span className="num">{t.transferCount}</span>건
+                {matchedTransfers >= t.transferCount ? (
+                  "은"
+                ) : (
+                  <>
+                    {" "}중 <span className="num">{matchedTransfers}</span>건을
+                  </>
+                )}{" "}
+                신한 통장과 맞췄습니다.{" "}
+              </>
+            ) : null}
+            {t.cardCount > 0 ? (
+              <>
+                고객 카드 <span className="num">{t.cardCount}</span>건은 Airwallex 내역이 오면 맞춥니다.
+              </>
+            ) : null}
+          </p>
+        ) : null}
       <div className={TABLE_BOX}>
         <table className="w-full min-w-[860px] text-left text-[13px]">
           <thead>
@@ -138,7 +163,7 @@ export function ReceiptsPanel() {
                   <td className={TD}>{r.deal === null ? <Chip tone="warn">건 미지정</Chip> : r.customer}</td>
                   <td className={NUM}>{won(r.amount)}</td>
                   <td className={`${TD} text-[12px] text-[#615D59]`}>{r.evidence}</td>
-                  <td className={TD}>
+                  <td className={`${TD} whitespace-nowrap`}>
                     <BankCell r={r} />
                   </td>
                 </tr>
@@ -147,10 +172,11 @@ export function ReceiptsPanel() {
           </tbody>
         </table>
       </div>
+      </div>
 
       <div>
         <h3 className="text-[13.5px] font-semibold">정산시트엔 입금이 없고 NEO에만 있는 것</h3>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-[#615D59]">
+        <p className={INTRO}>
           쿼드는 여러 건을 합쳐 한 번에 보냅니다. NEO 수금일이 다른 건의 이체와 같은 날이면 그 이체에 묶인 것이라 따로 들어온 돈이 아닙니다.
         </p>
         <div className={`${TABLE_BOX} mt-2`}>

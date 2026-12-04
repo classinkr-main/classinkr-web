@@ -9,6 +9,10 @@ import { KIND_META, STATUS_ORDER, mdHm, won, type Tone } from "./format"
 // 쿼드러닝 정산 보드의 공용 조각. 색은 어드민 팔레트(DESIGN.md)로 옮겼다 — 면 채움 없이 글자색과 테두리로만 상태를 낸다.
 // 숫자는 보드 루트가 `.num` 에 고정폭·tabular 를 건다.
 
+export const CARD = "min-w-0 rounded-lg border border-[#e8e8e4] bg-white p-4"
+export const CARD_HEAD = "text-[13.5px] font-semibold"
+export const TABLE_BOX = "overflow-x-auto rounded-lg border border-[#e8e8e4] bg-white"
+
 const SnapshotContext = createContext<PartnerSettlementSnapshot | null>(null)
 export const SnapshotProvider = SnapshotContext.Provider
 
@@ -40,9 +44,9 @@ export function toneText(tone: Tone) {
 
 /** 장부 기준 / 입금 미확인은 개수·금액이 있을 때만 그린다 */
 export const hasLedger = (s: PartnerSettlementSnapshot) => s.totals.ledgerCount > 0 || s.totals.ledgerPaid > 0
-/** 화면에 그릴 상태 (입금 미확인은 있을 때만) */
+/** 화면에 그릴 상태 — 건이 있는 상태만 타일로 낸다 (입금 미확인은 통장 대조 뒤 0건) */
 export const visibleStatuses = (s: PartnerSettlementSnapshot) =>
-  STATUS_ORDER.filter((status) => status !== "unverified" || s.totals.counts.unverified > 0)
+  STATUS_ORDER.filter((status) => s.deals.some((d) => d.status === status))
 
 export const dealName = (s: PartnerSettlementSnapshot, id: string | null) =>
   (id ? s.deals.find((d) => d.id === id)?.customer : undefined) ?? id ?? "건 미지정"
@@ -50,15 +54,15 @@ export const dealName = (s: PartnerSettlementSnapshot, id: string | null) =>
 /** 통장 대조 칸: 맞춘 이체는 확인 + 시각, 아니면 미대조 (카드는 Airwallex 내역 필요) */
 export function BankCell({ r }: { r: Pick<Receipt, "bank" | "kind"> }) {
   return r.bank ? (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+    <>
       <Chip tone="ok">통장 확인</Chip>
-      <span className="num text-[11.5px] text-[#78736D]">{mdHm(r.bank.at)}</span>
-    </span>
+      <span className="num mt-0.5 block text-[11.5px] text-[#78736D]">{mdHm(r.bank.at)}</span>
+    </>
   ) : (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+    <>
       <Chip tone="muted">미대조</Chip>
-      {r.kind === "card" ? <span className="text-[11.5px] text-[#78736D]">Airwallex 내역 필요</span> : null}
-    </span>
+      {r.kind === "card" ? <span className="mt-0.5 block text-[11.5px] text-[#78736D]">Airwallex 내역 필요</span> : null}
+    </>
   )
 }
 
@@ -83,6 +87,8 @@ export function SourcesNote() {
 
 const TH = "px-3 py-2 font-semibold"
 const NUM = "num px-3 py-2 text-right"
+/** 소제목 아래 한두 줄 설명 */
+export const INTRO = "mt-1 text-[12.5px] leading-normal text-[#615D59]"
 
 /** 채널 유통 가격 정책표 — 제품별 4구간 */
 export function PriceTable() {
@@ -134,7 +140,7 @@ const SEVERITY: Record<Issue["severity"], { tone: Tone; label: string }> = {
 export function IssueList() {
   const S = useSnapshot()
   return (
-    <>
+    <div className="grid gap-8">
       <div className="grid gap-3">
         {S.issues.map((it) => {
           const sev = SEVERITY[it.severity]
@@ -160,7 +166,7 @@ export function IssueList() {
         })}
       </div>
       <ResolvedList />
-    </>
+    </div>
   )
 }
 
@@ -169,17 +175,17 @@ function ResolvedList() {
   const S = useSnapshot()
   if (!S.resolved.length) return null
   return (
-    <div className="mt-6">
-      <h3 className="text-[14px] font-semibold">통장으로 확인된 것</h3>
-      <ul className="mt-2 grid gap-3">
+    <div>
+      <h3 className="mb-2 text-[13.5px] font-semibold">통장으로 확인된 것</h3>
+      <ul className="grid gap-3">
         {S.resolved.map((r) => (
           <li key={r.title} className="rounded-lg border border-[#e8e8e4] bg-white p-4">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <Chip tone="ok">확인됨</Chip>
-              <span className="min-w-0 text-[14px] font-semibold">{r.title}</span>
+              <h3 className="min-w-0 text-[15px] font-semibold">{r.title}</h3>
               <span className="num ml-auto text-[14px]">{won(r.amount)}원</span>
             </div>
-            <p className="mt-2 max-w-[90ch] text-[13px] leading-relaxed text-[#615D59]">{r.detail}</p>
+            <p className="mt-2 max-w-[90ch] text-[13.5px] leading-relaxed text-[#615D59]">{r.detail}</p>
           </li>
         ))}
       </ul>
@@ -187,70 +193,78 @@ function ResolvedList() {
   )
 }
 
+type AtRow = { at: string; amount: number }
+
+/** 출금 · 8월 이전 입금 같은 '일시 | … | 금액' 표 + 합계 줄 */
+function AtTable<T extends AtRow>({ minWidth, rows, cols }: { minWidth: number; rows: T[]; cols: Array<[string, (row: T) => ReactNode]> }) {
+  return (
+    <div className={`${TABLE_BOX} mt-2`}>
+      <table className="w-full text-left text-[13px]" style={{ minWidth }}>
+        <thead>
+          <tr className="border-b border-[#e8e8e4] text-[11.5px] text-[#615D59]">
+            <th scope="col" className={TH}>
+              일시
+            </th>
+            {cols.map(([label]) => (
+              <th key={label} scope="col" className={TH}>
+                {label}
+              </th>
+            ))}
+            <th scope="col" className={`${TH} text-right`}>
+              금액
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i} className="border-b border-[#e8e8e4] align-top last:border-0">
+              <td className="num whitespace-nowrap px-3 py-2">{mdHm(row.at)}</td>
+              {cols.map(([label, cell]) => (
+                <td key={label} className="px-3 py-2">
+                  {cell(row)}
+                </td>
+              ))}
+              <td className={NUM}>{won(row.amount)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="border-t border-[#111110] font-bold">
+            <th scope="row" colSpan={1 + cols.length} className="px-3 py-2 text-left">
+              합계 · <span className="num">{rows.length}</span>건
+            </th>
+            <td className={NUM}>{won(rows.reduce((a, row) => a + row.amount, 0))}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  )
+}
+
 /** 통장에는 있지만 잔액에 넣지 않은 것: 쿼드로 보낸 돈, 8월 이전 입금 */
 export function BankExtras() {
   const { outflows, preAugust, outflowNote } = useSnapshot()
-  const sum = (a: Array<{ amount: number }>) => a.reduce((x, y) => x + y.amount, 0)
-  const totalRow = (cols: number, amount: number) => (
-    <tr className="border-t border-[#111110] font-bold">
-      <th scope="row" colSpan={cols} className="px-3 py-2 text-left">
-        합계
-      </th>
-      <td className={NUM}>{won(amount)}</td>
-    </tr>
-  )
   return (
     <>
       {outflows.length ? (
-        <div className="mt-8">
-          <h3 className="text-[15px] font-semibold">쿼드로 보낸 돈</h3>
-          <p className="mt-1 max-w-[80ch] text-[13.5px] text-[#615D59]">{outflowNote}</p>
-          <div className="mt-3 overflow-x-auto rounded-lg border border-[#e8e8e4] bg-white">
-            <table className="w-full min-w-[420px] text-left text-[13px]">
-              <thead>
-                <tr className="border-b border-[#e8e8e4] text-[11.5px] text-[#615D59]">
-                  <th className={TH}>일시</th>
-                  <th className={TH}>적요</th>
-                  <th className={`${TH} text-right`}>금액</th>
-                </tr>
-              </thead>
-              <tbody>
-                {outflows.map((o, i) => (
-                  <tr key={i} className="border-b border-[#e8e8e4]/70">
-                    <td className="num whitespace-nowrap px-3 py-2">{mdHm(o.at)}</td>
-                    <td className="px-3 py-2">{o.label ? `${o.label} · ${o.memo}` : o.memo}</td>
-                    <td className={NUM}>{won(o.amount)}</td>
-                  </tr>
-                ))}
-                {totalRow(2, sum(outflows))}
-              </tbody>
-            </table>
-          </div>
+        <div>
+          <h3 className="text-[13.5px] font-semibold">쿼드로 보낸 돈</h3>
+          <p className={INTRO}>{outflowNote || "통장에 있는 출금입니다. 잔액에는 넣지 않았습니다."}</p>
+          <AtTable
+            minWidth={420}
+            rows={outflows}
+            cols={[
+              ["구분", (o) => o.label || "확인 안 됨"],
+              ["적요", (o) => o.memo],
+            ]}
+          />
         </div>
       ) : null}
       {preAugust.length ? (
-        <div className="mt-8">
-          <h3 className="text-[15px] font-semibold">8월 이전 입금</h3>
-          <p className="mt-1 max-w-[80ch] text-[13.5px] text-[#615D59]">정산 기간 전의 쿼드 이체입니다. 4~7월 C물량 몫으로 보고 이 잔액에는 넣지 않았습니다.</p>
-          <div className="mt-3 overflow-x-auto rounded-lg border border-[#e8e8e4] bg-white">
-            <table className="w-full min-w-[320px] text-left text-[13px]">
-              <thead>
-                <tr className="border-b border-[#e8e8e4] text-[11.5px] text-[#615D59]">
-                  <th className={TH}>일시</th>
-                  <th className={`${TH} text-right`}>금액</th>
-                </tr>
-              </thead>
-              <tbody>
-                {preAugust.map((o, i) => (
-                  <tr key={i} className="border-b border-[#e8e8e4]/70">
-                    <td className="num whitespace-nowrap px-3 py-2">{mdHm(o.at)}</td>
-                    <td className={NUM}>{won(o.amount)}</td>
-                  </tr>
-                ))}
-                {totalRow(1, sum(preAugust))}
-              </tbody>
-            </table>
-          </div>
+        <div>
+          <h3 className="text-[13.5px] font-semibold">8월 이전 입금</h3>
+          <p className={INTRO}>정산 기간 전의 쿼드 이체입니다. 4~7월 C물량 몫으로 보고 이 잔액에는 넣지 않았습니다.</p>
+          <AtTable minWidth={320} rows={preAugust} cols={[]} />
         </div>
       ) : null}
     </>
