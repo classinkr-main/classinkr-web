@@ -6,7 +6,7 @@
 // assertRequestsAllowed 는 sheets-client 가 보내기 직전에 다시 부른다 — 계획 코드에 버그가 있어도
 // 속성 칸·수식 칸·1~2행·다른 탭으로는 한 글자도 나가지 않게 하는 마지막 문이다.
 
-import { rgbForWeekColor, type WeekColor } from "./colors"
+import { isRedText, rgbForWeekColor, type WeekColor } from "./colors"
 import { allowedWeekCols, type RevLayout } from "./layout"
 import type { WriteDraftPlan } from "./plan"
 
@@ -82,6 +82,8 @@ export function buildUpdateCellsRequests(plans: WriteDraftPlan[], sheetId: numbe
 export interface RequestAllowOptions {
   /** 값 없는 userEnteredValue(칸 비우기)를 받는다 — 행 이동 되돌리기, 같은 달 칸 옮기기·비우기(계획이 baseline 을 확인한 뒤)만. */
   allowClear?: boolean
+  /** 빨간 글자(확정) 색을 받는다 — 행 이동 되돌리기(남의 칸을 원래 색으로 되쓰기)만. 앱의 쓰기는 빨강을 쓰지 않는다(T-D4). */
+  allowRed?: boolean
 }
 
 function notAllowed(): never {
@@ -104,13 +106,17 @@ function isRgb(v: unknown): boolean {
   return isPlainObject(v) && onlyKeys(v, ["red", "green", "blue"]) && Object.values(v).every(isUnitNumber)
 }
 
-function checkColorFormat(format: unknown) {
+type RgbLike = { red?: number; green?: number; blue?: number }
+
+function checkColorFormat(format: unknown, allowRed: boolean) {
   if (!isPlainObject(format) || !onlyKeys(format, ["textFormat"])) notAllowed()
   const textFormat = format.textFormat
   if (!isPlainObject(textFormat) || !onlyKeys(textFormat, ["foregroundColor", "foregroundColorStyle"])) notAllowed()
   if (!isRgb(textFormat.foregroundColor)) notAllowed()
   const style = textFormat.foregroundColorStyle
   if (!isPlainObject(style) || !onlyKeys(style, ["rgbColor"]) || !isRgb(style.rgbColor)) notAllowed()
+  // 빨간 글자는 확정 표시다 — 시트의 ✓ 스크립트만 칠한다. 되돌리기(allowRed) 밖에서는 보내지 않는다.
+  if (!allowRed && (isRedText(textFormat.foregroundColor as RgbLike) || isRedText((style.rgbColor as RgbLike)))) notAllowed()
 }
 
 export function assertRequestsAllowed(
@@ -166,7 +172,7 @@ export function assertRequestsAllowed(
       notAllowed()
     }
 
-    if (writesColor) checkColorFormat(cell.userEnteredFormat)
+    if (writesColor) checkColorFormat(cell.userEnteredFormat, opts.allowRed === true)
     else if (cell.userEnteredFormat !== undefined) notAllowed()
   }
 }

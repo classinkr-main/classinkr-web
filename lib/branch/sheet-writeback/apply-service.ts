@@ -57,7 +57,7 @@ import { currentSheetWriteMode, REV_WRITE_MAX_DRAFTS, REV_WRITE_TARGET, type She
 import { sheetWriteBlocksReverse } from "./ledger-rules"
 import { SHEET_WRITE_MESSAGES, type SheetWriteCode } from "./messages"
 import type { RevLayout } from "./layout"
-import { planDraftWrites, type DraftForWrite, type DraftPlan, type LiveGrid, type WriteDraftPlan } from "./plan"
+import { planDraftWrites, planHasClear, type DraftForWrite, type DraftPlan, type LiveGrid, type WriteDraftPlan } from "./plan"
 import { buildUpdateCellsRequests } from "./requests"
 import { clashingEntryDraftIds, draftsBlockedByRowCorrection, snapshotRowId } from "./row-correction"
 import {
@@ -352,7 +352,7 @@ async function restoreShifted(
         restorable.flatMap((item) => item.requests),
         layout,
         undefined,
-        { allowClear: true, tabTitle: before.title || undefined },
+        { allowClear: true, allowRed: true, tabTitle: before.title || undefined },
       )
     } catch (e) {
       failure = `restore_failed: ${errorText(e)}`
@@ -517,7 +517,11 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string):
     let after: LiveGrid | null = null
     try {
       const requests = buildUpdateCellsRequests(writePlans, REV_WRITE_TARGET.sheetId)
-      after = await batchUpdateAndReadBack(REV_WRITE_TARGET.spreadsheetId, requests, layout, undefined, { tabTitle: live.title || undefined })
+      // 칸 비우기(같은 달 옮기기)가 든 계획이 있을 때만 allowClear — 계획은 baseline 이 live 와 같을 때만 비우기를 만든다.
+      after = await batchUpdateAndReadBack(REV_WRITE_TARGET.spreadsheetId, requests, layout, undefined, {
+        tabTitle: live.title || undefined,
+        allowClear: writePlans.some(planHasClear),
+      })
     } catch (e) {
       // 쓰기 단계 분류는 classifyGoogleWriteError — 바로 앞 읽기가 성공했으니 403·보호 범위는 "시트 잠김"(sheet_locked, 409,
       // 다시 눌러도 같다). 시트 고정 스위치가 켜지면 이 갈래까지 오지 않는다(모드 off).

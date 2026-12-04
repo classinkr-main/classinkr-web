@@ -15,7 +15,6 @@ import type { FormattedCell } from "@/lib/branch/google-sheets"
 import { REV_WRITE_TARGET } from "./config"
 import {
   parseDraftConfidence,
-  weekColorForConfidence,
   weekColorOf,
   type DraftConfidenceLike,
   type RgbColor,
@@ -25,7 +24,7 @@ import { parseSheetBaseline, type SheetBaselineV1 } from "./baseline"
 import { colToA1, isRevLayoutError, resolveRevLayout, type RevLayout, type RevMonthBlock } from "./layout"
 import type { SheetWriteCode } from "./messages"
 import { checkMonthFormulas } from "./month-formula"
-import { planWeekWrites, type WeekWrite } from "./target"
+import { planWeekWrites, writableColorForConfidence, type WeekWrite } from "./target"
 
 export interface LiveCell {
   value: number | null
@@ -170,6 +169,18 @@ function plannedCells(
   return writes.map((write) => {
     const col = block.weekCols[write.weekIndex]
     const before = beforeOf(write.weekIndex)
+    if (write.clear) {
+      // 칸 비우기(같은 달 옮기기의 원래 칸) — 값 없음 + 검정 글자. 요청은 값 없는 userEnteredValue(allowClear 로만 통과).
+      return {
+        a1: `${colToA1(col)}${rowIndex + 1}`,
+        row: rowIndex,
+        col,
+        before,
+        after: { value: null, color: "k" as WeekColor },
+        writeValue: true,
+        writeColor: true,
+      }
+    }
     const writeValue = write.value != null
     // 빈 칸에 값을 쓸 때는 숨은 색을 덮으려고 색을 늘 함께 쓴다.
     const fillsEmpty = writeValue && (before.value == null || before.value === 0)
@@ -187,6 +198,11 @@ function plannedCells(
   })
 }
 
+/** 계획에 칸 비우기가 있는가 — 보낼 때 허용 목록에 allowClear 를 켠다. */
+export function planHasClear(plan: WriteDraftPlan): boolean {
+  return plan.cells.some((cell) => cell.writeValue && cell.after.value == null)
+}
+
 /** 의도한 결과(after)를 baseline 위에 그대로 얹었을 때의 주차 칸. */
 function applyWrites(
   weeks: Array<{ value: number; color: WeekColor }>,
@@ -197,6 +213,11 @@ function applyWrites(
   for (const write of writes) {
     const target = next[write.weekIndex]
     if (!target) continue
+    if (write.clear) {
+      target.value = 0
+      target.color = "k"
+      continue
+    }
     const fillsEmpty = write.value != null && target.value === 0
     if (write.value != null) target.value = write.value
     if (write.color != null) target.color = write.color
@@ -244,7 +265,7 @@ function evaluateEditDraft(
 
   const current = liveWeeks(live, rowIndex, block)
   const confidence = parseDraftConfidence(draft.metadata.confidence) ?? "expected"
-  const fallbackColor = weekColorForConfidence(confidence)
+  const fallbackColor = writableColorForConfidence(confidence)
   const planInput = {
     month: draft.month,
     draftAmount: draft.amount,

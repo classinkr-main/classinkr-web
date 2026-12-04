@@ -195,10 +195,10 @@ function simulate(grid: LiveGrid, requests: UpdateCells[]): LiveGrid {
 
 // ── 시나리오 ─────────────────────────────────────────────────────
 const oct = block("2026-10")
-const rowA: RowSpec = { rowId: ROW_A, customer: "가나학원", months: { "2026-10": [{}, {}, {}, { v: 300, fg: RED }, {}] } }
+const rowA: RowSpec = { rowId: ROW_A, customer: "가나학원", months: { "2026-10": [{}, {}, {}, { v: 300, fg: BLUE }, {}] } }
 const rowB: RowSpec = { rowId: ROW_B, customer: "다라학원", months: { "2026-10": [{}, {}, {}, { v: 900, fg: BLUE }, {}] } }
 const baselineA = baselineFor(ROW_A, "가나학원", "2026-10", [
-  { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 300, color: "r" }, { value: 0, color: "k" },
+  { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 300, color: "b" }, { value: 0, color: "k" },
 ])
 
 function addDraft(partial: Partial<DraftLike> & { id: string }) {
@@ -221,7 +221,7 @@ function addDraft(partial: Partial<DraftLike> & { id: string }) {
     checkedAt: "2026-10-23T02:00:00Z",
     appliedBy: null,
     appliedAt: null,
-    metadata: { confidence: "confirmed", confidenceTouched: false },
+    metadata: { confidence: "high-confidence", confidenceTouched: false },
     createdAt: "2026-10-23T01:00:00Z",
     updatedAt: "2026-10-23T02:00:00Z",
     ...partial,
@@ -349,7 +349,7 @@ describe("on 모드 — 성공 경로와 순서", () => {
   })
 
   it("이미 시트에 의도한 값이 있으면(이전 결과 모름) 쓰지 않고 장부만 — already_written", async () => {
-    liveGrid = buildGrid([{ ...rowA, months: { "2026-10": [{}, {}, {}, { v: 500, fg: RED }, {}] } }, rowB])
+    liveGrid = buildGrid([{ ...rowA, months: { "2026-10": [{}, {}, {}, { v: 500, fg: BLUE }, {}] } }, rowB])
     addDraft({ id: "a" })
     const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
     expect(results[0]).toMatchObject({ ok: true, sheet: { code: "already_written" } })
@@ -380,9 +380,8 @@ describe("on 모드 — 실패는 장부를 건드리지 않는다", () => {
 
   it("거절과 쓰기가 섞이면 쓸 것만 보낸다", async () => {
     addDraft({ id: "a" })
-    addDraft({ id: "past", sourceSnapshot: { sheetBaseline: baselineFor(ROW_B, "다라학원", "2026-10", [
-      { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 900, color: "b" }, { value: 0, color: "k" },
-    ]) }, metadata: { weekly: [10, 0, 0, 900, 0], confidence: "expected" }, amount: 910 })
+    // 지난 달(9월) 칸은 금액·색 모두 거절(past_week) — 이번 달의 지난 주는 이제 쓸 수 있다(T-D3).
+    addDraft({ id: "past", month: "2026-09", sourceSnapshot: { sheetBaseline: baselineFor(ROW_B, "다라학원", "2026-09", []) }, metadata: { confidence: "expected" }, amount: 910 })
     const { results } = await applyLedgerDraftsWithSheetWrite(["a", "past"], "tester")
     expect(results.map((result) => [result.id, result.ok, result.sheet.code])).toEqual([["a", true, "written"], ["past", false, "past_week"]])
     expect(sheetsBatchUpdate).toHaveBeenCalledTimes(1)
@@ -596,7 +595,7 @@ describe("on 모드 — 장부가 막을 것이 확실한 반영은 시트에 �
   })
 
   it("이미 쓰인(already_written) 재시도도 활성 정정이 있으면 장부에서 실패하기 전에 멈춘다", async () => {
-    liveGrid = buildGrid([{ ...rowA, months: { "2026-10": [{}, {}, {}, { v: 500, fg: RED }, {}] } }, rowB])
+    liveGrid = buildGrid([{ ...rowA, months: { "2026-10": [{}, {}, {}, { v: 500, fg: BLUE }, {}] } }, rowB])
     activeEntries = [{ id: "entry-old", draftId: "old-draft", sourceDealId: "deal-a", month: "2026-10" }]
     addDraft({ id: "a" })
     const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
@@ -630,7 +629,7 @@ describe("on 모드 — 시트에 쓴 것과 다른 내용을 장부에 남기�
   })
 
   it("바꿀 칸이 없으면 no_change 로 장부만 기록한다(시트 반영됨이 아니다)", async () => {
-    addDraft({ id: "a", amount: 300, metadata: { confidence: "confirmed", confidenceTouched: false } })
+    addDraft({ id: "a", amount: 300, metadata: { confidence: "high-confidence", confidenceTouched: false } })
     const { results } = await applyLedgerDraftsWithSheetWrite(["a"], "tester")
     expect(results[0]).toMatchObject({ ok: true, sheet: { code: "no_change", message: "시트에서 바뀌는 칸이 없어 장부만 기록" } })
     expect(sheetsBatchUpdate).not.toHaveBeenCalled()
