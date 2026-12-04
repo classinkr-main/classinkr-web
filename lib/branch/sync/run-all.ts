@@ -1,10 +1,12 @@
 import "server-only"
 import type { SyncOutcome } from "@/lib/admin/sync-outcome"
 import { currentRevSheetLock } from "@/lib/branch/rev-sheet-lock"
-import { startSyncRun, finishSyncRun, findActiveSyncRun, type SyncTrigger } from "@/lib/repositories/branch-sync"
+import { startSyncRun, finishSyncRun, findActiveSyncRun, listRecentSyncRunsFresh, type SyncTrigger } from "@/lib/repositories/branch-sync"
 import { businessFy, fiscalYearOfYm } from "@/lib/branch/fiscal"
+import { envSheetId, getSheetModifiedTime } from "@/lib/branch/google-sheets"
 import { syncDshKpi, syncRev } from "./sync-rev"
 import { syncHw } from "./sync-hw"
+import { decideSheetChange, partReadState, PART_SHEET, type ChangeDecisionReason, type SheetKind } from "./change-detection"
 import { planSyncParts, syncRunSourceFor, type BranchSyncPart, type BranchSyncRequestSource } from "./sync-parts"
 import { checkSyncWriteAllowed } from "./write-guard"
 import { recaptureActiveRevImport, type RevImportRecaptureResult } from "@/lib/repositories/sales-ledger-rev-import"
@@ -40,6 +42,15 @@ export interface RunAllResult {
   outcome?: SyncOutcome
   // 사람이 읽는 건너뜀 사유 — 화면에 그대로 나간다. 비밀값·URL 금지.
   outcomeReason?: string
+  // 변경 감지(onlyIfChanged) — 바뀐 시트가 없어 아무것도 읽지 않았다. ok=true, ranSources=[], 실행 기록 source "unchanged".
+  // 캐시 만료 · 링크 유지보수도 하지 않는다(complete.ts).
+  unchanged?: boolean
+  // 변경 감지로 건너뛴 부분(일부만 건너뛴 런 포함). 변경 감지를 하지 않았으면 undefined.
+  unchangedSources?: BranchSyncPart[]
+  // 변경 감지가 본 스프레드시트별 Drive modifiedTime(ISO). 조회 실패 · 값 없음은 null.
+  sheetModifiedAt?: Partial<Record<SheetKind, string | null>>
+  // 변경 감지가 부분마다 내린 판정 — 운영 로그 · 테스트용.
+  changeDecisions?: Partial<Record<BranchSyncPart, ChangeDecisionReason>>
   // 실패로 간주하지 않는 소스별 경고(예: REV 범위 상한 도달 가능성). ok=true여도 있을 수 있다.
   warnings?: string[]
 }
@@ -61,6 +72,49 @@ function describeError(e: unknown): string {
 
 // 실행 기록 값(syncRunSourceFor)·요청 → 부분 매핑(planSyncParts)은 순수 모듈 ./sync-parts.ts 에 있다.
 
+// 변경 감지 기준을 찾을 최근 런 수 — 업무 시간에는 6시간마다 실제로 읽으므로(MAX_SKIP_AGE) 기준 런은 보통 앞쪽 30행 안이다.
+// 창 안에 기준이 없으면 "기준 없음"으로 읽는다(안전한 쪽).
+const CHANGE_DETECTION_RUN_WINDOW = 120
+
+interface ChangeDetection {
+  read: BranchSyncPart[]
+  unchanged: BranchSyncPart[]
+  sheetModifiedAt: Partial<Record<SheetKind, string | null>>
+  decisions: Partial<Record<BranchSyncPart, ChangeDecisionReason>>
+}
+
+/**
+ * 부분마다 Drive modifiedTime 과 마지막 실제 읽기를 비교한다(./change-detection.ts). 스프레드시트마다 Drive 호출 1번.
+ * 조회 실패는 "모름" → 읽는다. 실행 기록 조회가 실패하면 전부 읽는다(지금 동작).
+ */
+async function detectChangedParts(parts: readonly BranchSyncPart[], now: Date): Promise<ChangeDetection> {
+  const sheets = [...new Set(parts.map((part) => PART_SHEET[part]))]
+  const [runsResult, ...modified] = await Promise.allSettled([
+    listRecentSyncRunsFresh(CHANGE_DETECTION_RUN_WINDOW),
+    ...sheets.map((sheet) => getSheetModifiedTime(envSheetId(sheet))),
+  ])
+  const sheetModifiedAt: Partial<Record<SheetKind, string | null>> = {}
+  sheets.forEach((sheet, index) => {
+    const settled = modified[index]
+    if (settled.status === "rejected") console.warn(`[branch-sync] ${sheet} 시트 modifiedTime 조회 실패 — 읽고 비교합니다: ${describeError(settled.reason)}`)
+    sheetModifiedAt[sheet] = settled.status === "fulfilled" ? (settled.value as string | null) : null
+  })
+  if (runsResult.status === "rejected") {
+    console.warn(`[branch-sync] 변경 감지용 실행 기록 조회 실패 — 전부 읽습니다: ${describeError(runsResult.reason)}`)
+    return { read: [...parts], unchanged: [], sheetModifiedAt, decisions: {} }
+  }
+  const runs = runsResult.value as Parameters<typeof partReadState>[0]
+  const read: BranchSyncPart[] = []
+  const unchanged: BranchSyncPart[] = []
+  const decisions: Partial<Record<BranchSyncPart, ChangeDecisionReason>> = {}
+  for (const part of parts) {
+    const decision = decideSheetChange({ state: partReadState(runs, part), modifiedAt: sheetModifiedAt[PART_SHEET[part]] ?? null, now })
+    decisions[part] = decision.reason
+    ;(decision.changed ? read : unchanged).push(part)
+  }
+  return { read, unchanged, sheetModifiedAt, decisions }
+}
+
 /**
  * 시트 동기화 한 번. 크론(app/api/cron/sync-branch)·수동(app/api/admin/branch/sync) 모두 여기를 탄다.
  *
@@ -72,6 +126,12 @@ export async function runAll(opts: {
   trigger: SyncTrigger
   sources?: BranchSyncRequestSource[]
   allowLockedRevRead?: boolean
+  /**
+   * 바뀐 시트만 읽는다(크론 — 2026-12-04 15분 주기). 부분마다 Drive modifiedTime 을 마지막 실제 읽기와 비교해
+   * 바뀌지 않은 부분은 읽지 않는다(./change-detection.ts). 전부 그대로면 실행 기록은 source "unchanged"(status success),
+   * 결과는 { ok: true, unchanged: true, ranSources: [] }. 수동 버튼은 넘기지 않는다 — 사람이 누르면 늘 읽는다.
+   */
+  onlyIfChanged?: boolean
 }): Promise<RunAllResult> {
   // 운영 런타임이 아니면 쓰기 0회로 끝낸다 — 잠금 조회(findActiveSyncRun)·런 기록(startSyncRun)보다 앞에 둔다.
   // 크론·수동 라우트 모두 이 함수를 타므로 가드는 여기 한 곳이다(규칙·배경: ./write-guard.ts).
@@ -88,14 +148,33 @@ export async function runAll(opts: {
   // 지우는 일이 없게 한다(수동 동기화 라우트도 빈 배열을 undefined로 넘긴다).
   const now = new Date()
   const plan = planSyncParts(opts.sources, currentRevSheetLock(now), { allowLockedRevRead: opts.allowLockedRevRead })
-  const parts = plan.parts
+  let parts = plan.parts
   // REV·DSH 를 어느 회계연도로 읽나 — KST 업무일(F-26). 고정 중 스냅샷 다시 읽기는 고정 날짜의 회계연도로 읽는다
   // (12/1 스냅샷을 4월 이후에 다시 읽어도 "3" 이 2027-03 으로 남게).
   const refFy = plan.revSheetLock?.reread ? fiscalYearOfYm(plan.revSheetLock.lockedAt) : businessFy(now)
   const lockFields = plan.revSheetLock ? { revSheetLock: plan.revSheetLock } : {}
   // 실행 기록에 어느 환경·배포·커밋이 썼는지 남긴다(branch_sync_runs.runtime — 컬럼이 없으면 best-effort).
-  const id = await startSyncRun(syncRunSourceFor(parts), opts.trigger, guard.runtime)
+  // 실행 기록(잠금)을 먼저 잡고 변경을 본다 — Drive 조회 동안 다른 실행이 끼어들지 않게. 실제로 읽은 부분이 계획과
+  // 다르면 끝낼 때 source 를 고쳐 쓴다(REV 를 읽지 않은 런에 "all"·"rev" 가 남지 않게).
+  const plannedSource = syncRunSourceFor(parts)
+  const id = await startSyncRun(plannedSource, opts.trigger, guard.runtime)
   try {
+    let changeFields: Pick<RunAllResult, "unchangedSources" | "sheetModifiedAt" | "changeDecisions"> = {}
+    if (opts.onlyIfChanged) {
+      const detection = await detectChangedParts(parts, now)
+      changeFields = {
+        unchangedSources: detection.unchanged,
+        sheetModifiedAt: detection.sheetModifiedAt,
+        changeDecisions: detection.decisions,
+      }
+      if (detection.read.length === 0) {
+        await finishSyncRun(id, { status: "success", rows_affected: 0, source: "unchanged" })
+        return { ok: true, unchanged: true, rev: 0, ranSources: [], ...changeFields, ...lockFields }
+      }
+      parts = detection.read
+    }
+    const recordedSource = syncRunSourceFor(parts)
+    const sourcePatch = recordedSource !== plannedSource ? { source: recordedSource } : {}
     let revRows = 0
     let revOk: boolean | undefined
     let revImport: RevImportRecaptureResult | undefined
@@ -108,6 +187,8 @@ export async function runAll(opts: {
     const errors: string[] = []
     const warnings: string[] = []
     if (parts.includes("rev")) {
+      // TODO(A1 · 2026-12-04): syncRev 가 REV 와 DSH · KPI 실패를 따로 돌려주게 바뀌면(예: { rev, dshKpi }) 여기서 둘을
+      // 나눠 "rev: …" · "dsh: …" 로 싣는다. change-detection · failure-alert 는 "dsh:" 접두사를 이미 dsh 부분으로 읽는다.
       try { const r = await syncRev({ refFy }); revRows = r.rows; revOk = true; if (r.warning) warnings.push(r.warning) }
       catch (e) { revOk = false; errors.push(`rev: ${describeError(e)}`) }
       // 서빙 원천이 액티브 임포트면 미러만 갱신해서는 화면이 안 바뀐다. 크론·KR Team·장부·CRM
@@ -141,14 +222,15 @@ export async function runAll(opts: {
       ...(revImportError ? { revImportError } : {}),
       ...(dshOk !== undefined ? { dsh: dshRows, dshOk } : {}),
       ranSources: parts,
+      ...changeFields,
       ...lockFields,
     }
     if (errors.length > 0) {
       const msg = errors.join(" | ")
-      await finishSyncRun(id, { status: "failed", rows_affected: total, error: msg })
+      await finishSyncRun(id, { status: "failed", rows_affected: total, error: msg, ...sourcePatch })
       return { ok: false, error: msg, rev: revRows, hw, ...revFields, ...warningsField }
     }
-    await finishSyncRun(id, { status: "success", rows_affected: total })
+    await finishSyncRun(id, { status: "success", rows_affected: total, ...sourcePatch })
     return { ok: true, rev: revRows, hw, ...revFields, ...warningsField }
   } catch (e) {
     const msg = describeError(e)

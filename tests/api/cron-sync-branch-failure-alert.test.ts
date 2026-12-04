@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const runAll = vi.fn()
 const runBranchRevLinkMaintenance = vi.fn()
 const notifyBranchSyncFailureStreaks = vi.fn()
+const notifyBranchSyncImmediateFailures = vi.fn()
 
 vi.mock("next/cache", () => ({ revalidateTag: vi.fn() }))
 vi.mock("@/lib/admin-crm-revenue", () => ({ ADMIN_CRM_REVENUE_CACHE_TAG: "admin-crm-revenue" }))
@@ -17,7 +18,7 @@ vi.mock("@/lib/repositories/sales-ledger-imports", () => ({ SALES_LEDGER_IMPORTS
 vi.mock("@/lib/repositories/hardware-inventory", () => ({ HARDWARE_INVENTORY_CACHE_TAG: "hardware-inventory" }))
 vi.mock("@/lib/branch/sync/run-all", () => ({ runAll }))
 vi.mock("@/lib/repositories/crm-source-links", () => ({ runBranchRevLinkMaintenance }))
-vi.mock("@/lib/branch/sync/failure-alert", () => ({ notifyBranchSyncFailureStreaks }))
+vi.mock("@/lib/branch/sync/failure-alert", () => ({ notifyBranchSyncFailureStreaks, notifyBranchSyncImmediateFailures }))
 
 function cronRequest() {
   return new NextRequest("https://classin.kr/api/cron/sync-branch", {
@@ -68,6 +69,31 @@ describe("GET /api/cron/sync-branch — 연속 실패 알림", () => {
 
     expect(response.status).toBe(200)
     expect((await response.json()).failureAlerts).toBeUndefined()
+  })
+
+  // 2026-12-04 — 권한 끊김 · 탭/범위 못 찾음은 연속 실패 규칙과 별도로 첫 실패에 바로 알린다(지문마다 하루 한 번).
+  it("권한 · 구조 오류면 바로 알림도 판정하고 응답에 싣는다", async () => {
+    const error = "rev: [DSH·KPI] Unable to parse range: '1. DSH'!A1:W300"
+    runAll.mockResolvedValue({ ok: false, error, revOk: false })
+    notifyBranchSyncFailureStreaks.mockResolvedValue([])
+    notifyBranchSyncImmediateFailures.mockResolvedValue([{ fingerprint: "dsh:structure", deduped: false, delivered: true }])
+    const { GET } = await import("@/app/api/cron/sync-branch/route")
+
+    const body = await (await GET(cronRequest())).json()
+
+    expect(notifyBranchSyncImmediateFailures).toHaveBeenCalledWith(error, { trigger: "cron" })
+    expect(body.immediateAlerts).toEqual([{ fingerprint: "dsh:structure", deduped: false, delivered: true }])
+  })
+
+  it("일시 오류면 바로 알림을 판정하지 않는다", async () => {
+    runAll.mockResolvedValue({ ok: false, error: "rev: fetch failed", revOk: false })
+    notifyBranchSyncFailureStreaks.mockResolvedValue([])
+    const { GET } = await import("@/app/api/cron/sync-branch/route")
+
+    const body = await (await GET(cronRequest())).json()
+
+    expect(notifyBranchSyncImmediateFailures).not.toHaveBeenCalled()
+    expect(body.immediateAlerts).toBeUndefined()
   })
 
   it("Bearer가 틀리면 401 — 판정도 동기화도 하지 않는다", async () => {
