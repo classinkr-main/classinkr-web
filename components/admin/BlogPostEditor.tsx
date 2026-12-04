@@ -42,6 +42,9 @@ import {
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { BlogVisibilityControl } from "@/components/admin/blog/BlogVisibilityControl"
+import { getBlogTemplateStore, readBlogDraft, removeBlogDraft, storeBlogDraft } from "@/lib/admin/blog-editor-storage"
+import { getBlogReaderPath } from "@/lib/blog-reader-link"
 import BlogMarkdownRenderer from "@/components/blog/BlogMarkdownRenderer"
 import { SafeBlogImage } from "@/components/blog/SafeBlogImage"
 import { type RichMarkdownEditorHandle } from "@/components/admin/RichMarkdownEditor"
@@ -67,8 +70,10 @@ import { adminFetch, getAdminToken } from "@/lib/admin-client"
 
 interface BlogPostEditorProps {
   mode: "create" | "edit"
+  canReviewDrafts: boolean
+  openReviews?: boolean
   initialPost?: BlogPost
-  allPosts: BlogPost[]
+  allPosts: Pick<BlogPost, "id" | "title" | "slug">[]
 }
 
 type DraftState = "saved" | "saving" | "dirty"
@@ -250,6 +255,7 @@ const HISTORY_LIMIT = 50
 // 편집 내용은 700ms 디바운스로 localStorage(draftStorageKey)에 계속 남는다 — 서버 저장 실패를 알릴 때 함께 안내한다.
 const AI_REFERENCE_PLACEHOLDER = "고객 인터뷰 메모, 기능 설명, 원문 링크·발췌, 꼭 넣을 핵심 메시지를 붙여넣으세요. 근거가 없으면 [확인 필요]로 표시됩니다."
 const LOCAL_DRAFT_NOTICE = "작성 중인 내용은 이 브라우저에 임시 보관돼 있습니다."
+const SAVE_CONFLICT_NOTICE = "저장 충돌이 발생했습니다. 현재 편집 내용은 이 탭에 남아 있습니다. 새 탭에서 최신 글을 열어 필요한 변경을 옮겨 주세요."
 const MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024
 const SOFT_INPUT_CLASS =
   "shadow-[0_1px_2px_rgba(17,17,16,0.04)] transition-all duration-150 hover:border-[#D8D8D2] hover:shadow-[0_3px_10px_rgba(17,17,16,0.05)] focus:border-[#084734] focus:ring-2 focus:ring-[#084734]/10 focus:shadow-[0_0_0_3px_rgba(8,71,52,0.05)]"
@@ -372,14 +378,17 @@ function createEmptyDraft(): BlogPostInput {
     pageLayout: "standard",
     cta: { ...DEFAULT_BLOG_CTA },
     status: "draft",
+    visibility: "public",
   }
 }
 
 function toEditablePostInput(post: BlogPost): BlogPostInput {
-  const input = { ...post } as BlogPostInput & { id?: number }
+  const input = { ...post } as Partial<Pick<BlogPost, "id" | "shareToken">> & BlogPostInput
+  delete input.shareToken
   delete input.id
   return {
     ...input,
+    visibility: post.visibility ?? "public",
     tags: [...post.tags],
     benefitItems: [...post.benefitItems],
     relatedPostIds: [...post.relatedPostIds],
@@ -396,7 +405,7 @@ function shouldUseStoredDraft(savedDraft: BlogPostInput, initialPost?: BlogPost)
   const serverUpdatedAt = initialPost.updatedAt ? new Date(initialPost.updatedAt).getTime() : NaN
   if (Number.isNaN(savedUpdatedAt) || Number.isNaN(serverUpdatedAt)) return true
 
-  return serverUpdatedAt <= savedUpdatedAt
+  return initialPost.updatedAt === savedDraft.updatedAt || serverUpdatedAt < savedUpdatedAt
 }
 
 // ISO 문자열 ↔ datetime-local 입력값(로컬 시각, 타임존 없음) 변환
@@ -494,6 +503,8 @@ function PropertyRow({
   )
 }
 
+const BlogDraftReviewPanel = dynamic(() => import("./BlogDraftReviewPanel"))
+
 const RichMarkdownEditor = dynamic(() => import("@/components/admin/RichMarkdownEditor"), {
   loading: () => <div className="h-[600px] animate-pulse rounded-xl bg-[#f0f0ec]" />,
   ssr: false,
@@ -501,6 +512,8 @@ const RichMarkdownEditor = dynamic(() => import("@/components/admin/RichMarkdown
 
 export default function BlogPostEditor({
   mode,
+  canReviewDrafts,
+  openReviews,
   initialPost,
   allPosts,
 }: BlogPostEditorProps) {
@@ -509,6 +522,12 @@ export default function BlogPostEditor({
   const initialForm = initialPost ? toEditablePostInput(initialPost) : createEmptyDraft()
 
   const [form, setForm] = useState<BlogPostInput>(initialForm)
+  const [savedPost, setSavedPost] = useState(initialPost)
+  const restricted = (form.visibility ?? "public") !== "public" || (savedPost?.visibility ?? "public") !== "public"
+  const [showReviews, setShowReviews] = useState<boolean | null>(openReviews || null)
+  const reviewable = canReviewDrafts && (!savedPost || savedPost.status === "draft" || savedPost.status === "review")
+  const readerPath = savedPost && form.status === savedPost.status && form.slug === savedPost.slug &&
+    form.visibility === (savedPost.visibility ?? "public") ? getBlogReaderPath(savedPost) : null
   const [tagsInput, setTagsInput] = useState(initialForm.tags.join(", "))
   // 서버에 마지막으로 저장된 내용. 브라우저 임시 보관(localStorage)과 별개로, 지금 내용이 이것과 다르면
   // '저장 안 됨'이다 — 헤더 상태와 나가기 경고가 이 값을 본다.
@@ -856,16 +875,16 @@ export default function BlogPostEditor({
   }, [handleRedo, handleUndo])
 
   useEffect(() => {
-    const rawDraft = localStorage.getItem(draftStorageKey)
+    const rawDraft = readBlogDraft(draftStorageKey, canReviewDrafts)
     if (!rawDraft) return
     try {
       const savedDraft = JSON.parse(rawDraft) as BlogPostInput
-      if (!shouldUseStoredDraft(savedDraft, initialPost)) {
-        localStorage.removeItem(draftStorageKey)
+      if ((!canReviewDrafts && (savedDraft.visibility ?? "public") !== "public") || !shouldUseStoredDraft(savedDraft, initialPost)) {
+        removeBlogDraft(draftStorageKey)
         return
       }
       applySnapshot({
-        form: savedDraft,
+        form: { ...savedDraft, visibility: savedDraft.visibility ?? initialPost?.visibility ?? "public" },
         tagsInput: savedDraft.tags.join(", "),
         slugEdited: Boolean(savedDraft.slug),
       })
@@ -875,7 +894,7 @@ export default function BlogPostEditor({
     } catch {
       // Ignore malformed local drafts.
     }
-  }, [applySnapshot, draftStorageKey, initialPost])
+  }, [applySnapshot, canReviewDrafts, draftStorageKey, initialPost])
 
   useEffect(() => {
     if (skipNextAutosaveRef.current) {
@@ -887,21 +906,22 @@ export default function BlogPostEditor({
     setDraftState("dirty")
     const timer = window.setTimeout(() => {
       setDraftState("saving")
-      localStorage.setItem(draftStorageKey, JSON.stringify(form))
+      storeBlogDraft(draftStorageKey, JSON.stringify(form), restricted)
       setDraftState("saved")
       setLastSavedAt(new Date())
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [draftStorageKey, form])
+  }, [draftStorageKey, form, restricted])
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(TEMPLATE_STORAGE_KEY)
-      if (raw) setTemplates(JSON.parse(raw) as BlogTemplate[])
+      const { storage, key } = getBlogTemplateStore(TEMPLATE_STORAGE_KEY, restricted)
+      const raw = storage.getItem(key)
+      setTemplates(raw ? JSON.parse(raw) as BlogTemplate[] : [])
     } catch {
-      // Ignore malformed template data.
+      setTemplates([])
     }
-  }, [])
+  }, [restricted])
 
   const updateForm = <K extends keyof BlogPostInput>(key: K, value: BlogPostInput[K]) => {
     updateEditor((snapshot) => ({
@@ -1049,14 +1069,21 @@ export default function BlogPostEditor({
       const postId = initialPost?._uuid ?? initialPost?.id
       const url = postId ? `/api/admin/blog/${postId}` : "/api/admin/blog"
       const method = initialPost ? "PUT" : "POST"
-      const response = await adminFetch(url, { method, body: JSON.stringify(payload) })
+      // Preserve PostgreSQL timestamp precision and the version this local draft was based on.
+      const body = initialPost ? { ...payload, expectedUpdatedAt: formRef.current.updatedAt ?? savedPost?.updatedAt } : payload
+      const response = await adminFetch(url, { method, body: JSON.stringify(body) })
       if (response.status === 401) { startTransition(() => router.replace("/admin/login")); return }
       if (!response.ok) {
-        const data = (await response.json().catch(() => null)) as { error?: string } | null
+        const data = (await response.json().catch(() => null)) as { code?: string; error?: string } | null
+        if (response.status === 409 && data?.code === "BLOG_VERSION_CONFLICT") {
+          setNotice(SAVE_CONFLICT_NOTICE)
+          return
+        }
         setNotice(`${data?.error || "저장 중 문제가 발생했습니다."} ${LOCAL_DRAFT_NOTICE}`)
         return
       }
       const data = (await response.json()) as { post: BlogPost }
+      setSavedPost(data.post)
       const nextForm = toEditablePostInput(data.post)
       skipNextAutosaveRef.current = true
       applySnapshot({
@@ -1066,14 +1093,14 @@ export default function BlogPostEditor({
       })
       undoStackRef.current = []
       redoStackRef.current = []
-      localStorage.removeItem(draftStorageKey)
+      removeBlogDraft(draftStorageKey)
       setServerSnapshot(JSON.stringify({ form: nextForm, tagsInput: nextForm.tags.join(", ") }))
       setDraftState("saved")
       setLastSavedAt(new Date())
       setNotice(nextStatus === "published" ? "발행까지 완료했습니다." : "저장했습니다.")
       const savedPostId = data.post._uuid ?? data.post.id
       startTransition(() => {
-        router.push(`/admin/blog/${savedPostId}/edit`)
+        router.push(`/admin/blog/${savedPostId}/edit${showReviews ? "?reviews=1#blog-draft-reviews" : ""}`)
         router.refresh()
       })
     } catch {
@@ -1554,7 +1581,8 @@ export default function BlogPostEditor({
                       }
                       const next = [newTemplate, ...templates].slice(0, 10)
                       setTemplates(next)
-                      localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(next))
+                      const { storage, key } = getBlogTemplateStore(TEMPLATE_STORAGE_KEY, restricted)
+                      storage.setItem(key, JSON.stringify(next))
                       setTemplateName("")
                       setTemplateTab("load")
                     }}
@@ -1628,7 +1656,8 @@ export default function BlogPostEditor({
                                     onClick={() => {
                                       const next = templates.filter((item) => item.id !== t.id)
                                       setTemplates(next)
-                                      localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(next))
+                                      const { storage, key } = getBlogTemplateStore(TEMPLATE_STORAGE_KEY, restricted)
+                                      storage.setItem(key, JSON.stringify(next))
                                       setConfirmDeleteTemplateId(null)
                                     }}
                                     className="text-[11px] font-medium text-[#B85C33] hover:text-[#9A4A27] transition-colors"
@@ -2200,6 +2229,8 @@ export default function BlogPostEditor({
                       ))}
                     </ul>
 
+                    <BlogVisibilityControl canRestrict={canReviewDrafts} id="publish-visibility" value={form.visibility ?? "public"}
+                      onChange={(value) => updateForm("visibility", value)} readerPath={readerPath} />
                     <fieldset className="mt-4">
                       <legend className="mb-2 text-[12px] font-medium text-[#615D59]">공개 시점</legend>
                       <div className="grid grid-cols-2 gap-2">
@@ -2247,7 +2278,7 @@ export default function BlogPostEditor({
                         </div>
                       ) : form.status === "published" ? (
                         <p className="mt-2 text-[11px] leading-relaxed text-[#615D59]">
-                          이미 공개된 글입니다. 지금 발행하면 공개일이 현재 시각으로 바뀝니다. 날짜를 유지하려면 ‘저장’을 쓰세요.
+                          이미 발행한 글입니다. 지금 발행하면 발행일이 현재 시각으로 바뀝니다. 날짜를 유지하려면 ‘저장’을 쓰세요.
                         </p>
                       ) : null}
                     </fieldset>
@@ -2273,7 +2304,7 @@ export default function BlogPostEditor({
         </div>
 
         {notice && (() => {
-          const isError = /문제|오류|필수|입력/.test(notice)
+          const isError = /문제|오류|필수|입력|저장 충돌/.test(notice)
           return (
             <div
               role="status"
@@ -2284,6 +2315,9 @@ export default function BlogPostEditor({
               <span className={`inline-flex items-center gap-2 text-[13px] ${isError ? "text-[#8F2C2C]" : "text-[#084734]"}`}>
                 {isError ? <X className="h-3.5 w-3.5 shrink-0" /> : <Check className="h-3.5 w-3.5 shrink-0" />}
                 {notice}
+                {notice === SAVE_CONFLICT_NOTICE && initialPost && (
+                  <a href={`/admin/blog/${initialPost._uuid ?? initialPost.id}/edit`} target="_blank" rel="noopener noreferrer" className="shrink-0 underline">최신 글 열기</a>
+                )}
               </span>
               <button
                 type="button"
@@ -2333,7 +2367,7 @@ export default function BlogPostEditor({
         </nav>
 
         <main className="min-w-0 flex-1">
-          <div className="mx-auto max-w-[760px]">
+          <div className={`mx-auto ${reviewable && showReviews ? "max-w-[1080px]" : "max-w-[760px]"}`}>
 
             {/* 대표 이미지 */}
             <section aria-label="대표 이미지" className="mb-7">
@@ -2758,6 +2792,14 @@ export default function BlogPostEditor({
                 <ToolbarButton onClick={() => editorRef.current?.insertLink()} icon={<Link2 className="h-3 w-3" />}>링크</ToolbarButton>
                 <ToolbarButton onClick={() => editorRef.current?.insertImage()} icon={<ImageIcon className="h-3 w-3" />}>이미지</ToolbarButton>
                 <ToolbarButton onClick={() => editorRef.current?.insertDivider()} icon={<Minus className="h-3 w-3" />}>구분선</ToolbarButton>
+                {reviewable && <button
+                  type="button"
+                  aria-expanded={Boolean(showReviews)}
+                  aria-controls="blog-draft-reviews"
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => setShowReviews(previous => !previous)}
+                  className="inline-flex items-center rounded-lg border border-[#e8e8e4] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#084734]"
+                >첨삭</button>}
                 <button
                   type="button"
                   onClick={() => setShowAiTools((open) => !open)}
@@ -2905,19 +2947,33 @@ export default function BlogPostEditor({
                 </div>
               )}
 
-              <RichMarkdownEditor
-                ref={editorRef}
-                value={form.contentMarkdown}
-                onChange={(markdown) => updateForm("contentMarkdown", markdown)}
-                placeholder="본문을 작성해주세요"
-                imageUploadEndpoint="/api/admin/upload"
-                onTemplateClick={() => { setTemplateTab("load"); setShowTemplateModal(true) }}
-                onAiDraftClick={() => setShowAiTools(true)}
-                onSelectionOptimize={(text) => handleAiAction("optimize", undefined, text || undefined)}
-              />
-              <p className="mt-3 px-1 text-[11px] leading-5 text-[#615D59]">
-                문법 · **굵게** · *기울임* · ==강조== · {"{{green:브랜드색}}"} · [링크](url) · ![설명](/images/example.png) · {">"} 인용
-              </p>
+              <div className={reviewable && showReviews ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]" : ""}>
+                {reviewable && showReviews !== null && <div className={showReviews ? "min-w-0 scroll-mt-36 xl:order-last xl:sticky xl:top-[calc(var(--editor-header-h)+4rem)]" : "hidden"}>
+                  <BlogDraftReviewPanel
+                    key={savedPost?._uuid ?? "new"}
+                    postId={savedPost?._uuid}
+                    editorRef={editorRef}
+                    getMarkdown={() => { editorRef.current?.flush(); return formRef.current.contentMarkdown }}
+                    saveDraft={() => void handleSubmit("draft")}
+                    saving={isSubmitting}
+                  />
+                </div>}
+                <div className="min-w-0">
+                  <RichMarkdownEditor
+                    ref={editorRef}
+                    value={form.contentMarkdown}
+                    onChange={(markdown) => updateForm("contentMarkdown", markdown)}
+                    placeholder="본문을 작성해주세요"
+                    imageUploadEndpoint="/api/admin/upload"
+                    onTemplateClick={() => { setTemplateTab("load"); setShowTemplateModal(true) }}
+                    onAiDraftClick={() => setShowAiTools(true)}
+                    onSelectionOptimize={(text) => handleAiAction("optimize", undefined, text || undefined)}
+                  />
+                  <p className="mt-3 px-1 text-[11px] leading-5 text-[#615D59]">
+                    문법 · **굵게** · *기울임* · ==강조== · {"{{green:브랜드색}}"} · [링크](url) · ![설명](/images/example.png) · {">"} 인용
+                  </p>
+                </div>
+              </div>
             </section>
           </div>
         </main>
@@ -3015,6 +3071,8 @@ export default function BlogPostEditor({
                   ))}
                 </select>
               </PropertyRow>
+              <BlogVisibilityControl canRestrict={canReviewDrafts} id="settings-visibility" value={form.visibility ?? "public"}
+                      onChange={(value) => updateForm("visibility", value)} readerPath={readerPath} />
               <PropertyRow label="목록 노출" htmlFor="featured">
                 <label className="flex min-h-9 cursor-pointer items-center gap-2.5 px-2 text-[14px] text-[#31302E]">
                   <input

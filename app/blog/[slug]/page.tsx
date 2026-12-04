@@ -33,8 +33,8 @@ import {
   toAbsoluteUrl,
 } from "@/lib/seo"
 
-export const revalidate = 3600 // 1시간마다 재생성
-export const dynamicParams = true
+// 공개 범위를 바꾸는 즉시 기존 주소에서도 다시 권한을 확인한다.
+export const dynamic = "force-dynamic"
 
 async function getOptionalRelatedPosts(post: NonNullable<Awaited<ReturnType<typeof getPublishedPostBySlug>>>) {
   try {
@@ -94,12 +94,6 @@ export async function generateMetadata({
       images: [ogImage],
     },
   }
-}
-
-export async function generateStaticParams() {
-  // Supabase 블로그 본문은 빌드 워커에서 전체 사전 생성하지 않고 ISR로 생성한다.
-  // 일부 외부 수집 글 렌더링 중 Next 정적 워커가 4GB 힙 한계에 닿는 것을 방지한다.
-  return []
 }
 
 interface BlogDetailPageProps {

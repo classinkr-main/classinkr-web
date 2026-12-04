@@ -6,6 +6,12 @@ export type BlogPostStatus = "draft" | "review" | "published" | "archived"
  */
 export const BLOG_AI_STREAM_ERROR_MARKER = "\u0000[AI_STREAM_ERROR]"
 
+export type BlogPostVisibility = "public" | "unlisted" | "managers"
+
+export function isBlogPostVisibility(value: unknown): value is BlogPostVisibility {
+  return value === "public" || value === "unlisted" || value === "managers"
+}
+
 export interface BlogPostCTA {
   eyebrow: string
   title: string
@@ -73,11 +79,13 @@ export interface BlogPost {
   pageLayout: "standard" | "minimal"
   cta: BlogPostCTA
   status: BlogPostStatus
+  visibility?: BlogPostVisibility
+  shareToken?: string
   published?: boolean
   deletedAt?: string
 }
 
-export type BlogPostInput = Omit<BlogPost, "id">
+export type BlogPostInput = Omit<BlogPost, "id" | "shareToken">
 
 export const CATEGORIES = [
   "전체", "인사이트", "제품", "성공 사례",

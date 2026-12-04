@@ -9,6 +9,8 @@
 import { renderTitleOgImage } from "@/lib/og/template"
 import { getPublishedPostBySlug } from "@/lib/repositories/blog"
 
+export const dynamic = "force-dynamic"
+
 // 줄바꿈·말줄임은 템플릿(lib/og/fit-text.ts)이 2줄에 맞춰 정한다. 맞춤 계산이 길어지지 않게 비정상적으로 긴 입력만 먼저 줄인다.
 const MAX_TITLE_LENGTH = 200
 
@@ -38,8 +40,11 @@ export async function GET(
     // 조회 실패 시 기본 카피로 폴백
   }
 
-  return renderTitleOgImage({
+  const image = await renderTitleOgImage({
     kicker: category,
     title: Array.from(title).slice(0, MAX_TITLE_LENGTH).join(""),
   })
+  // 이미지 응답도 공개 범위 변경 후 공유 캐시에서 예전 제목을 돌려주지 않게 한다.
+  image.headers.set("Cache-Control", "private, no-store")
+  return image
 }

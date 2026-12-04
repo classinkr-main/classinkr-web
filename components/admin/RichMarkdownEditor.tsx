@@ -37,6 +37,8 @@ import {
   TEMP_ATTACHMENT_IMAGE_ERROR,
   UNSAFE_IMAGE_URL_ERROR,
 } from "@/lib/admin/public-content-validation"
+import { reviewSelectionInDocument } from "@/lib/admin/blog-review-selection"
+import type { ReviewSelection } from "@/lib/blog-draft-review"
 import { getAdminToken } from "@/lib/admin-client"
 
 // 공개 렌더러 전용 인라인 문법({{green:…}}, ==…==)을 편집기의 진짜 서식(마크)으로 읽고 쓴다.
@@ -304,6 +306,8 @@ const EMIT_DEBOUNCE_MS = 200
 export interface RichMarkdownEditorHandle {
   /** 디바운스로 대기 중인 본문 변경을 부모로 즉시 전파한다 — 저장(버튼/Cmd+S) 직전에 호출. */
   flush: () => void
+  getReviewSelection: () => ReviewSelection | null
+  replaceReviewSelection: (anchor: ReviewSelection, text: string) => boolean
   toggleBold: () => void
   toggleItalic: () => void
   setHeading: (level: 2 | 3) => void
@@ -763,6 +767,19 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
       flush: () => {
         if (!editor) return
         emitPendingChange(editor)
+      },
+      getReviewSelection: () => {
+        if (!editor || editor.isDestroyed || editor.view.composing) return null
+        const { from, to } = editor.state.selection
+        return reviewSelectionInDocument(editor.state.doc, from, to)
+      },
+      replaceReviewSelection: (anchor, text) => {
+        if (!editor || editor.isDestroyed || editor.view.composing) return false
+        const current = reviewSelectionInDocument(editor.state.doc, anchor.from_pos, anchor.to_pos)
+        if (!current || current.quote !== anchor.quote) return false
+        editor.view.dispatch(editor.state.tr.insertText(text, anchor.from_pos, anchor.to_pos))
+        emitPendingChange(editor)
+        return true
       },
       toggleBold: () => editor?.chain().focus().toggleBold().run(),
       toggleItalic: () => editor?.chain().focus().toggleItalic().run(),

@@ -1,5 +1,7 @@
 "use client"
 
+import { clearPrivateBlogStorage } from "@/lib/admin/blog-editor-storage"
+
 const STORAGE_KEYS = [
   "admin_password",
   "admin_token",
@@ -557,6 +559,7 @@ export function clearAdminSessionStorage() {
     sessionStorage.removeItem(key)
   })
 
+  clearPrivateBlogStorage()
   clearAdminRequestCache(ADMIN_CACHE_SCOPE_ALL)
 }
 

@@ -48,6 +48,12 @@ npm run check:db --  --strict
 
 ## 배포 순서 규칙
 
+### 블로그 열람 범위와 초안 첨삭
+
+[초안 첨삭 테이블](../../supabase/migrations/20261203101556_blog_draft_reviews.sql)과 [열람 범위·공개 읽기 정책](../../supabase/migrations/20261203101654_blog_post_visibility.sql)을 서울 프로젝트에 먼저 적용한다. 기존 글에는 전체 공개 범위가 지정되며 발행 상태와 예약 시각은 그대로 유지된다. `npm run check:db`로 두 계약을 확인한다.
+
+새 코드 배포가 완료되고 기존 서비스 역할로 공개 글을 읽던 배포가 더 이상 운영 데이터를 제공하지 않는 것을 확인한 뒤 제한된 글을 발행한다. 운영 DB에 연결된 과거 Production·Preview의 개별 배포 URL도 보호하거나 폐기한다. 이전 서비스 역할은 DB의 행 보안 정책을 우회할 수 있다. 링크 공개와 매니저 전용 글을 만든 뒤에는 열람 범위를 모르는 버전으로 롤백하지 않는다.
+
 ### 견적 팀 템플릿
 
 [20261021_quote_team_templates.sql](../../supabase/migrations/20261021_quote_team_templates.sql)은
