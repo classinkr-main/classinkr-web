@@ -126,7 +126,7 @@ export interface AdminCrmOverview {
   }
   xiaoshouyi: {
     configured: boolean
-    authMode: "access_token" | "service_oauth" | "missing"
+    authMode: "access_token" | "service_oauth" | "compass_readonly" | "missing"
     missingEnvGroups: string[]
     objectCount: number
     pageSize: number

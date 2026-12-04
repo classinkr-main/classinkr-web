@@ -113,7 +113,7 @@ export interface ExternalCrmSyncPreflight {
   hasBaseUrl: boolean
   hasAccessToken: boolean
   hasServiceCredentials: boolean
-  authMode: "access_token" | "service_oauth" | "missing"
+  authMode: "access_token" | "service_oauth" | "compass_readonly" | "missing"
   missingEnvGroups: string[]
   pageSize: number
   maxPages: number
@@ -443,7 +443,8 @@ async function getRuntimeSelectedObjects(): Promise<XiaoshouyiObjectConfig[]> {
 }
 
 export function getXiaoshouyiSyncPreflight(): ExternalCrmSyncPreflight {
-  const hasBaseUrl = Boolean(
+  const bridge = Boolean(readEnv("HOME_NEO_SNAPSHOT_SECRET"))
+  const hasBaseUrl = bridge || Boolean(
     readEnv("XIAOSHOUYI_BASE_URL") ??
       readEnv("XIAOSHOUYI_API_BASE_URL") ??
       readEnv("XIAOSHOUYI_API_URL") ??
@@ -459,7 +460,7 @@ export function getXiaoshouyiSyncPreflight(): ExternalCrmSyncPreflight {
   )
   const missingEnvGroups: string[] = []
   if (!hasBaseUrl) missingEnvGroups.push("XIAOSHOUYI_BASE_URL")
-  if (!hasAccessToken && !hasServiceCredentials) {
+  if (!bridge && !hasAccessToken && !hasServiceCredentials) {
     missingEnvGroups.push("XIAOSHOUYI_ACCESS_TOKEN 또는 service OAuth credentials")
   }
 
@@ -472,11 +473,11 @@ export function getXiaoshouyiSyncPreflight(): ExternalCrmSyncPreflight {
   }))
 
   return {
-    configured: hasBaseUrl && (hasAccessToken || hasServiceCredentials),
+    configured: bridge || hasBaseUrl && (hasAccessToken || hasServiceCredentials),
     hasBaseUrl,
     hasAccessToken,
     hasServiceCredentials,
-    authMode: hasAccessToken ? "access_token" : hasServiceCredentials ? "service_oauth" : "missing",
+    authMode: bridge ? "compass_readonly" : hasAccessToken ? "access_token" : hasServiceCredentials ? "service_oauth" : "missing",
     missingEnvGroups,
     pageSize,
     maxPages,
@@ -647,17 +648,48 @@ function hashPayload(record: Record<string, unknown>) {
 }
 
 
+type SnapshotSource = { kind: "compass"; secret: string } | { kind: "direct"; config: XiaoshouyiConfig; token: string }
+
+async function snapshotSource(bridge: string | null, config: XiaoshouyiConfig | null): Promise<SnapshotSource | null> {
+  if (bridge) return { kind: "compass", secret: bridge }
+  if (!config) return null
+  const token = await getAccessToken(config)
+  return token ? { kind: "direct", config, token } : null
+}
+
+/** Same read path as the scheduled sync. No mirror changes or NEO writes. */
+export async function checkNeoSnapshotConnection() {
+  const source = await snapshotSource(readEnv("HOME_NEO_SNAPSHOT_SECRET"), getXiaoshouyiConfig())
+  if (!source) throw new Error("NEO snapshot source unavailable")
+  const objects = await getRuntimeSelectedObjects()
+  const object = objects.find(o => o.objectApiKey === "account") ?? objects[0]
+  if (!object) throw new Error("NEO snapshot catalog is empty")
+  const records = await queryXiaoshouyiRecords(source, object, 1, 0)
+  return { source: source.kind, object: object.objectApiKey, rows: records.length }
+}
+
 async function queryXiaoshouyiRecords(
-  config: XiaoshouyiConfig,
-  token: string,
+  source: SnapshotSource,
   object: XiaoshouyiObjectConfig,
   pageSize: number,
-  offset: number
+  offset: number,
+  since?: number
 ) {
   const orderBy = resolveXiaoshouyiOrderBy(object.fields, object.orderBy)
   const whereClause = object.whereClause?.trim()
   const whereSql = whereClause ? ` WHERE ${whereClause}` : ""
   const query = `SELECT ${object.fields.join(",")} FROM ${object.objectApiKey}${whereSql} ORDER BY ${orderBy} LIMIT ${offset},${pageSize}`
+  if (source.kind === "compass") {
+    const response = await fetch("https://mkt.classin.co.kr/api/webhook/home-neo-snapshot", {
+      method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(45_000),
+      headers: { Authorization: `Bearer ${source.secret}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ object: object.objectApiKey, limit: pageSize, offset, since,
+        digest: createHash("sha256").update(query).digest("hex") }),
+    })
+    if (!response.ok) throw new Error(`Compass NEO snapshot ${object.objectApiKey}: HTTP ${response.status}`)
+    return parseXiaoshouyiQueryRecords(await response.json(), object.objectApiKey)
+  }
+  const { config, token } = source
   const url = new URL(`${config.baseUrl}/rest/data/v2/query`)
   url.searchParams.set("q", query)
 
@@ -964,8 +996,7 @@ async function getActiveSyncRunReuse(): Promise<ExternalCrmSyncResult | null> {
 }
 
 async function syncXiaoshouyiObject(
-  config: XiaoshouyiConfig,
-  token: string,
+  source: SnapshotSource,
   object: XiaoshouyiObjectConfig,
   trigger: ExternalCrmSyncTrigger,
   budget: { deadlineAt: number; onPage?: () => Promise<void> } = { deadlineAt: Number.POSITIVE_INFINITY }
@@ -1001,7 +1032,7 @@ async function syncXiaoshouyiObject(
     const queryObject: XiaoshouyiObjectConfig = { ...object, whereClause: withIncrementalWhere(object.whereClause, plan) }
     for (let page = 0; page < maxPages; page += 1) {
       const offset = page * pageSize
-      const records = await queryXiaoshouyiRecords(config, token, queryObject, pageSize, offset)
+      const records = await queryXiaoshouyiRecords(source, queryObject, pageSize, offset, plan.mode === "incremental" ? Math.floor(plan.sinceMs) : undefined)
       pagesScanned += 1
       rowsScanned += records.length
       nextOffset = offset + records.length
@@ -1168,8 +1199,9 @@ export async function syncXiaoshouyiSnapshots(
   const active = await getActiveSyncRunReuse()
   if (active) return active
 
+  const bridge = readEnv("HOME_NEO_SNAPSHOT_SECRET")
   const config = getXiaoshouyiConfig()
-  if (!config) {
+  if (!bridge && !config) {
     const message = "Missing Xiaoshouyi base URL"
     await createRun("all", trigger, "skipped", message)
     return {
@@ -1203,8 +1235,8 @@ export async function syncXiaoshouyiSnapshots(
 
   const results: ExternalCrmSyncObjectResult[] = []
   try {
-    const token = await getAccessToken(config)
-    if (!token) {
+    const source = await snapshotSource(bridge, config)
+    if (!source) {
       const message = "Missing Xiaoshouyi access token or service credentials"
       await finishRun(coordinatorRunId, { status: "skipped", error: message })
       await createRun("all", trigger, "skipped", message)
@@ -1232,7 +1264,7 @@ export async function syncXiaoshouyiSnapshots(
       }
       const completed = results.length
       results.push(
-        await syncXiaoshouyiObject(config, token, object, trigger, {
+        await syncXiaoshouyiObject(source, object, trigger, {
           deadlineAt,
           onPage: () => heartbeatRun(coordinatorRunId, completed, object.objectApiKey),
         })
