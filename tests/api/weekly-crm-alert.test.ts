@@ -42,8 +42,10 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 
 describe("홈페이지 주간 대조", () => {
-  it("대조 주간의 두 달을 KST로 고른다", () => {
-    expect(weeklyMonths(new Date("2026-12-04T08:00Z"))).toEqual(["2026-11", "2026-12"])
+  it("12월 첫 주부터 시작하고 이후 월 경계는 KST 기준으로 대조한다", () => {
+    expect(weeklyMonths(new Date("2026-11-27T08:00Z"))).toEqual([])
+    expect(weeklyMonths(new Date("2026-12-04T08:00Z"))).toEqual(["2026-12"])
+    expect(weeklyMonths(new Date("2027-01-01T08:00Z"))).toEqual(["2026-12", "2027-01"])
   })
   it("동일 담당·지표의 목표와 실적이 모두 달라도 한 건이다", () => {
     const pairs = Object.fromEntries(KPI_METRICS.map(k => [k, { actual: 1, goal: 2 }])) as KpiRow["pairs"]
