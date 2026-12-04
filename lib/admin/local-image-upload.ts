@@ -50,3 +50,18 @@ export function normalizeLocalImageFiles<T extends LocalImageFileLike>(
 export function hasAttachmentImageReference(value: string) {
   return ATTACHMENT_IMAGE_REFERENCE_PATTERN.test(value)
 }
+
+export function localImageFileFromDataUrl(value: string, name: string): File | null {
+  const header = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(value)
+  if (!header) return null
+
+  const encoded = value.slice(header[0].length)
+  if (encoded.length > Math.ceil(MAX_LOCAL_IMAGE_BYTES / 3) * 4) return null
+
+  try {
+    const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0))
+    return bytes.length > 0 ? new File([bytes], name, { type: header[1].toLowerCase() }) : null
+  } catch {
+    return null
+  }
+}

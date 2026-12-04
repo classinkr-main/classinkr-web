@@ -21,7 +21,7 @@ import Image from "@tiptap/extension-image"
 import { TableKit } from "@tiptap/extension-table"
 import { Markdown } from "tiptap-markdown"
 import { Image as ImageIcon, LayoutTemplate, Link2, Loader2, Sparkles, Upload, Wand2, X } from "lucide-react"
-import type { JSONContent, MarkdownParseHelpers, MarkdownParseResult, MarkdownToken } from "@tiptap/core"
+import type { EditorEvents, JSONContent, MarkdownParseHelpers, MarkdownParseResult, MarkdownToken } from "@tiptap/core"
 import {
   buildSlashCommandMarkdown,
   filterSlashCommands,
@@ -30,6 +30,7 @@ import {
 import {
   hasAttachmentImageReference,
   LOCAL_IMAGE_ACCEPT,
+  localImageFileFromDataUrl,
   normalizeLocalImageFiles,
 } from "@/lib/admin/local-image-upload"
 import {
@@ -149,6 +150,20 @@ function getClipboardImageFiles(dataTransfer: DataTransfer) {
   if (itemFiles.length > 0) return itemFiles
 
   return Array.from(dataTransfer.files ?? []).filter((file) => file.type.startsWith("image/"))
+}
+
+function getStandaloneEmbeddedImages(html: string): HTMLImageElement[] {
+  if (!/data:image\//i.test(html)) return []
+
+  const template = document.createElement("template")
+  template.innerHTML = html
+  const images = Array.from(template.content.querySelectorAll("img"))
+
+  // 글과 섞인 HTML은 기본 붙여넣기에 맡겨 본문이 유실되지 않게 한다.
+  if (template.content.textContent?.trim() || images.some((image) => !/^data:image\//i.test(image.getAttribute("src") ?? ""))) {
+    return []
+  }
+  return images
 }
 
 function escapeMarkdown(value: string) {
@@ -358,7 +373,8 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
     const [imageAlt, setImageAlt] = useState("")
     const [imageWidth, setImageWidth] = useState<(typeof IMAGE_WIDTH_PRESETS)[number]["value"]>("")
     const [imageError, setImageError] = useState("")
-    const [uploadingImages, setUploadingImages] = useState(false)
+    const [pendingImageUploads, setPendingImageUploads] = useState(0)
+    const uploadingImages = pendingImageUploads > 0
     const [draggingImages, setDraggingImages] = useState(false)
     const [slashMenu, setSlashMenu] = useState<{ query: string; range: SavedSelection } | null>(null)
     const [slashIndex, setSlashIndex] = useState(0)
@@ -422,15 +438,15 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
     )
 
     const closeImageDialog = () => {
+      savedSelection.current = null
       setShowImageDialog(false)
       setImageError("")
     }
 
     const selectedWidth = () => normalizeImageWidth(imageWidth) ?? undefined
 
-    const insertImages = (items: ImageInsertItem[]) => {
-      if (!editor || items.length === 0) return
-      const selection = savedSelection.current
+    const insertImages = (items: ImageInsertItem[], selection: SavedSelection | null) => {
+      if (!editor || editor.isDestroyed || items.length === 0) return
       const chain = editor.chain().focus()
       if (selection) chain.setTextSelection(selection)
 
@@ -449,7 +465,6 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
           ])
         )
         .run()
-      savedSelection.current = null
     }
 
     const uploadFile = async (file: File) => {
@@ -470,47 +485,70 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
       return data.url
     }
 
-    const handleFiles = async (files: FileList | File[]) => {
-      const result = normalizeLocalImageFiles(Array.from(files))
+    const handleFiles = async (
+      files: FileList | File[],
+      selection: SavedSelection | null,
+      fromDialog = false
+    ) => {
+      if (!editor || editor.isDestroyed) return
+      const result = normalizeLocalImageFiles(files)
       if (!result.ok) {
         setImageError(result.message)
         return
       }
       if (result.files.length === 0) return
 
-      setUploadingImages(true)
+      let target = selection ?? editor.state.selection
+      // 업로드 사이에 입력이나 다른 이미지 삽입이 일어나도 그 위치에 맞춰 삽입한다.
+      const mapTarget = ({ transaction }: EditorEvents["transaction"]) => {
+        const from = transaction.mapping.map(target.from, 1)
+        const to = target.from === target.to ? from : Math.max(from, transaction.mapping.map(target.to, -1))
+        target = { from, to }
+      }
+      editor.on("transaction", mapTarget)
+      setPendingImageUploads((count) => count + 1)
       setImageError("")
+      const uploaded: ImageInsertItem[] = []
       try {
-        const uploaded: ImageInsertItem[] = []
         for (const file of result.files) {
           const src = await uploadFile(file)
           const filename = file.name || `clipboard-image-${uploaded.length + 1}`
           uploaded.push({
             src,
-            alt: imageAlt.trim() || filename.replace(/\.[^.]+$/, ""),
-            width: selectedWidth(),
+            alt: (fromDialog && imageAlt.trim()) || filename.replace(/\.[^.]+$/, ""),
+            width: fromDialog ? selectedWidth() : undefined,
           })
         }
-        insertImages(uploaded)
-        setImageAlt("")
-        closeImageDialog()
+        if (fromDialog) {
+          setImageAlt("")
+          closeImageDialog()
+        }
       } catch (error) {
         setImageError(error instanceof Error ? error.message : "이미지 업로드 중 오류가 발생했습니다.")
       } finally {
-        setUploadingImages(false)
-        if (fileInputRef.current) fileInputRef.current.value = ""
+        editor.off("transaction", mapTarget)
+        setPendingImageUploads((count) => count - 1)
+        if (fromDialog && fileInputRef.current) fileInputRef.current.value = ""
       }
+      insertImages(uploaded, target)
     }
 
     const hasDraggedFiles = (event: DragEvent<HTMLElement>) =>
       Array.from(event.dataTransfer.types).includes("Files")
 
-    const saveDropSelection = (event: DragEvent<HTMLElement>) => {
-      const position = editor?.view.posAtCoords({
-        left: event.clientX,
-        top: event.clientY,
-      })
-      if (position) savedSelection.current = { from: position.pos, to: position.pos }
+    const handleEmbeddedImages = (html: string, selection: SavedSelection | null) => {
+      const images = getStandaloneEmbeddedImages(html)
+      if (images.length === 0) return false
+
+      const files = images.map((image, index) =>
+        localImageFileFromDataUrl(image.getAttribute("src") ?? "", image.alt.trim() || `clipboard-image-${index + 1}`)
+      )
+      if (files.every((file): file is File => file !== null)) {
+        void handleFiles(files, selection)
+      } else {
+        setImageError("클립보드 이미지를 읽을 수 없습니다. 5MB 이하 이미지 파일을 올려주세요.")
+      }
+      return true
     }
 
     const handleEditorDragEnter = (event: DragEvent<HTMLDivElement>) => {
@@ -534,37 +572,34 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
 
     const handleEditorDrop = (event: DragEvent<HTMLDivElement>) => {
       if (!imageUploadEndpoint) return
+      setDraggingImages(false)
       const files = Array.from(event.dataTransfer.files)
-      if (files.length === 0) return
+      const position = editor?.view.posAtCoords({ left: event.clientX, top: event.clientY })
+      const selection = position ? { from: position.pos, to: position.pos } : null
+      if (files.length > 0) {
+        void handleFiles(files, selection)
+      } else if (!handleEmbeddedImages(event.dataTransfer.getData("text/html"), selection)) {
+        return
+      }
       event.preventDefault()
       event.stopPropagation()
-      setDraggingImages(false)
-      saveDropSelection(event)
-      void handleFiles(files)
     }
 
     const handleEditorPaste = (event: ClipboardEvent<HTMLDivElement>) => {
       if (!imageUploadEndpoint) return
 
       const files = getClipboardImageFiles(event.clipboardData)
-      if (files.length > 0) {
-        event.preventDefault()
-        event.stopPropagation()
-        if (editor) {
-          const { from, to } = editor.state.selection
-          savedSelection.current = { from, to }
-        }
-        void handleFiles(files)
-        return
-      }
-
+      const selection = editor?.state.selection ?? null
       const html = event.clipboardData.getData("text/html")
-      const text = event.clipboardData.getData("text/plain")
-      if (hasAttachmentImageReference(html) || hasAttachmentImageReference(text)) {
-        event.preventDefault()
-        event.stopPropagation()
+      if (files.length > 0) {
+        void handleFiles(files, selection)
+      } else if (!handleEmbeddedImages(html, selection)) {
+        const text = event.clipboardData.getData("text/plain")
+        if (!hasAttachmentImageReference(html) && !hasAttachmentImageReference(text)) return
         setImageError(TEMP_ATTACHMENT_IMAGE_ERROR)
       }
+      event.preventDefault()
+      event.stopPropagation()
     }
 
     const canOpenSlashMenu = () => {
@@ -952,7 +987,7 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
                       multiple
                       className="hidden"
                       onChange={(event) => {
-                        if (event.target.files) void handleFiles(event.target.files)
+                        if (event.target.files) void handleFiles(event.target.files, savedSelection.current, true)
                       }}
                     />
                     <button
@@ -994,7 +1029,7 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
                         setImageError(imageUrl.trim() ? UNSAFE_IMAGE_URL_ERROR : "이미지 URL을 입력해주세요.")
                         return
                       }
-                      insertImages([{ src, alt: imageAlt.trim(), width: selectedWidth() }])
+                      insertImages([{ src, alt: imageAlt.trim(), width: selectedWidth() }], savedSelection.current)
                       setImageUrl("")
                       setImageAlt("")
                       closeImageDialog()
@@ -1045,6 +1080,7 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
           </div>
         )}
 
+        {/* 파일과 함께 온 HTML을 ProseMirror가 먼저 삽입하지 않도록 캡처 단계에서 처리한다. */}
         <div
           className={`relative min-h-[600px] rounded-2xl border bg-[#fcfcfb] px-5 py-4 transition-colors focus-within:border-[#084734] ${
             draggingImages ? "border-[#084734]" : "border-[#e8e8e4]"
@@ -1052,8 +1088,8 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
           onDragEnter={handleEditorDragEnter}
           onDragOver={handleEditorDragOver}
           onDragLeave={handleEditorDragLeave}
-          onDrop={handleEditorDrop}
-          onPaste={handleEditorPaste}
+          onDropCapture={handleEditorDrop}
+          onPasteCapture={handleEditorPaste}
           onKeyDown={handleEditorKeyDown}
         >
           <EditorContent editor={editor} />

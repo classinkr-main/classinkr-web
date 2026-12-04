@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   hasAttachmentImageReference,
+  localImageFileFromDataUrl,
   MAX_LOCAL_IMAGE_BYTES,
   normalizeLocalImageFiles,
 } from "@/lib/admin/local-image-upload"
@@ -51,5 +52,18 @@ describe("admin docs local image uploads", () => {
     expect(hasAttachmentImageReference("![image](attachment:abc:image.png)")).toBe(true)
     expect(hasAttachmentImageReference("attachment:abc is mentioned as plain text")).toBe(false)
     expect(hasAttachmentImageReference("![image](/docs/files/image.png)")).toBe(false)
+  })
+
+  it("turns a clipboard-embedded image into an uploadable file", async () => {
+    const file = localImageFileFromDataUrl("data:IMAGE/PNG;base64,iVBORw0KGgo=", "clipboard-image")
+    expect(file).toMatchObject({ name: "clipboard-image", type: "image/png", size: 8 })
+    expect(await file?.bytes()).toEqual(Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10))
+  })
+
+  it("rejects invalid or oversized embedded data before building a file", () => {
+    expect(localImageFileFromDataUrl("https://example.com/image.png", "image")).toBeNull()
+    expect(localImageFileFromDataUrl("data:image/png;base64,%%%", "invalid")).toBeNull()
+    const oversized = "A".repeat(Math.ceil(MAX_LOCAL_IMAGE_BYTES / 3) * 4 + 4)
+    expect(localImageFileFromDataUrl(`data:image/png;base64,${oversized}`, "oversized")).toBeNull()
   })
 })
