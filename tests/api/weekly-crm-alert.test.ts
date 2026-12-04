@@ -36,6 +36,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date("2026-12-04T08:00:00Z"))
   vi.stubEnv("CRON_SECRET", "cron")
+  vi.stubEnv("CRM_WECOM_ALERTS_ENABLED", "1")
   vi.stubEnv("WECOM_NEO_SYNC_WEBHOOK_URL", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=example")
   h.receipt.clear()
   h.managers.clear()
@@ -90,6 +91,13 @@ describe("홈페이지 주간 대조", () => {
     expect(card?.emphasis_content.title).toBe("1")
     expect(card?.sub_title_text).toContain("12월 컴퍼스 평가표  ·  원천 확인 불가")
     expect(weeklyCard("2026-12-04", [checks[1]])?.template_card.source.desc_color).toBe(1)
+  })
+  it("일시 중지하면 정기·테스트 발송을 모두 건너뛴다", async () => {
+    vi.stubEnv("CRM_WECOM_ALERTS_ENABLED", "0")
+    expect((await (await GET(req())).json()).status).toBe("paused")
+    expect((await (await POST(req())).json()).status).toBe("paused")
+    expect(send).not.toHaveBeenCalled()
+    expect(h.receipt.size).toBe(0)
   })
   it("권한과 요일을 검사하고 미리보기는 발송하지 않는다", async () => {
     expect((await POST(req("", "wrong"))).status).toBe(401)

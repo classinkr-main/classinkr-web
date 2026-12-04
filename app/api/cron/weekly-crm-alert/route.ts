@@ -14,6 +14,9 @@ export const maxDuration = 180
 async function handle(req: NextRequest, sample: boolean) {
   if (checkCronAuth(req) !== "ok") return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const dryRun = req.nextUrl.searchParams.get("dryRun") === "1"
+  if (!dryRun && process.env.CRM_WECOM_ALERTS_ENABLED !== "1") {
+    return NextResponse.json({ status: "paused" })
+  }
   const now = new Date()
   const day = businessDateAsUtc(now)
   if (!sample && !dryRun && day.getUTCDay() !== 5) return NextResponse.json({ status: "outside_schedule" })

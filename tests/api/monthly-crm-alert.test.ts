@@ -26,6 +26,7 @@ it("정상은 생략하고 확인 불가와 미동기화 건수를 구별한다"
 
 it("월말에만 조회하고 미리보기는 전송하지 않으며 주간과 별도 키로 보낸다", async () => {
   vi.stubEnv("CRON_SECRET", "test")
+  vi.stubEnv("CRM_WECOM_ALERTS_ENABLED", "1")
   vi.useFakeTimers()
   const req = (path: string, token = "test") => new NextRequest("https://example.org/" + path, { headers: { authorization: "Bearer " + token } })
   mocks.read.mockResolvedValue([{ label: "담당", count: 1 }])
@@ -39,4 +40,15 @@ it("월말에만 조회하고 미리보기는 전송하지 않으며 주간과 �
   mocks.send.mockResolvedValue({ http: 200, body: { status: "sent" } })
   expect((await (await GET(req(""))).json()).status).toBe("sent")
   expect(mocks.send).toHaveBeenCalledWith("configured", "2026-12-31", "monthly", expect.any(Object), [])
+})
+
+it("일시 중지하면 월말에도 발송하지 않는다", async () => {
+  vi.stubEnv("CRON_SECRET", "test")
+  vi.stubEnv("CRM_WECOM_ALERTS_ENABLED", "0")
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-12-31T02:00Z"))
+  const req = new NextRequest("https://example.org/cron", { headers: { authorization: "Bearer test" } })
+  expect((await (await GET(req)).json()).status).toBe("paused")
+  expect(mocks.read).not.toHaveBeenCalled()
+  expect(mocks.send).not.toHaveBeenCalled()
 })
