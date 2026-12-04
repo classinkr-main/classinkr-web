@@ -219,7 +219,7 @@ describe("CSV", () => {
       "row,예시A,2026-12,total,,10000,10000,10000",
       "row,예시A,2026-12,confirmed,,10000,10000,10000",
     ])
-    expect(lines).toContain("check,예시C,2026-12,confirmed,,200,,,,,예시학원9,6,,auto_promote,빨간 예정 칸 2026-12-15")
+    expect(lines).toContain("check,예시C,2026-12,confirmed,,200,,,,,예시학원9,6,,auto_promote,빨간 예정 칸 2026-12-14")
   })
 
   it("글자 칸의 쉼표·따옴표는 감싸고, 수식처럼 보이는 글자는 ' 를 붙인다", () => {

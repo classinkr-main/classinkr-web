@@ -258,12 +258,12 @@ describe("T9 시간 경과 — 빨간 예정 칸은 읽는 날에 확정이 된�
     expect(report.status).toBe("same")
   })
 
-  it("12/1 에 읽으면 w1 만 확정, w3 ¥200 은 12/15 에 저절로 확정(autoPromote)", () => {
+  it("12/1 에 읽으면 w1 만 확정, w3 ¥200 은 12/14(월 — 월~일 주의 w3 시작)에 저절로 확정(autoPromote)", () => {
     const report = run(sheetInput(grid), ledgerInput(deals), { asOf: "2026-12-01" })
     expect(cell(report, "예시C", "2026-12", "confirmed")).toMatchObject({ sheet: 100, ledger: 100, deltaTime: 0 })
     expect(cell(report, "예시C", "2026-12", "expected")).toMatchObject({ sheet: 200, ledger: 200, deltaTime: 0 })
     expect(report.checks.autoPromote.cells).toEqual([
-      expect.objectContaining({ customer: "예시학원9", month: "2026-12", amount: 200, when: "2026-12-15", reason: "red_week" }),
+      expect.objectContaining({ customer: "예시학원9", month: "2026-12", amount: 200, when: "2026-12-14", reason: "red_week" }),
     ])
     expect(report.checks.stuckAfterLock.rows).toEqual([])
   })
@@ -276,7 +276,7 @@ describe("T9 시간 경과 — 빨간 예정 칸은 읽는 날에 확정이 된�
     expect(cell(report, "예시C", "2026-12", "expected")).toMatchObject({ sheet: 200, ledger: 0, deltaTime: -200 })
     expect(cell(report, "예시C", "2026-12", "total")).toMatchObject({ delta: 0, deltaTime: 0 })
     const rollover = report.rowDiffs.find((diff) => diff.cause === "pending_rollover")!
-    expect(rollover.detail).toContain("w3(12-15 시작)")
+    expect(rollover.detail).toContain("w3(12-14 시작)")
     // 시간 경과만으로는 잠금을 막지 않는다
     expect(report.status).toBe("explained")
   })
