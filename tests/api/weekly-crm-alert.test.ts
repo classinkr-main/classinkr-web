@@ -6,14 +6,17 @@ import { reconcileRevLedger } from "@/lib/branch/reconcile/rev-ledger-reconcile"
 import { revGrid, sheetInput, mirrorDeals, ledgerInput, BASE_ROWS, AS_OF, SYNC_AT, NOW, monthCol } from "../branch/reconcile/fixtures/rev-reconcile-fixtures"
 import { KPI_METRICS, type KpiRow } from "@/lib/branch/parsers/kpi"
 
-const h = vi.hoisted(() => ({ receipt: new Map<string, string>(), collect: vi.fn() }))
+const h = vi.hoisted(() => ({ receipt: new Map<string, string>(), collect: vi.fn(), managers: new Map<string, string[]>(), bindings: [] as { manager_name: string; wecom_user_id: string | null; mobile: string | null }[] }))
 vi.mock("@/lib/branch/weekly-crm-alert", async (getActual) => ({
   ...await getActual<typeof import("@/lib/branch/weekly-crm-alert")>(), readWeeklyChecks: h.collect,
 }))
-vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ from: () => ({
-  insert: async (row: { period: string; mode: string; status: string }) => {
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ from: (table: string) => table === "weekly_crm_alert_wecom_members" ? {
+  select: () => ({ in: (_: string, names: string[]) => ({ data: h.bindings.filter(b => names.includes(b.manager_name)) }) }),
+} : ({
+  insert: async (row: { period: string; mode: string; status: string; manager_names: string[] }) => {
     const key = row.period + row.mode
     if (h.receipt.has(key)) return { error: { code: "23505" } }
+    h.managers.set(key, row.manager_names)
     h.receipt.set(key, row.status)
     return {}
   },
@@ -24,7 +27,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ fro
     return { select: () => ({ single: result, maybeSingle: result }) }
   } }),
   select: () => ({ match: (q: { period: string; mode: string }) => ({
-    single: () => ({ data: { status: h.receipt.get(q.period + q.mode) } }),
+    single: () => ({ data: { status: h.receipt.get(q.period + q.mode), manager_names: h.managers.get(q.period + q.mode) } }),
   }) }),
 }) }) }))
 const req = (path = "", token = "cron") => new NextRequest("https://example.org/cron" + path, { headers: { Authorization: "Bearer " + token } })
@@ -35,6 +38,8 @@ beforeEach(() => {
   vi.stubEnv("CRON_SECRET", "cron")
   vi.stubEnv("WECOM_NEO_SYNC_WEBHOOK_URL", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=example")
   h.receipt.clear()
+  h.managers.clear()
+  h.bindings.length = 0
   h.collect.mockResolvedValue([{ label: "매출", counts: { "확정 매출": 2 } }])
   send.mockReset().mockImplementation(async () => Response.json({ errcode: 0 }))
   vi.stubGlobal("fetch", send)
@@ -112,6 +117,21 @@ describe("홈페이지 주간 대조", () => {
       { keyname: "영업 KPI", value: "요청자 · 콘텐츠 발행 수 (실적)" },
     ])
     expect(card.sub_title_text).toContain("확정 매출 1건")
+  })
+  it("같은 담당의 매출·KPI를 한 번만 호출하고 기존 카드 뒤에 누락된 멘션만 보낸다", async () => {
+    const request = () => new NextRequest("https://example.org/cron", {
+      method: "POST", headers: { Authorization: "Bearer cron", "Idempotency-Key": "12345678-1234-4321-abcd-123456789abc" },
+      body: JSON.stringify({ manager: "문준혁", customer: "예시학원", metric: "콘텐츠 발행 수" }),
+    })
+    expect((await (await POST(request())).json()).mentions.unmapped).toBe(1)
+    h.bindings.push({ manager_name: "문준혁", wecom_user_id: "sample-manager", mobile: null })
+    send.mockResolvedValueOnce(Response.json({ errcode: 93000 }))
+    expect((await POST(request())).status).toBe(502)
+    expect((await (await POST(request())).json()).mentions.accepted).toBe(1)
+    expect((await (await POST(request())).json()).status).toBe("already_sent")
+    const messages = send.mock.calls.map(call => JSON.parse(call[1].body))
+    expect(messages.map(m => m.msgtype)).toEqual(["template_card", "text", "text"])
+    expect(messages[2].text.mentioned_list).toEqual(["sample-manager"])
   })
   it("테스트와 실발송을 독립적으로 한 번만 보낸다", async () => {
     await Promise.all([POST(req()), POST(req()), GET(req()), GET(req())])
