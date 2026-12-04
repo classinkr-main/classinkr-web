@@ -1,11 +1,13 @@
 "use client"
 
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from "react"
+import Link from "next/link"
 import dynamic from "next/dynamic"
 import { use, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, useReducedMotion } from "framer-motion"
 import { isInternalLocation } from "@/lib/hardware/locations"
 import {
+  ArrowUpRight,
   Camera,
   ChevronRight,
   Clock3,
@@ -3440,6 +3442,9 @@ export default function HardwareInventoryClient({
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-start gap-3 lg:max-w-[640px] lg:justify-end">
+            <Link href="/admin/quotes?tab=receivables" className="inline-flex h-10 items-center gap-1 rounded-md border border-[rgba(0,0,0,0.12)] bg-white px-3 text-[13px] font-semibold text-[#084734] hover:border-[#084734]">
+              총판 미수금<ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
             <ImportFreshnessStrip importRun={data?.importRun ?? null} importCosting={data?.importCosting} />
             <SheetSyncMenu
               busy={busy != null}

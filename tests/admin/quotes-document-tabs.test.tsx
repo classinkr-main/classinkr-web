@@ -1,10 +1,9 @@
-// 견적·문서 화면 안 탭 — 간소 계정은 견적서·계약서·히스토리, 전체 사이드바 계정은 여섯 (2026-11-23 정정).
+// 견적·문서 화면 안 탭 — 줄에는 견적서·히스토리·총판 미수금, 계약서·SW 견적 코드·영수증은 "숨긴 탭" 메뉴 (2026-12-01).
 //
 // 견적서 탭 = 템플릿 화면, 히스토리 탭 = 저장한 견적 목록·상세. 둘 다 HardwareQuotesPanel 이 그리고 view 만 다르다.
 // 옛 딥링크 ?tab=hardware&quote=<id> 는 견적 상세가 있는 히스토리로 읽는다.
 //
-// 판정은 사이드바와 같은 hasFullAdminNav. 탭 줄에서만 거르고 DOCUMENT_TABS 는 그대로라
-// 간소 계정도 ?tab= 주소로는 숨긴 탭의 패널이 열린다(그때는 그 탭이 줄에 남아 현재 위치가 보인다).
+// 탭 줄에서만 거르고 DOCUMENT_TABS 는 그대로라 ?tab= 주소로는 숨긴 탭의 패널이 열린다.
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -21,6 +20,8 @@ vi.mock("@/components/admin/documents/ReceiptsPanel", () => ({ ReceiptsPanel: ()
 vi.mock("@/components/admin/documents/DistributorReceivablesPanel", () => ({
   default: () => <div data-panel="receivables" />,
 }))
+
+vi.mock("@/components/admin/documents/partner-settlement/board", () => ({ default: () => null }))
 
 // 서버·클라이언트가 같은 주소에서 같은 값을 받는 useSearchParams 를 흉내낸다.
 let mockSearch = ""
@@ -61,22 +62,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe("견적·문서 탭 줄 — 전체 / 간소 계정", () => {
-  it("간소 계정은 견적서·계약서·히스토리 셋을 이 순서로 보고, 첫 화면은 템플릿 화면이다", () => {
-    const view = render(SIMPLE)
-    expect(view.labels).toEqual(["견적서", "계약서", "히스토리"])
-    expect(view.selected).toBe("견적서")
-    expect(view.panels).toEqual(["templates"])
+describe("견적·문서 탭 줄", () => {
+  it("모든 계정이 견적서·히스토리·총판 미수금 셋을 이 순서로 보고, 첫 화면은 템플릿 화면이다", () => {
+    for (const account of [SIMPLE, FULL_BY_ROLE, FULL_BY_PRESET, null]) {
+      const view = render(account)
+      expect(view.labels).toEqual(["견적서", "히스토리", "총판 미수금"])
+      expect(view.selected).toBe("견적서")
+      expect(view.panels).toEqual(["templates"])
+    }
   })
 
-  it("전체 계정(SUPER_ADMIN 또는 nav_preset=super)은 여섯을 모두 본다", () => {
-    const all = ["견적서", "SW 견적 코드", "계약서", "영수증", "총판 미수금", "히스토리"]
-    expect(render(FULL_BY_ROLE).labels).toEqual(all)
-    expect(render(FULL_BY_PRESET).labels).toEqual(all)
-  })
-
-  it("세션 확인 전(컨텍스트 없음)은 간소로 읽는다 — 숨길 탭이 잠깐 비쳤다 사라지지 않는다", () => {
-    expect(render(null).labels).toEqual(["견적서", "계약서", "히스토리"])
+  it("숨긴 탭 메뉴는 계약서가 맨 처음이다", () => {
+    mockSearch = ""
+    const menu = renderToStaticMarkup(<QuotesPage />).match(/<details.*?숨긴 탭.*?<\/details>/)?.[0] ?? ""
+    const labels = [...menu.matchAll(/<button.*?<\/button>/g)].map((match) =>
+      match[0].replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]+>/g, "").trim()
+    )
+    expect(labels).toEqual(["계약서", "SW 견적 코드", "영수증"])
   })
 
   it("?tab=history 는 히스토리 탭(저장한 견적 목록)을 연다", () => {
@@ -107,23 +109,19 @@ describe("견적·문서 탭 줄 — 전체 / 간소 계정", () => {
     expect(render(SIMPLE, "?tab=contracts&quote=q-2").panels).toEqual(["contracts"])
   })
 
-  it("간소 계정이 ?tab=receivables 로 오면 총판 미수금 패널이 열리고, 그 탭이 줄에 남아 현재 위치가 보인다", () => {
-    const view = render(SIMPLE, "?tab=receivables")
-    expect(view.panels).toEqual(["receivables"])
-    expect(view.labels).toEqual(["견적서", "계약서", "총판 미수금", "히스토리"])
-    expect(view.selected).toBe("총판 미수금")
-  })
-
   it.each([
+    ["?tab=contracts", "contracts", "계약서"],
     ["?tab=software", "software", "SW 견적 코드"],
     ["?tab=receipts", "receipts", "영수증"],
-    ["?tab=distributor", "receivables", "총판 미수금"],
-  ])("간소 계정의 %s 도 패널이 열린다", (search, panel, label) => {
+  ])("숨긴 탭 주소 %s 는 패널이 열리고, 그 탭만 줄 끝에 남는다", (search, panel, label) => {
     const view = render(SIMPLE, search)
     expect(view.panels).toEqual([panel])
     expect(view.selected).toBe(label)
-    // 지금 있는 탭 하나만 더해진다 — 나머지 숨긴 탭은 여전히 줄에 없다.
-    expect(view.labels).toHaveLength(4)
+    expect(view.labels).toEqual(["견적서", "히스토리", "총판 미수금", label])
+  })
+
+  it("?tab=distributor 는 총판 미수금 탭이다", () => {
+    expect(render(SIMPLE, "?tab=distributor").panels).toEqual(["receivables"])
   })
 
   it("하이드레이션: window 가 없는 서버 렌더도 ?tab= 탭을 고르고, 같은 값을 클라이언트 첫 렌더가 받는다", () => {
@@ -143,6 +141,5 @@ describe("견적·문서 탭 줄 — 전체 / 간소 계정", () => {
     for (const label of ["견적서", "SW 견적 코드", "계약서", "영수증", "총판 미수금", "히스토리"]) {
       expect(source).toContain(`label: "${label}"`)
     }
-    expect(source).toContain("hasFullAdminNav({ role, preset: navPreset })")
   })
 })
