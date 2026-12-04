@@ -381,7 +381,8 @@ describe("matrixCellConfidence — 주차 슬롯 우선(소스 스캔)", () => {
   it("주차 좌표는 pending 슬롯 → pending 확도 → 행 슬롯 → 월 우세 순으로 폴백한다", () => {
     const workbench = read("components/admin/branch/SalesLedgerWorkbench.tsx")
     const fn = sliceBetween(workbench, "const matrixCellConfidence = useCallback", "const buildCellDraftInput")
-    expect(fn).toContain("pending.weeklyConfidence?.[coord.week]")
+    // R-16: 주차 칸의 대기 확도는 그 주차를 싣는 초안일 때만(pendingWeekConfidence — 슬롯 → 초안 확도).
+    expect(fn).toContain("pendingWeekConfidence(pending, coord.week)")
     expect(fn).toContain("weeklyConfidenceFromMetadata(row.draftMetadata)?.[coord.week]")
     expect(fn).toContain("dominantCellConfidence(rowMonthBucket(row, coord.month))")
   })
