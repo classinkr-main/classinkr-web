@@ -34,7 +34,9 @@ function render(
 }
 
 function navHrefs(html: string) {
-  return [...html.matchAll(/href="(\/admin[^"]*)"/g)].map((m) => m[1])
+  return [...html.matchAll(/<a\b[^>]*>/g)]
+    .filter(([tag]) => !tag.includes('aria-label="요청·오류 신고"'))
+    .flatMap(([tag]) => tag.match(/href="(\/admin[^"]*)"/)?.[1] ?? [])
 }
 
 function activeNavHrefs(html: string) {
@@ -51,17 +53,50 @@ function mobileBottomBar(html: string) {
   return html.match(/<nav class="fixed inset-x-0 bottom-0[^"]*">[\s\S]*?<\/nav>/)?.[0] ?? ""
 }
 
+/** 접힘 묶음 토글(범주 이름 + 항목 수)의 수. 그 묶음이 없으면 null. */
+function foldCount(html: string, label: string) {
+  const match = html.match(new RegExp(`>${label}</span><span class="tabular-nums[^"]*">(\\d+)</span>`))
+  return match ? Number(match[1]) : null
+}
+
+/** 접힘 묶음 토글의 펼침 상태. */
+function foldExpanded(html: string, label: string) {
+  const button = [...html.matchAll(/<button\b[^>]*aria-expanded="(true|false)"[^>]*>([\s\S]*?)<\/button>/g)].find(
+    (match) => match[2].includes(`>${label}</span>`)
+  )
+  return button ? button[1] === "true" : null
+}
+
 /** "숨긴 탭 N · 보기" 토글의 N. 묶음이 없으면 null. */
 function hiddenCount(html: string) {
   const match = html.match(/숨긴 탭 <span class="tabular-nums">(\d+)<\/span>/)
   return match ? Number(match[1]) : null
 }
 
+describe("어드민 빠른 신고", () => {
+  it("opens a new request with the current path, without copying the query string", () => {
+    routerState.search = "customer=private"
+    try {
+      const html = render("/admin/quotes", { role: "EDITOR" })
+      expect(mobileHeader(html)).toContain('href="/admin/requests?screen=%2Fadmin%2Fquotes"')
+      expect(html).toContain('aria-label="요청·오류 신고"')
+      expect(html).not.toContain("private")
+    } finally {
+      routerState.search = ""
+    }
+  })
+
+  it("hides the shortcut for viewers and on the requests workspace", () => {
+    expect(render("/admin/quotes", { role: "VIEWER" })).not.toContain('aria-label="요청·오류 신고"')
+    expect(render("/admin/requests")).not.toContain('aria-label="요청·오류 신고"')
+  })
+})
+
 describe("사이드바 CRM 평탄화", () => {
   it("CRM 안에서도 다른 상시 링크가 그대로 보인다", () => {
     // 드릴인은 CRM 진입 시 전체 메뉴를 CRM 패널로 교체해, 마케팅·CS 로 바로 갈 수 없었다.
-    // 2026-09-10 전면 공개 이후 마케팅·시스템 탭은 접힌 "기타"로 내려갔으므로, 여기서는
-    // 상시 목록이 CRM 안에서도 그대로인지만 본다(기타 접근성은 아래 토글 테스트가 맡는다).
+    // 2026-09-10 전면 공개 이후 일부 탭은 접힘 묶음으로 내려갔으므로, 여기서는
+    // 상시 목록이 CRM 안에서도 그대로인지만 본다(접힘 접근성은 아래 토글 테스트가 맡는다).
     const html = render("/admin/crm")
     const hrefs = navHrefs(html)
     expect(hrefs).toContain("/admin/chatbot")
@@ -69,14 +104,56 @@ describe("사이드바 CRM 평탄화", () => {
     expect(hrefs).toContain("/admin/hardware")
   })
 
-  it("접힌 기타에도 항목 수와 함께 토글이 렌더된다", () => {
-    // 기타 자리 6개(마케팅·분석 3 + 시스템 3 — 콘텐츠는 2026-10-26, 마케팅 허브는 2026-11-04 상시로 올라감) 중
-    // 운영 상태 1개는 기본 숨김이라(2026-09-25) 기타 토글에는 5개가 뜨고, 나머지 1개는 그 아래 "숨긴 탭 1"로 묶인다
-    // (2026-10 마케팅 프로젝트는 캠페인 관리 탭이 됐다).
+  it("접힘 묶음이 범주마다 항목 수와 함께 토글로 렌더된다(2026-11-09 D안)", () => {
+    // 운영 상태는 기본 숨김이다. 시스템 묶음에는 설정, 요청, 개발 도구가 표시된다.
     const html = render("/admin/crm")
-    expect(html).toContain("기타")
-    expect(html).toContain(">5<")
+    expect(foldCount(html, "주문·매출")).toBe(1)
+    expect(foldCount(html, "마케팅·분석")).toBe(3)
+    expect(foldCount(html, "시스템")).toBe(3)
+    expect(html).not.toContain(">기타<")
     expect(hiddenCount(html)).toBe(1)
+    // 처음에는 전부 접혀 있다 — 접힌 탭 링크는 그리지 않는다.
+    expect(foldExpanded(html, "주문·매출")).toBe(false)
+    expect(navHrefs(html)).not.toContain("/admin/branch")
+  })
+
+  it("지금 화면이 든 접힘 묶음만 열린다", () => {
+    const html = render("/admin/branch")
+    expect(foldExpanded(html, "주문·매출")).toBe(true)
+    expect(foldExpanded(html, "마케팅·분석")).toBe(false)
+    expect(activeNavHrefs(html)).toEqual(["/admin/branch"])
+    expect(mobileHeader(html)).toContain("KR Team")
+  })
+
+  it("상시 목록은 소제목 없이 하루 동선 순서이고, CS 콘솔은 콘텐츠 바로 밑이다", () => {
+    const html = render("/admin/overview")
+    const sidebarHrefs = navHrefs(html.slice(html.indexOf("<aside")))
+    const primaryOrder = sidebarHrefs.filter((href) =>
+      [
+        "/admin/overview",
+        "/admin/branch/ledger",
+        "/admin/quotes",
+        "/admin/hardware",
+        "/admin/calendar",
+        "/admin/crm",
+        "/admin/campaigns",
+        "/admin/blog",
+        "/admin/chatbot",
+      ].includes(href)
+    )
+    expect(primaryOrder).toEqual([
+      "/admin/overview",
+      "/admin/branch/ledger",
+      "/admin/quotes",
+      "/admin/hardware",
+      "/admin/calendar",
+      "/admin/crm",
+      "/admin/campaigns",
+      "/admin/blog",
+      "/admin/chatbot",
+    ])
+    expect(html).not.toContain(">영업·고객<")
+    expect(html).not.toContain(">고객 지원<")
   })
 
   it("'전체 메뉴' 복귀 버튼이 더는 없다", () => {
@@ -131,7 +208,7 @@ describe("사이드바 CRM 평탄화", () => {
   })
 
   it("사람별 오버라이드가 상시 목록에서 항목을 내린다", () => {
-    // 전면 공개 이후 오버라이드는 차단이 아니라 자리 이동이다 — 상시에서 빠지고 기타로 간다.
+    // 전면 공개 이후 오버라이드는 차단이 아니라 자리 이동이다 — 상시에서 빠지고 제 범주 접힘 묶음으로 간다.
     const html = render("/admin/calendar", {
       role: "ADMIN",
       navPreset: "super",
@@ -139,9 +216,9 @@ describe("사이드바 CRM 평탄화", () => {
     })
 
     // 모바일 하단 바로가기(MOBILE_PRIMARY_NAV)는 고정 목록이라 견적이 남는다 —
-    // 여기서 확인하는 것은 사이드바 상시/기타 배치가 오버라이드를 반영하는지다.
-    // 기본 기타 5(기본 숨김 1 제외) + 내려온 견적 1 = 6.
-    expect(html).toContain(">6<")
+    // 여기서 확인하는 것은 사이드바 상시/접힘 배치가 오버라이드를 반영하는지다.
+    // 주문·매출 묶음은 KR Team과 내려온 견적이다.
+    expect(foldCount(html, "주문·매출")).toBe(2)
   })
 
   describe("개인 숨김", () => {
@@ -183,8 +260,8 @@ describe("사이드바 CRM 평탄화", () => {
       const html = render("/admin/calendar", { navOverrides: { "/admin/quotes": "hidden" } })
       const bottomBar = mobileBottomBar(html)
 
-      expect(bottomBar).toContain('href="/admin/calendar"')
-      expect(bottomBar).toContain('href="/admin/crm"')
+      expect(bottomBar).toContain('href="/admin/overview"')
+      expect(bottomBar).toContain('href="/admin/branch/ledger"')
       expect(bottomBar).not.toContain('href="/admin/quotes"')
     })
 
@@ -220,14 +297,14 @@ describe("간소 사이드바", () => {
   const LEDGER = "/admin/branch/ledger"
   const QUOTES = "/admin/quotes"
   const HARDWARE = "/admin/hardware"
-  const SIMPLE_HREFS = [LEDGER, QUOTES, HARDWARE]
+  const SIMPLE_HREFS = ["/admin/overview", LEDGER, QUOTES, HARDWARE]
 
   function desktopAside(html: string) {
     return html.match(/<aside\b[\s\S]*<\/aside>/)?.[0] ?? ""
   }
 
   it.each(["ADMIN", "BRANCH", "EDITOR", "VIEWER", "PARTNER", "admin"])(
-    "%s — 메뉴 링크는 매출 장부·견적·문서·하드웨어 재고 셋뿐이다(데스크톱·모바일 하단 모두)",
+    "%s — 메뉴 링크는 Overview·매출 장부·견적·문서·하드웨어 재고가 순서대로 보인다(데스크톱·모바일 하단 모두)",
     (role) => {
       const html = render(LEDGER, { role })
       expect([...new Set(navHrefs(html))].sort()).toEqual([...SIMPLE_HREFS].sort())
@@ -255,12 +332,14 @@ describe("간소 사이드바", () => {
     expect(designated).not.toContain("최고 관리자")
   })
 
-  it("범주 소제목·기타·숨긴 탭 묶음·사이드바 편집 진입점이 없다", () => {
+  it("설정과 요청을 시스템에 접고 다른 묶음과 편집 진입점은 표시하지 않는다", () => {
     const html = render(LEDGER, SIMPLE)
-    for (const label of ["고객·매출", "마케팅·분석", "시스템", "기타", "숨긴 탭", "다시 표시", "사이드바 편집"]) {
+    for (const label of ["고객·매출", "마케팅·분석", "기타", "숨긴 탭", "다시 표시", "사이드바 편집"]) {
       expect(html, label).not.toContain(label)
     }
+    expect(foldCount(html, "시스템")).toBe(2)
     expect(hiddenCount(html)).toBeNull()
+    expect(navHrefs(render("/admin/requests", SIMPLE))).toContain("/admin/requests")
     // 빠른 이동(⌘K)·로그아웃은 남는다 — 팔레트 목록은 따로 걸러진다(command-palette.test.ts).
     expect(html).toContain("빠른 이동·검색")
     expect(html).toContain("로그아웃")
@@ -274,31 +353,37 @@ describe("간소 사이드바", () => {
 
   it("모바일 하단 바는 착지 화면을 포함한다 — 고정 바로가기(캘린더·CRM)가 아니라 그 계정의 상시 목록이다", () => {
     const bar = mobileBottomBar(render(QUOTES, SIMPLE))
-    expect(bar).toContain(">장부<")
     expect(bar).toContain(">견적<")
     expect(bar).toContain(">재고<")
+    expect(bar).toContain(">장부<")
     expect(bar).toContain("More")
     expect(bar).not.toContain('href="/admin/calendar"')
     expect(bar).not.toContain('href="/admin/crm"')
-    // 장부 · 견적 · 재고 · More = 4칸.
-    expect(bar).toContain("repeat(4, minmax(0, 1fr))")
+    expect(navHrefs(bar)).toEqual(SIMPLE_HREFS)
+    expect(bar).toContain("repeat(5, minmax(0, 1fr))")
   })
 
   // 숨김은 메뉴에서만이다(D2) — 주소로 들어가면 열리고, 그 화면의 이름도 맞아야 한다.
   it.each([
-    ["/admin/overview", "Overview"],
     ["/admin/crm", "CRM"],
     ["/admin/crm/deals/rev-sheet", "매출시트"],
-    ["/admin/settings", "설정"],
     ["/admin/calendar", "캘린더"],
     ["/admin/docs", "CS 콘솔"],
-  ])("주소로 들어간 숨긴 화면 %s — 헤더는 %s, 메뉴는 여전히 셋, 숨긴 탭 묶음은 펼쳐지지 않는다", (pathname, label) => {
+  ])("주소로 들어간 숨긴 화면 %s — 헤더는 %s, 메뉴는 여전히 네 개, 숨긴 탭 묶음은 펼쳐지지 않는다", (pathname, label) => {
     const html = render(pathname, SIMPLE)
     expect(mobileHeader(html)).toContain(label)
     expect([...new Set(navHrefs(html))].sort()).toEqual([...SIMPLE_HREFS].sort())
     expect(activeNavHrefs(html)).toEqual([])
     expect(html).not.toContain("숨긴 탭")
     expect(html).not.toContain("접근 권한이 없습니다")
+  })
+
+  it("설정에서는 매니저의 운영 도구 묶음에 설정이 활성화된다", () => {
+    const html = render("/admin/settings", SIMPLE)
+    expect(mobileHeader(html)).toContain("설정")
+    expect(navHrefs(desktopAside(html))).toContain("/admin/settings")
+    expect(activeNavHrefs(html)).toContain("/admin/settings")
+    expect(navHrefs(mobileBottomBar(html))).toEqual(SIMPLE_HREFS)
   })
 
   // 2026-11-23 — 하드웨어 재고는 이제 숨긴 화면이 아니다(위 표에서 여기로 옮겼다). 하위 화면에서도
@@ -316,14 +401,13 @@ describe("간소 사이드바", () => {
       role: "ADMIN",
       navOverrides: { "/admin/crm": "primary", "/admin/analytics": "folded" },
     })
-    expect(navHrefs(desktopAside(html))).toEqual([LEDGER, "/admin/crm", QUOTES, HARDWARE])
-    // 기타로 되살린 Analytics 는 접힌 "기타 1" 뒤에 있다(빈 묶음이 아니라서 그린다).
-    expect(html).toContain("기타")
+    expect(navHrefs(desktopAside(html))).toEqual([...SIMPLE_HREFS, "/admin/crm"])
+    // 접힘으로 되살린 Analytics 는 범주별 접힘 묶음("마케팅·분석") 뒤에 있다.
+    expect(html).toContain("마케팅·분석")
     expect(html).toContain(">1<")
     expect(html).not.toContain("숨긴 탭")
     expect(html).not.toContain("사이드바 편집")
-    // 장부 · CRM · 견적 · 재고 = 4칸(MOBILE_SIMPLE_NAV_MAX) + More.
-    expect(navHrefs(mobileBottomBar(html))).toEqual([LEDGER, "/admin/crm", QUOTES, HARDWARE])
+    expect(navHrefs(mobileBottomBar(html))).toEqual(SIMPLE_HREFS)
   })
 
   it("착지(매출 장부)를 숨긴 값이 들어와도 목록에 남는다", () => {
@@ -331,6 +415,6 @@ describe("간소 사이드바", () => {
       role: "ADMIN",
       navOverrides: { [LEDGER]: "hidden", [QUOTES]: "hidden", [HARDWARE]: "hidden" },
     })
-    expect([...new Set(navHrefs(html))]).toEqual([LEDGER])
+    expect([...new Set(navHrefs(html))]).toEqual(["/admin/overview", LEDGER])
   })
 })

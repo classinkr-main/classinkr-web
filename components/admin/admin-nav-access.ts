@@ -8,8 +8,8 @@
 //
 //  - 전체 사이드바: SUPER_ADMIN 역할, 또는 admin_profiles.nav_preset 이 "super" 인 지정 계정
 //    (hasFullAdminNav). 2026-09-10 ~ 11-19 의 사이드바와 완전히 같다(아래 단락들이 그 규칙이다).
-//  - 간소 사이드바: 그 밖의 모든 계정. 기본값이 매출 장부 + 견적·문서 + 하드웨어 재고 셋만 상시이고
-//    (SIMPLE_NAV_PRIMARY_HREFS) 나머지는 전부 기본 숨김이다.
+//  - 간소 사이드바: 그 밖의 모든 계정. 기본값이 Overview + 매출 장부 + 견적·문서 + 하드웨어 재고만 상시이고
+//    (SIMPLE_NAV_PRIMARY_HREFS), 요청·설정은 역할에 따라 접힘에 표시한다.
 //
 // 왜 바꿨나 — 팀원이 계속 가입하는데 처음 보는 화면이 관리자용 Overview 와 16개 탭이었다.
 // 지금 팀이 실제로 쓰는 표면은 장부와 견적이고(2026-11-23 부터 견적 산출물을 검증하는 하드웨어 재고까지
@@ -58,7 +58,7 @@
 //     없습니다" 차단 화면부터 봤다. 두 SSOT 가 서로를 모른 채 반대로 움직인 것이다.
 //  3. "저 사람 화면엔 왜 그 탭이 있지"를 매번 설명하는 비용이 숨겨서 얻는 이득보다 컸다.
 //
-// 남는 축은 **배치 하나뿐**이다: 자주 쓰는 표면은 상시(상단), 나머지는 범주별로 묶인 "기타".
+// 남는 축은 **배치 하나뿐**이다: 자주 쓰는 표면은 상시(상단), 나머지는 범주별로 따로 접힌 "접힘"(2026-11-09 전까지는 하나로 접힌 "기타").
 // 사람별 예외(nav_overrides)는 그 두 자리를 옮기는 개인 취향 설정으로만 남는다 — 더 이상
 // 누구의 접근도 막지 못한다.
 //
@@ -79,7 +79,7 @@
 // 같은 nav_overrides 에 CRM 본문 탭 줄(CrmSubnav)의 개인 숨김도 담는다. 스키마 변경은 없다
 // (컬럼 CHECK 는 "JSON 객체" 하나뿐 — 20260729_admin_nav_access.sql).
 //  - 키는 `crm:<href>`(예: "crm:/admin/crm/activity"). 최상위 키는 항상 "/" 로 시작하므로
-//    겹치지 않는다. 값은 "hidden" | "shown" 두 가지다 — 하위 탭에는 자리(상시/기타)가 없고,
+//    겹치지 않는다. 값은 "hidden" | "shown" 두 가지다 — 하위 탭에는 자리(상시/접힘)가 없고,
 //    "shown" 은 전원 기본 숨김 탭을 되살릴 때만 저장된다(기본값과 같으면 키를 지운다).
 //  - 숨길 수 없는 탭: CRM 진입 탭 3개(현황·고객DB(통합)·검수). 전원 기본 숨김: 기록·입력함·
 //    고객DB›태그(30일 사람 쓰기 0, 역할 무관).
@@ -100,6 +100,7 @@ import {
   type AdminNavItem,
 } from "./admin-nav"
 import { ADMIN_AI_HREF, isAdminAiPreviewEnabled } from "@/lib/admin-ai/preview"
+import { ADMIN_REQUESTS_HREF, canSubmitAdminRequest } from "@/lib/admin/requests"
 
 /**
  * 렌더 자리는 두 곳뿐이다. "deny" 는 2026-09-10 전면 공개 전환으로 제거됐다 —
@@ -141,17 +142,17 @@ export const FULL_NAV_LANDING_HREF = "/admin/overview"
 export const SIMPLE_NAV_LANDING_HREF = "/admin/branch/ledger"
 
 /**
- * 간소 사이드바의 상시 항목 — 매출 장부 · 견적·문서(2026-11-20 S1) · 하드웨어 재고(2026-11-23).
+ * 간소 사이드바의 상시 항목 — Overview · 매출 장부 · 견적·문서 · 하드웨어 재고.
  * 그 밖은 전부 기본 숨김이다.
  * 탭을 다시 꺼낼 때(S2) 여기에 href 를 더한다. 두 가지를 지킬 것(테스트가 고정한다):
  *  - SIMPLE_NAV_LANDING_HREF 가 이 목록에 있어야 한다.
- *  - 전부 DEFAULT_PRIMARY_HREFS 안에 있어야 한다 — "보일 때 앉는 자리"를 전체/간소가 같은 표로
- *    읽으므로(resolveDefaultNavPlacement), 기타 자리의 항목을 넣으면 간소 사이드바에 "기타"
- *    묶음이 생긴다.
+ *  - 간소 계정에서는 resolveDefaultNavPlacement 가 이 목록을 항상 "primary" 로 판정해
+ *    접힘 묶음이 생기지 않게 한다(전체 계정의 D안에서는 매출 장부가 접힘 자리다).
  */
 // (2026-11-23) 하드웨어 재고를 더했다 — 시안 확인 때 "하단에 하드웨어 탭까지" 로 정해졌다. 견적 산출물을
 // 재고에서 검증하는 한 흐름이라 견적과 같이 꺼낸다.
 export const SIMPLE_NAV_PRIMARY_HREFS: readonly string[] = [
+  FULL_NAV_LANDING_HREF,
   SIMPLE_NAV_LANDING_HREF,
   "/admin/quotes",
   "/admin/hardware",
@@ -196,41 +197,17 @@ const NAV_PRESET_KEYS: readonly NavPresetKey[] = [
 ]
 
 /**
- * 전체 계정의 상시 목록 — "자주 쓰는 것만 위로, 나머지는 기타". 간소 계정에게는 "다시 표시한
- * 탭이 앉는 자리" 표로만 쓰인다(resolveDefaultNavPlacement).
- *
- * ADMIN_NAV 선언 순서가 이미 범주 연속 블록(home → customer → growth → system)이라,
- * 이 목록은 앞의 두 범주(홈 + 고객·매출)에 콘텐츠 하나를 더 집어 든 것이다. 필터는 선언 순서를
- * 지키므로 상시 목록도 기타와 똑같이 범주 소제목으로 묶이면서 재정렬이 일어나지 않는다.
- *
- * 상시(10): Overview · 캘린더 · KR Team · 매출 장부 · CRM · 견적·문서 · 하드웨어 재고 · CS 콘솔 · 마케팅 · 콘텐츠.
- *   시안 스위치(NEXT_PUBLIC_ADMIN_AI_PREVIEW=1, lib/admin-ai/preview.ts)를 켜면 Overview 바로 아래
- *   AI 올인원이 더해져 11 — 꺼져 있으면(기본, 기획 D13) ADMIN_NAV 에도 이 목록에도 없다.
- * 기타(6 자리): 마케팅·분석 3(캠페인 관리 · 자료 퍼널 · Analytics) + 시스템 3
- *          (운영 상태 · 설정 · 개발 도구). 이 중 운영 상태 1개는 기본 숨김(DEFAULT_HIDDEN_HREFS)이라
- *          처음 보이는 기타는 5개다. (마케팅 프로젝트는 2026-10 캠페인 관리의 탭이 되며 자리에서 빠졌다.)
- *
- * 견적·문서와 CS 콘솔을 상시에 남긴 이유 — 견적은 하드웨어 재고와 한 흐름(견적 산출물 →
- * 재고 검증)이라 떼면 둘 다 나빠지고, CS 콘솔은 가이드 문서·내부 CS 를 품은 **유일한 CS
- * 진입점**이라 기타로 접으면 팀원의 CS 표면 전체가 메뉴에서 사라진다.
+ * 전체 계정은 공통 상시 업무 메뉴에 일정·CRM·마케팅·콘텐츠·CS를 더한다.
+ * 화면 순서는 ADMIN_NAV를 따른다.
  */
 export const DEFAULT_PRIMARY_HREFS: readonly string[] = [
-  "/admin/overview",
+  ...SIMPLE_NAV_PRIMARY_HREFS,
   ...(isAdminAiPreviewEnabled() ? [ADMIN_AI_HREF] : []),
   "/admin/calendar",
-  "/admin/branch",
-  "/admin/branch/ledger",
   "/admin/crm",
-  "/admin/quotes",
-  "/admin/hardware",
-  "/admin/chatbot",
-  // (2026-11-04) 마케팅 허브를 기타에서 상시로 올렸다 — "오늘 유입"·광고 성과가 있는 화면이 접혀 있어
-  // 방문·문의를 바로 볼 곳이 없었다(docs/active/admin-lead-visitor-glance-plan-2026-11-04.md D6).
-  // 선언 순서(ADMIN_NAV)가 콘텐츠보다 앞이라 "마케팅·분석" 소제목 아래 마케팅 → 콘텐츠 순으로 붙는다.
   "/admin/campaigns",
-  // (2026-10-26) 콘텐츠(블로그)를 기타에서 상시로 올렸다 — 블로그 정리·발행이 상시 업무가 됐다.
-  // 선언 순서상 마케팅·분석 블록에 있어 상시 목록 끝에 "마케팅·분석" 소제목으로 붙는다.
   "/admin/blog",
+  "/admin/chatbot",
 ]
 
 /** 전체 사이드바 지정에 쓰는 nav_preset 값. 설정 › 회원의 "전체 사이드바" 토글이 이 값을 쓴다. */
@@ -292,24 +269,23 @@ export function isCrmSubnavPreference(value: unknown): value is CrmSubnavPrefere
 
 /** 이 계정이 이 항목을 숨길 수 있는지 — 그 계정의 착지 화면만 불가(전체: Overview, 간소: 매출 장부). */
 export function isNavHideable(href: string, ctx: NavAudienceContext): boolean {
-  return href !== resolveAdminLandingHref(ctx)
+  return href !== FULL_NAV_LANDING_HREF && href !== resolveAdminLandingHref(ctx)
 }
 
 /**
  * DB의 nav_overrides(JSONB)를 신뢰하지 않고 정규화한다 — 모르는 키·값은 버린다.
  *
  * 레거시 "deny" 는 버리지 않고 "folded" 로 강등한다. 그냥 버리면 그 항목이 상시로 튀어올라
- * "숨겨 뒀던 게 갑자기 맨 위에" 가 되고, 남겨두면 전면 공개 전환이 무의미해진다. 기타로
+ * "숨겨 뒀던 게 갑자기 맨 위에" 가 되고, 남겨두면 전면 공개 전환이 무의미해진다. 접힘으로
  * 내리는 것이 두 의도를 모두 존중하는 유일한 처리다. **"hidden" 으로 옮기지 않는다** —
  * deny 는 관리자가 남에게 건 제한이었고, hidden 은 본인이 고른 정리라 의미가 다르다.
  *
  * 예외 — 기본 숨김 항목(DEFAULT_HIDDEN_HREFS)의 deny 는 키째 버려 기본값(숨김)을 따르게 한다.
- * folded 로 강등하면 deny 가 남아 있던 사람만 그 항목이 기타에 "보이게" 돼, 숨기려던 제한이
+ * folded 로 강등하면 deny 가 남아 있던 사람만 그 항목이 접힘 묶음에 "보이게" 돼, 숨기려던 제한이
  * 오히려 노출로 뒤집힌다. 키를 버려도 hidden 을 저장하는 것이 아니다(본인 선택으로 위장하지 않음).
  *
  * "hidden" 은 보존하되 Overview 의 hidden 은 키째 지운다. 정규화는 계정을 모르므로(저장 라우트
- * 세 곳이 계정 없이 부른다) 누구에게도 뜻이 없는 값만 지운다 — 전체 계정에게 Overview 는 숨길 수
- * 없고, 간소 계정에게는 기본값이 이미 숨김이라 키가 없어도 같은 결과다. 간소 계정의 착지(매출
+ * 세 곳이 계정 없이 부른다) 공통 상시 메뉴인 Overview의 숨김만 지운다. 간소 계정의 착지(매출
  * 장부) hidden 은 전체 계정에게는 정당한 선택이라 여기서 지우지 않고, resolveNavPreference 가
  * 계정을 보고 무시한다(역할·지정이 나중에 바뀌어도 저장값을 고칠 필요가 없다).
  *
@@ -360,11 +336,7 @@ export interface NavAccessContext extends NavAudienceContext {
   overrides: Readonly<NavOverrides>
 }
 
-/**
- * 보이면 앉는 기본 자리(숨김과 무관). 전체/간소가 같은 표를 읽는다 — 간소 계정이 탭을 되살리면
- * 전체 계정에서 그 탭이 앉는 자리로 간다. 그래서 저장된 자리(primary/folded)의 뜻이 계정의
- * 전체/간소가 바뀌어도 달라지지 않는다.
- */
+/** 보일 때 앉는 기본 자리. 상시 기본 항목은 두 모드에서 같은 자리를 쓴다. */
 function resolveDefaultNavPlacement(href: string): NavPlacement {
   return DEFAULT_PRIMARY_HREFS.includes(href) ? "primary" : "folded"
 }
@@ -372,10 +344,12 @@ function resolveDefaultNavPlacement(href: string): NavPlacement {
 /**
  * 오버라이드가 없을 때 그 계정의 기본값. setNavOverride 의 "기본과 같으면 키 삭제" 기준이기도 하다.
  *  - 착지 화면은 항상 보인다(숨김 불가).
- *  - 전체 계정: 기본 숨김(DEFAULT_HIDDEN_HREFS) → 상시 → 기타.
- *  - 간소 계정: SIMPLE_NAV_PRIMARY_HREFS 만 보이고 나머지는 전부 숨김.
+ *  - 전체 계정: 기본 숨김(DEFAULT_HIDDEN_HREFS) → 상시 → 접힘.
+ *  - 간소 계정: 상시 업무 메뉴와 역할에 따른 요청·설정 메뉴를 표시한다.
  */
 export function resolveDefaultNavPreference(href: string, ctx: NavAudienceContext): NavPreference {
+  if (href === ADMIN_REQUESTS_HREF) return canSubmitAdminRequest(ctx.role) ? "folded" : "hidden"
+  if (href === "/admin/settings" && normalizeAdminRole(ctx.role) === "ADMIN") return "folded"
   if (!isNavHideable(href, ctx)) return resolveDefaultNavPlacement(href)
   const hiddenByDefault = hasFullAdminNav(ctx)
     ? DEFAULT_HIDDEN_HREFS.includes(href)
@@ -404,7 +378,7 @@ export function isNavHidden(href: string, ctx: NavAccessContext): boolean {
 }
 
 /**
- * 렌더 자리 판정 — 보일 때 앉는 자리(상시/기타)만 돌려준다. 숨김은 무시한다: 숨긴 항목은
+ * 렌더 자리 판정 — 보일 때 앉는 자리(상시/접힘)만 돌려준다. 숨김은 무시한다: 숨긴 항목은
  * 기본 자리를 돌려주므로 "다시 표시"가 그 자리로 되돌아간다. 숨김 여부는 isNavHidden.
  */
 export function resolveNavPlacement(href: string, ctx: NavAccessContext): NavPlacement {
@@ -481,27 +455,27 @@ export interface ResolvedNavAccess {
   /** 상시 항목 — ADMIN_NAV 선언 순서 그대로(렌더에서 재정렬하지 않는다). */
   primary: AdminNavItem[]
   /**
-   * primary를 기타와 같은 범주로 묶은 것 — 상시 범주 소제목 렌더용.
+   * primary를 접힘과 같은 범주로 묶은 것 — 상시 목록의 범주 사이 간격 렌더용.
    * ADMIN_NAV 선언이 범주 연속 블록이라 이 묶음은 재정렬 없는 분할이며,
    * 항목을 이어 붙이면 primary와 순서가 완전히 같다.
+   * (2026-11-09 D안) 상시 목록은 소제목을 그리지 않는다 — 묶음 사이에 간격만 둔다. 2026-08-18부터
+   * 있던 showPrimaryHeaders 판정은 그래서 지웠다.
    */
   primaryGroups: FoldedNavGroup[]
   /**
-   * 상시 목록에 범주 소제목을 렌더할지 — 전체 계정이고 2범주 이상 + 4항목 이상일 때만.
-   * 항목보다 헤더가 많아지는 꼴을 피한다. 간소 계정은 항상 false 다(2026-11-20 — 되살린 탭이
-   * 늘어도 평평한 목록이다). 사이드바·권한 미리보기가 각자 판단하면 어긋나므로 여기서 한 번만 계산한다.
+   * 접힘 자리 — 범주별 묶음. 사이드바는 묶음마다 따로 접는다(범주 이름 = 접힘 토글 라벨).
+   * 빈 범주는 없다(groupNavByCategory 가 버린다).
    */
-  showPrimaryHeaders: boolean
   folded: FoldedNavGroup[]
   /**
    * 내 목록에서 숨긴 항목 — ADMIN_NAV 선언 순서. primary·folded 어디에도 들어가지 않는다.
-   * 전체 계정의 사이드바는 기타 아래 "숨긴 탭 N" 묶음으로 보여주고, 간소 계정에게는 그리지
+   * 전체 계정의 사이드바는 접힘 묶음 아래 "숨긴 탭 N" 묶음으로 보여주고, 간소 계정에게는 그리지
    * 않는다(fullNav). 도달성은 어느 쪽이든 그대로다(getAccessibleAdminNavItems 가 이 목록까지 포함한다).
    */
   hidden: AdminNavItem[]
 }
 
-/** 항목들을 범주 선언 순서(홈 → 고객·매출 → 마케팅·분석 → 시스템)로 묶는다. 빈 범주는 사라진다. */
+/** 항목들을 범주 선언 순서(ADMIN_NAV_CATEGORY_META)로 묶는다. 빈 범주는 사라진다. */
 function groupNavByCategory(items: readonly AdminNavItem[]): FoldedNavGroup[] {
   const byCategory = new Map<AdminNavCategory, AdminNavItem[]>()
 
@@ -518,10 +492,22 @@ function groupNavByCategory(items: readonly AdminNavItem[]): FoldedNavGroup[] {
   })
 }
 
+/** 순서는 유지하고 이웃한 같은 범주 항목에만 간격을 같이 적용한다. */
+function groupPrimaryNav(items: readonly AdminNavItem[]): FoldedNavGroup[] {
+  const groups: FoldedNavGroup[] = []
+  for (const item of items) {
+    const category = item.category ?? "system"
+    const last = groups.at(-1)
+    if (last?.category === category) last.items.push(item)
+    else groups.push({ category, items: [item] })
+  }
+  return groups
+}
+
 /**
- * 항목들을 상시/기타/숨김으로 나눈다.
+ * 항목들을 상시/접힘/숨김으로 나눈다(저장값 "folded" = 접힘 자리 — 편집기 라벨은 2026-11-09 "기타" → "접힘").
  * 상시 순서는 ADMIN_NAV 선언 순서를 그대로 따르고(렌더에서 재정렬하지 않는다),
- * 상시·기타 모두 같은 범주로 묶는다. 숨김은 평면 목록이다.
+ * 상시·접힘 모두 같은 범주로 묶는다. 숨김은 평면 목록이다.
  */
 export function resolveNavAccess(
   ctx: NavAccessContext,
@@ -537,14 +523,10 @@ export function resolveNavAccess(
     else foldedItems.push(item)
   }
 
-  const primaryGroups = groupNavByCategory(primary)
-  const fullNav = hasFullAdminNav(ctx)
-
   return {
-    fullNav,
+    fullNav: hasFullAdminNav(ctx),
     primary,
-    primaryGroups,
-    showPrimaryHeaders: fullNav && primary.length >= 4 && primaryGroups.length >= 2,
+    primaryGroups: groupPrimaryNav(primary),
     folded: groupNavByCategory(foldedItems),
     hidden,
   }
@@ -554,7 +536,7 @@ export function resolveNavAccess(
  * 실제 사용자 컨텍스트용 단일 진입점.
  *
  * 여기서 항목을 걸러내지 않는다 — 결과의 primary · folded · hidden 을 합치면 항상 ADMIN_NAV
- * 전체다. role · preset 은 기본값(전체/간소, 2026-11-20)만 가르고, 개인 예외는 그 위에서 상시/기타
+ * 전체다. role · preset 은 기본값(전체/간소, 2026-11-20)만 가르고, 개인 예외는 그 위에서 상시/접힘
  * 자리를 옮기거나 내 목록에서 숨길(hidden) 뿐이다. role 은 정규화해서 넘긴다(레거시 소문자·대문자
  * 혼재 대비).
  */
@@ -590,7 +572,7 @@ export function getAccessibleAdminNavItems(access: ResolvedNavAccess): AdminNavI
 }
 
 /**
- * 사이드바 목록에 실제로 그리는 항목(상시 + 기타) — ADMIN_NAV 선언 순서.
+ * 사이드바 목록에 실제로 그리는 항목(상시 + 접힘) — ADMIN_NAV 선언 순서.
  * 모바일 하단 바로가기·유휴 프리페치 이웃처럼 "목록에 보이는 것"이 기준인 곳이 쓴다.
  */
 export function getVisibleAdminNavItems(access: ResolvedNavAccess): AdminNavItem[] {

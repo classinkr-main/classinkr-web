@@ -31,22 +31,29 @@ import {
   type NavOverrideValue,
 } from "@/components/admin/admin-nav-access"
 
-// 기타 그룹은 범주(홈 / 고객·매출 / 마케팅·분석 / 시스템)로 묶인다.
-// 범주는 전 항목에 붙는다 — 프리셋에 따라 상시 후보도 기타로 내려가기 때문(Task 2 Step 0).
-describe("admin nav — 기타 범주 메타", () => {
+// 접힘 묶음은 범주(홈 / 영업·고객 / 주문·매출 / 마케팅·분석 / 고객 지원 / 시스템)로 묶인다.
+// 범주는 전 항목에 붙는다 — 개인 설정으로 상시 항목도 접힘으로 내려가기 때문(Task 2 Step 0).
+// (2026-11-09 사이드바 재배치 D안) 고객·매출을 영업·고객 + 주문·매출로 나누고, CS 콘솔을 콘텐츠
+// 밑에 두려고 고객 지원 범주를 세웠다(docs/active/admin-sidebar-reorder-fold-plan-2026-11-09.md).
+describe("admin nav — 범주 메타", () => {
   it("assigns a category to every tab that can be folded", () => {
     const expected: Record<string, string> = {
+      "/admin/calendar": "customer",
       "/admin/crm": "customer",
-      "/admin/branch": "customer",
-      "/admin/branch/ledger": "customer",
+      "/admin/quotes": "revenue",
+      "/admin/hardware": "revenue",
+      "/admin/branch": "revenue",
+      "/admin/branch/ledger": "revenue",
+      "/admin/campaigns": "growth",
+      "/admin/blog": "growth",
       "/admin/lead-magnets": "growth",
       "/admin/analytics": "growth",
       "/admin/campaigns/manage": "growth",
       "/admin/overview": "home",
       // AI 올인원(2026-09-29, home 범주)은 시안 스위치가 켜졌을 때만 ADMIN_NAV 에 있다 — 기본(꺼짐) 기준인
       // 이 표에서는 빼고, 켜짐 쪽 범주·자리는 tests/admin/nav-ai-preview.test.tsx 가 본다(기획 D13).
-      // CS 콘솔은 일상 고객 지원 업무면이라 customer(2026-08-18, 진입점 단일화와 함께 재범주화).
-      "/admin/chatbot": "customer",
+      // CS 콘솔은 일상 고객 지원 업무면 — 2026-08-18 customer, 2026-11-09 콘텐츠 밑 자리를 위해 support.
+      "/admin/chatbot": "support",
       "/admin/ops": "system",
       "/admin/settings": "system",
       "/admin/dev": "system",
@@ -79,46 +86,31 @@ describe("admin nav — 기타 범주 메타", () => {
 
   // resolveNavAccess(Task 2)는 ADMIN_NAV 선언 순서를 그대로 상시 목록 순서로 쓴다.
   // 따라서 사이드바 순서는 이 배열 순서로만 표현된다 — 렌더에서 다시 정렬하지 않는다.
-  it("declares the sidebar order used by DEFAULT_PRIMARY_HREFS", () => {
-    // CS 진입점 단일화(2026-08-18): 가이드 문서·내부 CS 상시 후보가 CS 콘솔 하나로 흡수됐다.
-    // CS 콘솔은 고객·매출 범주라 그 블록 끝(하드웨어 재고 뒤)에 선언된다 — 선언이 범주 연속
-    // 블록이어야 상시 범주 묶음(primaryGroups)이 재정렬 없는 분할로 남는다.
-    const primaryCandidates = [
-      "/admin/calendar",
+  it("declares the four priority links before the rest", () => {
+    // 일정 → 문의·고객 → 견적·출고 → 매출 성과 → 마케팅 → 고객 지원 → 시스템.
+    // CS 콘솔은 운영자 요청으로 콘텐츠 바로 밑 — 자료 퍼널(접힘) 뒤 고객 지원 블록에 선언된다.
+    expect(ADMIN_NAV.map((item) => item.href)).toEqual([
+      "/admin/overview",
+      "/admin/branch/ledger",
       "/admin/quotes",
       "/admin/hardware",
-      "/admin/chatbot",
+      "/admin/calendar",
+      "/admin/crm",
+      "/admin/branch",
       "/admin/campaigns",
+      "/admin/campaigns/manage",
+      "/admin/analytics",
       "/admin/blog",
-    ]
-    const declared = ADMIN_NAV.map((item) => item.href).filter((href) =>
-      primaryCandidates.includes(href)
-    )
-    expect(declared).toEqual(primaryCandidates)
+      "/admin/lead-magnets",
+      "/admin/chatbot",
+      "/admin/settings",
+      "/admin/requests",
+      "/admin/dev",
+      "/admin/ops",
+    ])
   })
 
-  // 상시 범주 소제목(2026-08-18)이 "묶기 = 재정렬"이 되지 않기 위한 전제 —
-  // 선언 순서가 범주(고객·매출 → 마케팅·분석 → 시스템) 연속 블록이어야 한다.
-  it("declares ADMIN_NAV in contiguous category blocks", () => {
-    const categories = ADMIN_NAV.map((item) => item.category ?? "system")
-    const firstIndex = new Map<string, number>()
-    categories.forEach((category, index) => {
-      if (!firstIndex.has(category)) firstIndex.set(category, index)
-    })
-    // 같은 범주는 반드시 연속 구간이다 — 범주가 한 번 바뀌면 이전 범주로 돌아오지 않는다.
-    let previous = ""
-    for (const category of categories) {
-      if (category !== previous) {
-        expect(firstIndex.get(category), category).toBeDefined()
-        previous = category
-      }
-    }
-    const seen: string[] = []
-    for (const category of categories) {
-      if (seen[seen.length - 1] !== category) seen.push(category)
-    }
-    expect(seen).toEqual(["home", "customer", "growth", "system"])
-  })
+
 })
 
 // 2026-11-20 부터 기본값이 계정에 따라 둘이다(admin-nav-access.ts 머리 주석).
@@ -169,44 +161,53 @@ const foldedHrefsOf = (access: { folded: ReadonlyArray<{ items: ReadonlyArray<{ 
   access.folded.flatMap((group) => hrefsOf(group.items))
 
 describe("resolveNavPlacement — 보일 때 앉는 자리(전체 계정의 배치)", () => {
-  // 시안 스위치 꺼짐(기본, 기획 D13) 기준 — 켜면 AI 올인원이 더해져 10(tests/admin/nav-ai-preview.test.tsx).
-  it("상시 10개는 DEFAULT_PRIMARY_HREFS 그대로다", () => {
+  // 시안 스위치 꺼짐(기본, 기획 D13) 기준 — 켜면 AI 올인원이 더해져 9(tests/admin/nav-ai-preview.test.tsx).
+  it("상시 9개는 DEFAULT_PRIMARY_HREFS 그대로다", () => {
     // 2026-11-04 마케팅 허브가 기타에서 상시로 올라왔다(방문·문의 바로 보기 기획 D6) — 9 → 10.
+    // 2026-11-09 D안 — KR Team·매출 장부가 접힘으로 내려갔다 — 10 → 8.
     for (const href of DEFAULT_PRIMARY_HREFS) {
       expect(resolveNavPlacement(href, ctx()), href).toBe("primary")
     }
-    expect(DEFAULT_PRIMARY_HREFS).toHaveLength(10)
+    expect(DEFAULT_PRIMARY_HREFS).toHaveLength(9)
     expect(DEFAULT_PRIMARY_HREFS).toContain("/admin/campaigns")
+    expect(DEFAULT_PRIMARY_HREFS).not.toContain("/admin/branch")
+    expect(DEFAULT_PRIMARY_HREFS).toContain("/admin/branch/ledger")
   })
 
-  it("나머지 6개의 자리는 전부 기타다 — 그중 1개는 기본 숨김이라 처음엔 목록에 없다", () => {
+  it("나머지 8개의 자리는 전부 접힘이다 — 그중 1개는 기본 숨김이라 처음엔 목록에 없다", () => {
     // 2026-10 마케팅 프로젝트가 캠페인 관리의 탭이 되며 기본 숨김 2 → 1, 기타 자리 8 → 7.
     // 2026-11-04 마케팅 허브가 상시로 올라가며 기타 자리 7 → 6.
+    // 2026-11-09 D안 — KR Team·매출 장부가 내려오며 접힘 자리 6 → 8.
     const rest = ADMIN_NAV.map((item) => item.href).filter(
       (href) => !DEFAULT_PRIMARY_HREFS.includes(href)
     )
-    expect(rest).toHaveLength(6)
+    expect(rest).toHaveLength(8)
+    expect(rest).toContain("/admin/requests")
     // resolveNavPlacement 는 "보일 때 앉는 자리"다 — 기본 숨김 항목도 다시 표시하면 기타로 간다.
     for (const href of rest) {
       expect(resolveNavPlacement(href, ctx()), href).toBe("folded")
     }
     const hiddenByDefault = rest.filter((href) => isNavHidden(href, ctx()))
     expect(hiddenByDefault.sort()).toEqual([...DEFAULT_HIDDEN_HREFS].sort())
-    expect(rest.length - hiddenByDefault.length).toBe(5)
+    expect(rest.length - hiddenByDefault.length).toBe(7)
   })
 
   // 2026-11-19 까지 이 테스트는 "모든 매니저가 같은 사이드바를 본다"를 고정했다. 지금은 기본
-  // **숨김**이 계정(전체/간소)에 따라 갈리지만, "보일 때 앉는 자리"는 여전히 한 표다 — 간소 계정이
-  // 되살린 탭은 전체 계정에서 그 탭이 앉는 자리로 간다. 그래서 저장된 자리의 뜻이 계정이 바뀌어도 같다.
-  it("자리(상시/기타)는 역할·프리셋과 무관하다 — 전체/간소가 같은 표를 읽는다", () => {
+  // **숨김**이 계정(전체/간소)에 따라 갈리며, 매출 장부를 제외한 "보일 때 앉는 자리"는 같은 표다
+  // (매출 장부는 전체 D안에서는 접힘, 간소에서는 상시 1번).
+  it("자리(상시/접힘)는 매출 장부를 제외하면 역할·프리셋과 무관하다", () => {
     for (const item of ADMIN_NAV) {
-      const expected = resolveNavPlacement(item.href, ctx())
+      const fullExpected = resolveNavPlacement(item.href, ctx())
+      const expectedFor = (role: string, preset: string) =>
+        item.href === "/admin/branch/ledger" && !hasFullAdminNav({ role, preset })
+          ? "primary"
+          : fullExpected
       for (const role of EVERY_ROLE) {
         for (const preset of EVERY_LEGACY_PRESET) {
           expect(
             resolveNavPlacement(item.href, ctx({ role, preset })),
             `${item.href} / ${role} / ${preset}`
-          ).toBe(expected)
+          ).toBe(expectedFor(role, preset))
         }
       }
     }
@@ -247,18 +248,19 @@ describe("normalizeNavOverrides — 레거시 deny 처리", () => {
 })
 
 describe("resolveNavAccess", () => {
-  it("상시 10 / 기타 5 / 숨김 1(기본 숨김) 로 나눈다", () => {
+  it("상시 9 / 접힘 7 / 숨김 1(기본 숨김) 로 나눈다", () => {
     // 2026-09-25 전까지는 "기타 9"였다 — 마케팅 프로젝트·운영 상태가 기본 숨김으로 빠졌다.
     // 2026-10 마케팅 프로젝트는 캠페인 관리의 "프로젝트" 탭이 되며 항목 자체가 빠졌다(숨김 2 → 1).
     // 2026-09-29 AI 올인원이 상시에 더해졌지만 시안 스위치가 꺼져 있으면(기본, 기획 D13) 빠진다 —
     // 2026-10-26 콘텐츠가 기타에서 상시로 올라왔다 — 상시 9, 세 칸을 합치면 16 전부다.
     // 2026-11-04 마케팅 허브가 기타에서 상시로 올라왔다 — 상시 10 · 기타 5.
-    // 켜짐(상시 11·17)은 tests/admin/nav-ai-preview.test.tsx.
+    // 2026-11-09 D안 — KR Team·매출 장부가 접힘으로 — 상시 9 · 접힘 6.
+    // 켜짐(상시 9·17)은 tests/admin/nav-ai-preview.test.tsx.
     const { primary, folded, hidden } = resolveNavAccess(ctx())
-    expect(primary).toHaveLength(10)
-    expect(folded.flatMap((group) => group.items)).toHaveLength(5)
+    expect(primary).toHaveLength(9)
+    expect(folded.flatMap((group) => group.items)).toHaveLength(7)
     expect(hidden.map((item) => item.href)).toEqual(["/admin/ops"])
-    expect(primary.length + 5 + hidden.length).toBe(ADMIN_NAV.length)
+    expect(primary.length + 7 + hidden.length).toBe(ADMIN_NAV.length)
   })
 
   it("Overview 가 상시 첫 항목이고 home 이 첫 그룹이다", () => {
@@ -267,21 +269,42 @@ describe("resolveNavAccess", () => {
     expect(access.primaryGroups[0]?.category).toBe("home")
   })
 
-  it("상시를 재정렬 없이 범주로 분할한다 — 홈 + 고객·매출 + 마케팅·분석(콘텐츠)", () => {
+  it("상시를 재정렬 없이 범주로 분할한다 — 하루 동선 순서, CS 콘솔은 콘텐츠 바로 밑", () => {
     const access = resolveNavAccess(ctx())
     expect(access.primaryGroups.flatMap((group) => group.items)).toEqual(access.primary)
-    expect(access.primaryGroups.map((group) => group.category)).toEqual(["home", "customer", "growth"])
-    expect(access.primary.at(-1)?.href).toBe("/admin/blog")
+    expect(access.primaryGroups.map((group) => group.category)).toEqual([
+      "home",
+      "revenue",
+      "customer",
+      "growth",
+      "support",
+    ])
+    expect(access.primary.map((item) => item.href)).toEqual([
+      "/admin/overview",
+      "/admin/branch/ledger",
+      "/admin/quotes",
+      "/admin/hardware",
+      "/admin/calendar",
+      "/admin/crm",
+      "/admin/campaigns",
+      "/admin/blog",
+      "/admin/chatbot",
+    ])
   })
 
-  it("기타를 마케팅·분석 → 시스템 순서로 묶는다", () => {
+  it("접힘을 범주별 묶음(주문·매출 → 마케팅·분석 → 시스템)으로 나눈다 — 사이드바가 묶음마다 따로 접는다", () => {
     const { folded } = resolveNavAccess(ctx())
-    expect(folded.map((group) => group.category)).toEqual(["growth", "system"])
-    expect(folded.every((group) => group.items.length > 0)).toBe(true)
+    expect(
+      folded.map((group) => [group.category, group.items.map((item) => item.href)])
+    ).toEqual([
+      ["revenue", ["/admin/branch"]],
+      ["growth", ["/admin/campaigns/manage", "/admin/analytics", "/admin/lead-magnets"]],
+      ["system", ["/admin/settings", "/admin/requests", "/admin/dev"]],
+    ])
   })
 
-  it("상시 소제목을 켠다 — 10항목 3범주", () => {
-    expect(resolveNavAccess(ctx()).showPrimaryHeaders).toBe(true)
+  it("상시 소제목 판정이 없다 — 상시는 소제목 없이 간격만 둔다(2026-11-09 D안)", () => {
+    expect(resolveNavAccess(ctx())).not.toHaveProperty("showPrimaryHeaders")
   })
 })
 
@@ -310,7 +333,7 @@ describe("resolveAdminNavAccess", () => {
 // hidden 은 "내 목록에서 치움"이지 접근 제한이 아니다. 아래 테스트가 그 경계를 고정한다.
 /** 그 계정이 숨길 수 있는 항목 — 착지 화면 하나만 빠진다. */
 const hideableHrefsFor = (audience: NavAudienceContext) =>
-  ADMIN_NAV.map((item) => item.href).filter((href) => href !== resolveAdminLandingHref(audience))
+  ADMIN_NAV.map((item) => item.href).filter((href) => isNavHideable(href, audience))
 const HIDE_EVERYTHING: Record<string, NavOverrideValue> = Object.fromEntries(
   ADMIN_NAV.map((item) => [item.href, "hidden" as const])
 )
@@ -390,7 +413,7 @@ describe("개인 숨김 — 목록과 도달성", () => {
       )
       // 목록에 남는 것은 숨길 수 없는 그 계정의 착지 화면뿐이다(전체: Overview, 간소: 매출 장부).
       expect(getVisibleAdminNavItems(access).map((item) => item.href), role).toEqual([
-        resolveAdminLandingHref({ role }),
+        ...new Set([FULL_NAV_LANDING_HREF, resolveAdminLandingHref({ role })]),
       ])
       expect(access.hidden.map((item) => item.href), role).toEqual(hideableHrefsFor({ role }))
     }
@@ -398,7 +421,7 @@ describe("개인 숨김 — 목록과 도달성", () => {
 
   // 2026-11-19 까지는 "숨김 판정도 역할·레거시 프리셋과 무관하다"였다. 지금은 전체/간소 두 묶음
   // **안에서만** 같다 — 묶음을 가르는 것은 hasFullAdminNav 하나다.
-  it("숨김 판정은 전체 계정끼리 같고, 간소 계정끼리 같다", () => {
+  it("숨김 판정은 전체·간소 설정과 요청 메뉴 권한을 적용한다", () => {
     const overrides: Record<string, NavOverrideValue> = { "/admin/hardware": "hidden", "/admin/ops": "folded" }
     const fullExpected = hrefsOf(resolveAdminNavAccess(ctx({ overrides })).hidden)
     expect(fullExpected).toEqual(["/admin/hardware"])
@@ -406,16 +429,19 @@ describe("개인 숨김 — 목록과 도달성", () => {
       expect(
         hrefsOf(resolveAdminNavAccess({ ...audience, overrides }).hidden),
         audienceLabel(audience)
-      ).toEqual(fullExpected)
+      ).toEqual([
+        ...fullExpected,
+        ...(["VIEWER", "PARTNER"].includes(audience.role.toUpperCase()) ? ["/admin/requests"] : []),
+      ])
     }
 
     const simpleExpected = hrefsOf(resolveAdminNavAccess(simple({ overrides })).hidden)
-    // 간소: 매출 장부·견적(기본 상시)과 되살린 운영 상태를 뺀 전부가 숨김이다. 하드웨어 재고는 간소
-    // 계정에게도 기본 상시(2026-11-23)지만 여기서는 오버라이드로 숨겼으므로 숨김 쪽에 남는다.
+    // 간소 매니저의 상시 업무, 설정·요청과 다시 표시한 운영 상태는 숨김에서 빠진다.
+    // 하드웨어 재고는 이 오버라이드로 숨겨져 있다.
     expect(simpleExpected).toEqual(
       ADMIN_NAV.map((item) => item.href).filter(
         (href) =>
-          ![...SIMPLE_NAV_PRIMARY_HREFS.filter((primary) => primary !== "/admin/hardware"), "/admin/ops"].includes(href)
+          ![...SIMPLE_NAV_PRIMARY_HREFS.filter((primary) => primary !== "/admin/hardware"), "/admin/ops", "/admin/settings", "/admin/requests"].includes(href)
       )
     )
     expect(simpleExpected).toContain("/admin/hardware")
@@ -423,7 +449,11 @@ describe("개인 숨김 — 목록과 도달성", () => {
       expect(
         hrefsOf(resolveAdminNavAccess({ ...audience, overrides }).hidden),
         audienceLabel(audience)
-      ).toEqual(simpleExpected)
+      ).toEqual(ADMIN_NAV.map((item) => item.href).filter((href) =>
+      simpleExpected.includes(href)
+        || (href === "/admin/settings" && audience.role.toUpperCase() !== "ADMIN")
+        || (href === "/admin/requests" && !["ADMIN", "BRANCH", "EDITOR"].includes(audience.role.toUpperCase()))
+    ))
     }
   })
 
@@ -541,7 +571,12 @@ describe("hasFullAdminNav — 전체 사이드바 계정", () => {
       expect(hasFullAdminNav(audience), audienceLabel(audience)).toBe(false)
       const access = resolveAdminNavAccess({ ...audience, overrides: {} })
       expect(access.fullNav, audienceLabel(audience)).toBe(false)
-      expect(hrefsOf(access.primary), audienceLabel(audience)).toEqual([...SIMPLE_NAV_PRIMARY_HREFS])
+      expect(hrefsOf(access.primary), audienceLabel(audience)).toEqual([
+        "/admin/overview",
+        "/admin/branch/ledger",
+        "/admin/quotes",
+        "/admin/hardware",
+      ])
     }
   })
 
@@ -552,37 +587,53 @@ describe("hasFullAdminNav — 전체 사이드바 계정", () => {
   })
 })
 
-describe("(a) 전체 사이드바 계정의 결과는 2026-11-20 이전과 같다", () => {
-  // 변경 전(1e4d298e 이전) resolveAdminNavAccess({ role: 아무 역할, overrides: {} }) 의 출력을 글자로
-  // 박아 둔다. 시안 스위치 꺼짐(기본) 기준 — 켜짐은 tests/admin/nav-ai-preview.test.tsx.
+describe("(a) 전체 사이드바 계정의 결과는 D안(2026-11-09)과 같다", () => {
+  // D안 기준 resolveAdminNavAccess({ role: SUPER_ADMIN, overrides: {} }) 의 출력을 고정한다.
+  // 시안 스위치 꺼짐(기본) 기준 — 켜짐은 tests/admin/nav-ai-preview.test.tsx.
   const BEFORE = {
     primary: [
       "/admin/overview",
-      "/admin/calendar",
-      "/admin/branch",
       "/admin/branch/ledger",
-      "/admin/crm",
       "/admin/quotes",
       "/admin/hardware",
-      "/admin/chatbot",
+      "/admin/calendar",
+      "/admin/crm",
       "/admin/campaigns",
       "/admin/blog",
+      "/admin/chatbot",
     ],
-    folded: ["/admin/campaigns/manage", "/admin/lead-magnets", "/admin/analytics", "/admin/settings", "/admin/dev"],
+    folded: [
+      "/admin/branch",
+      "/admin/campaigns/manage",
+      "/admin/analytics",
+      "/admin/lead-magnets",
+      "/admin/settings",
+      "/admin/requests",
+      "/admin/dev",
+    ],
     hidden: ["/admin/ops"],
   }
 
   it.each(FULL_AUDIENCES.map((audience) => [audienceLabel(audience), audience] as const))(
-    "%s — 상시 10 · 기타 5 · 숨김 1, 소제목 켜짐, Overview 만 숨김 불가",
+    "%s — 상시 9, 상시 소제목 없음, Overview만 숨김 불가",
     (_label, audience) => {
       const access = resolveAdminNavAccess({ ...audience, overrides: {} })
       expect(access.fullNav).toBe(true)
       expect(hrefsOf(access.primary)).toEqual(BEFORE.primary)
-      expect([...foldedHrefsOf(access)].sort()).toEqual([...BEFORE.folded].sort())
-      expect(hrefsOf(access.hidden)).toEqual(BEFORE.hidden)
-      expect(access.showPrimaryHeaders).toBe(true)
-      expect(access.primaryGroups.map((group) => group.category)).toEqual(["home", "customer", "growth"])
-      expect(access.folded.map((group) => group.category)).toEqual(["growth", "system"])
+      const requestsAllowed = !["VIEWER", "PARTNER"].includes(audience.role)
+      expect([...foldedHrefsOf(access)].sort()).toEqual(
+        BEFORE.folded.filter((href) => requestsAllowed || href !== "/admin/requests").sort()
+      )
+      expect(hrefsOf(access.hidden)).toEqual(requestsAllowed ? BEFORE.hidden : ["/admin/requests", ...BEFORE.hidden])
+      expect(access).not.toHaveProperty("showPrimaryHeaders")
+      expect(access.primaryGroups.map((group) => group.category)).toEqual([
+        "home",
+        "revenue",
+        "customer",
+        "growth",
+        "support",
+      ])
+      expect(access.folded.map((group) => group.category)).toEqual(["revenue", "growth", "system"])
       expect(resolveAdminLandingHref(audience)).toBe("/admin/overview")
       expect(
         buildNavPreferenceRows({ ...audience, overrides: {} })
@@ -592,12 +643,15 @@ describe("(a) 전체 사이드바 계정의 결과는 2026-11-20 이전과 같�
     }
   )
 
-  it.each(OVERRIDE_SAMPLES)("오버라이드 '%s' — 전체 계정 조합이 모두 같은 결과를 낸다", (_name, overrides) => {
+  it.each(OVERRIDE_SAMPLES)("오버라이드 '%s' — 요청을 숨기면 전체 계정 조합이 모두 같은 결과를 낸다", (_name, originalOverrides) => {
+    const overrides = { ...originalOverrides, "/admin/requests": "hidden" as const }
     const expected = resolveAdminNavAccess(ctx({ overrides }))
     for (const audience of FULL_AUDIENCES) {
       expect(resolveAdminNavAccess({ ...audience, overrides }), audienceLabel(audience)).toEqual(expected)
-      expect(buildNavPreferenceRows({ ...audience, overrides }), audienceLabel(audience)).toEqual(
-        buildNavPreferenceRows(ctx({ overrides }))
+      const withoutRequests = (rows: ReturnType<typeof buildNavPreferenceRows>) =>
+        rows.filter((row) => row.item.href !== "/admin/requests")
+      expect(withoutRequests(buildNavPreferenceRows({ ...audience, overrides })), audienceLabel(audience)).toEqual(
+        withoutRequests(buildNavPreferenceRows(ctx({ overrides })))
       )
     }
   })
@@ -610,42 +664,49 @@ describe("(a) 전체 사이드바 계정의 결과는 2026-11-20 이전과 같�
   })
 })
 
-describe("(b) 간소 사이드바 계정 — 상시는 매출 장부·견적·문서·하드웨어 재고 셋뿐이다", () => {
-  it("상시 목록 상수는 장부·견적·하드웨어이고, 착지가 그 안에 있으며, 전부 전체 계정의 상시 자리다", () => {
-    expect([...SIMPLE_NAV_PRIMARY_HREFS]).toEqual(["/admin/branch/ledger", "/admin/quotes", "/admin/hardware"])
+describe("(b) 간소 사이드바 계정 — 상시는 Overview·매출 장부·견적·문서·하드웨어 재고가 기본이다", () => {
+  it("상시 목록 상수는 장부·견적·하드웨어이고, 착지가 그 안에 있으며, 간소 계정에서 전부 상시 자리다", () => {
+    expect([...SIMPLE_NAV_PRIMARY_HREFS]).toEqual(["/admin/overview", "/admin/branch/ledger", "/admin/quotes", "/admin/hardware"])
     expect(SIMPLE_NAV_PRIMARY_HREFS).toContain(SIMPLE_NAV_LANDING_HREF)
-    // 기타 자리의 항목을 넣으면 간소 사이드바에 "기타" 묶음이 생긴다 — 자리 표를 전체와 같이 쓰기 때문.
-    for (const href of SIMPLE_NAV_PRIMARY_HREFS) expect(DEFAULT_PRIMARY_HREFS, href).toContain(href)
+    for (const href of SIMPLE_NAV_PRIMARY_HREFS) {
+      expect(resolveNavPlacement(href, simple()), href).toBe("primary")
+    }
   })
 
   it.each(SIMPLE_AUDIENCES.map((audience) => [audienceLabel(audience), audience] as const))(
-    "%s — 상시 3 · 기타 0 · 나머지 전부 숨김, 소제목 없음",
+    "%s — 상시 업무 4개와 역할별 운영 메뉴를 표시한다",
     (_label, audience) => {
       const access = resolveAdminNavAccess({ ...audience, overrides: {} })
       expect(access.fullNav).toBe(false)
-      expect(hrefsOf(access.primary)).toEqual(["/admin/branch/ledger", "/admin/quotes", "/admin/hardware"])
-      expect(access.folded).toEqual([])
+      expect(hrefsOf(access.primary)).toEqual(["/admin/overview", "/admin/branch/ledger", "/admin/quotes", "/admin/hardware"])
+      const role = audience.role.toUpperCase()
+      const folded = [
+        ...(role === "ADMIN" ? ["/admin/settings"] : []),
+        ...(["ADMIN", "BRANCH", "EDITOR"].includes(role) ? ["/admin/requests"] : []),
+      ]
+      expect(foldedHrefsOf(access)).toEqual(folded)
       expect(hrefsOf(access.hidden)).toEqual(
-        ADMIN_NAV.map((item) => item.href).filter((href) => !SIMPLE_NAV_PRIMARY_HREFS.includes(href))
+        ADMIN_NAV.map((item) => item.href).filter((href) => !SIMPLE_NAV_PRIMARY_HREFS.includes(href) && !folded.includes(href))
       )
-      expect(access.showPrimaryHeaders).toBe(false)
+      expect(access).not.toHaveProperty("showPrimaryHeaders")
       expect(hrefsOf(getVisibleAdminNavItems(access))).toEqual([
+        "/admin/overview",
         "/admin/branch/ledger",
         "/admin/quotes",
         "/admin/hardware",
+        ...folded,
       ])
-      // Overview 는 간소 계정에게 기본 숨김이다 — 관리자 화면에 떨어지지 않는다(S3).
-      expect(isNavHidden("/admin/overview", { ...audience, overrides: {} })).toBe(true)
+      expect(isNavHidden("/admin/overview", { ...audience, overrides: {} })).toBe(false)
     }
   )
 
-  it("되살린 탭이 늘어도 범주 소제목은 켜지지 않는다 — 평평한 목록이다", () => {
+  it("되살린 탭이 늘어도 상시 소제목 판정은 없다", () => {
     const access = resolveAdminNavAccess(
       simple({ overrides: Object.fromEntries(ADMIN_NAV.map((item) => [item.href, "primary" as const])) })
     )
     expect(access.primary).toHaveLength(ADMIN_NAV.length)
     expect(access.primaryGroups.length).toBeGreaterThanOrEqual(2)
-    expect(access.showPrimaryHeaders).toBe(false)
+    expect(access).not.toHaveProperty("showPrimaryHeaders")
   })
 
   it("개인 오버라이드는 간소 기본값을 이긴다 — 되살린 탭은 전체 계정에서 앉는 자리로 간다", () => {
@@ -661,47 +722,54 @@ describe("(b) 간소 사이드바 계정 — 상시는 매출 장부·견적·�
 
     const access = resolveAdminNavAccess(simple({ overrides }))
     expect(hrefsOf(access.primary)).toEqual([
+      "/admin/overview",
       "/admin/branch/ledger",
-      "/admin/crm",
       "/admin/quotes",
       "/admin/hardware",
+      "/admin/crm",
     ])
-    expect(foldedHrefsOf(access)).toEqual(["/admin/analytics"])
+    expect(foldedHrefsOf(access)).toEqual(["/admin/analytics", "/admin/settings", "/admin/requests"])
     expect(hrefsOf(access.hidden)).not.toContain("/admin/crm")
   })
 
   it("다시 숨기면 키가 지워진다 — 간소 계정의 기본값이 숨김이라 예외가 아니다", () => {
     expect(setNavOverride({ "/admin/crm": "primary" }, "/admin/crm", "hidden", SIMPLE)).toEqual({})
-    expect(setNavOverride({ "/admin/overview": "primary" }, "/admin/overview", "hidden", SIMPLE)).toEqual({})
+    expect(setNavOverride({}, "/admin/overview", "hidden", SIMPLE)).toEqual({})
     // 견적은 간소 계정에게도 숨길 수 있다(착지가 아니다) — 숨기면 예외로 남는다.
     expect(setNavOverride({}, "/admin/quotes", "hidden", SIMPLE)).toEqual({ "/admin/quotes": "hidden" })
     // 장부·견적·하드웨어를 상시로 두는 것은 기본값이라 키가 남지 않는다.
     expect(setNavOverride({ "/admin/quotes": "folded" }, "/admin/quotes", "primary", SIMPLE)).toEqual({})
   })
 
-  it("편집기 행 — 매출 장부만 숨김 불가이고, 설정이 없으면 예외가 0이다", () => {
+  it("편집기 행 — Overview와 매출 장부는 숨김 불가이고, 설정이 없으면 예외가 0이다", () => {
     const rows = buildNavPreferenceRows(simple())
     expect(rows).toHaveLength(ADMIN_NAV.length)
-    expect(hrefsOf(rows.filter((row) => !row.hideable).map((row) => row.item))).toEqual(["/admin/branch/ledger"])
+    expect(hrefsOf(rows.filter((row) => !row.hideable).map((row) => row.item))).toEqual(["/admin/overview", "/admin/branch/ledger"])
     expect(rows.filter((row) => row.isException)).toEqual([])
     expect(hrefsOf(rows.filter((row) => row.base !== "hidden").map((row) => row.item))).toEqual([
+      "/admin/overview",
       "/admin/branch/ledger",
       "/admin/quotes",
       "/admin/hardware",
+      "/admin/settings",
+      "/admin/requests",
     ])
     const overview = rows.find((row) => row.item.href === "/admin/overview")
-    expect(overview).toMatchObject({ preference: "hidden", base: "hidden", hideable: true })
+    expect(overview).toMatchObject({ preference: "primary", base: "primary", hideable: false })
   })
 
   it("⌘K 숙주는 보이는 탭뿐이고, 되살린 탭은 다시 숙주가 된다", () => {
     expect(hrefsOf(getPaletteAdminNavItems(resolveAdminNavAccess(simple())))).toEqual([
+      "/admin/overview",
       "/admin/branch/ledger",
       "/admin/quotes",
       "/admin/hardware",
+      "/admin/settings",
+      "/admin/requests",
     ])
     expect(
       hrefsOf(getPaletteAdminNavItems(resolveAdminNavAccess(simple({ overrides: { "/admin/analytics": "folded" } }))))
-    ).toEqual(["/admin/branch/ledger", "/admin/quotes", "/admin/hardware", "/admin/analytics"])
+    ).toEqual(["/admin/overview", "/admin/branch/ledger", "/admin/quotes", "/admin/hardware", "/admin/analytics", "/admin/settings", "/admin/requests"])
   })
 })
 
@@ -742,11 +810,11 @@ describe("(c) 착지 경로는 그 계정에게 숨김이 아니다", () => {
     }
   })
 
-  it("착지 화면만 숨김 불가다 — 상대 계정의 착지는 숨길 수 있다", () => {
+  it("Overview는 두 모드에서 숨김 불가이고 매출 장부는 간소 모드에서 숨김 불가다", () => {
     expect(isNavHideable("/admin/overview", FULL)).toBe(false)
     expect(isNavHideable("/admin/branch/ledger", FULL)).toBe(true)
     expect(isNavHideable("/admin/branch/ledger", SIMPLE)).toBe(false)
-    expect(isNavHideable("/admin/overview", SIMPLE)).toBe(true)
+    expect(isNavHideable("/admin/overview", SIMPLE)).toBe(false)
     // 전체 계정은 지금처럼 매출 장부를 숨길 수 있다.
     expect(setNavOverride({}, "/admin/branch/ledger", "hidden", FULL)).toEqual({ "/admin/branch/ledger": "hidden" })
     // 간소 계정의 착지 숨김은 무시된다(입력 그대로).
@@ -759,7 +827,7 @@ describe("(c) 착지 경로는 그 계정에게 숨김이 아니다", () => {
     expect(saved).toEqual({ "/admin/branch/ledger": "hidden" })
     expect(hrefsOf(resolveAdminNavAccess(ctx({ overrides: saved })).hidden)).toContain("/admin/branch/ledger")
     const demoted = resolveAdminNavAccess(simple({ overrides: saved }))
-    expect(hrefsOf(demoted.primary)).toEqual(["/admin/branch/ledger", "/admin/quotes", "/admin/hardware"])
+    expect(hrefsOf(demoted.primary)).toEqual(["/admin/overview", "/admin/branch/ledger", "/admin/quotes", "/admin/hardware"])
   })
 
   // 착지를 정하는 곳은 admin-nav-access.ts 하나다 — 두 진입점이 경로를 글자로 박으면 다시 따로 논다.
@@ -770,7 +838,8 @@ describe("(c) 착지 경로는 그 계정에게 숨김이 아니다", () => {
     expect([...login.matchAll(/router\.replace\("(\/admin[^"]*)"\)/g)]).toEqual([])
     expect(login).not.toContain('"/admin/overview"')
     expect(login).not.toContain('"/admin/branch/ledger"')
-    expect([...login.matchAll(/router\.replace\(resolveAdminLandingHref\(/g)]).toHaveLength(2)
+    expect([...login.matchAll(/resolveAdminLandingHref\(/g)]).toHaveLength(2)
+    expect(login).toContain("adminReturnHref(profile.role) ?? resolveAdminLandingHref")
     // Supabase 경로는 nav_preset 을 읽어 넘기고(지정 계정 → Overview), 컬럼이 없으면 3컬럼으로 폴백한다.
     expect(login).toContain('.select("display_name, role, status, nav_preset")')
     expect(login).toContain('.select("display_name, role, status")')
@@ -812,7 +881,7 @@ describe("(d) getAccessibleAdminNavItems 는 간소 계정에서도 ADMIN_NAV �
 
   it("간소 계정의 숨긴 탭은 hidden 에 남는다 — 주소로 들어간 화면의 헤더 라벨·active 판정이 여기에 기댄다", () => {
     const access = resolveAdminNavAccess(simple())
-    expect(hrefsOf(access.hidden)).toContain("/admin/overview")
+    expect(hrefsOf(access.hidden)).not.toContain("/admin/overview")
     expect(hrefsOf(access.hidden)).toContain("/admin/crm")
     expect(hrefsOf(getAccessibleAdminNavItems(access))).toContain("/admin/crm")
     expect(hrefsOf(getVisibleAdminNavItems(access))).not.toContain("/admin/crm")

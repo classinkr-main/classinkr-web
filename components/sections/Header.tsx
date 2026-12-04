@@ -87,9 +87,8 @@ export function Header() {
                         alt="Classin Logo"
                         width={674}
                         height={244}
-                        className="h-7 md:h-8 w-auto object-contain"
-                        loading="eager"
-                        priority
+                        sizes="(min-width: 48rem) 5.53rem, 4.84rem"
+                        className="h-7 md:h-8 w-auto aspect-[674/244] object-contain"
                     />
                 </Link>
 

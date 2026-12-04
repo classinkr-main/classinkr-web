@@ -145,6 +145,7 @@ const SheetRow = memo(function SheetRow({
   editConfidence,
   pendingByCell,
   savingCells = null,
+  showRowNumber,
 }: {
   view: SheetRowView
   columns: SheetColumns
@@ -161,6 +162,8 @@ const SheetRow = memo(function SheetRow({
   pendingByCell: Map<string, MatrixPendingDraft> | null
   /** 이 행의 "저장 중" 칸(F-05, ledger-cell-flight cellSavingKey). 저장 중이 아닌 행은 null — 메모가 건너뛴다. */
   savingCells?: ReadonlySet<string> | null
+  /** `#` 시트 행 번호 열을 그리나(기본 숨김 — 시트 머리 왼쪽 위 토글). */
+  showRowNumber: boolean
 }) {
   const { row } = view
   const draftRow = row.ledgerOrigin === "draft"
@@ -187,15 +190,17 @@ const SheetRow = memo(function SheetRow({
   const rowNo = sheetRowNumberCell(row)
   return (
     <tr className={`group bg-(--row-bg) text-[12px] text-[#31302E] ${rowBg}`}>
-      <td
-        className={`${CELL} sticky left-0 z-10 bg-(--row-bg) text-right text-[11px] tabular-nums ${
-          rowNo.kind === "ledger" ? "font-semibold text-[#084734]" : rowNo.kind === "correction" ? "text-[#A39E98]" : "text-[#615D59]"
-        }`}
-        title={rowNo.title}
-      >
-        {rowNo.text}
-      </td>
-      <th scope="row" className={`${CELL} sticky z-10 border-l border-l-[#F0F0EC] border-r border-r-[#E8E8E4] bg-(--row-bg) text-left font-medium`} style={{ left: W.num }}>
+      {showRowNumber ? (
+        <td
+          className={`${CELL} sticky left-0 z-10 bg-(--row-bg) text-right text-[11px] tabular-nums ${
+            rowNo.kind === "ledger" ? "font-semibold text-[#084734]" : rowNo.kind === "correction" ? "text-[#A39E98]" : "text-[#615D59]"
+          }`}
+          title={rowNo.title}
+        >
+          {rowNo.text}
+        </td>
+      ) : null}
+      <th scope="row" className={`${CELL} sticky z-10 border-l border-l-[#F0F0EC] border-r border-r-[#E8E8E4] bg-(--row-bg) text-left font-medium`} style={{ left: showRowNumber ? W.num : 0 }}>
         <span className="flex items-center gap-1">
           <button
             type="button"
@@ -339,6 +344,9 @@ function SheetBlockCells({
 
 const MENU_W = 264
 
+/** 고정 열(# · 고객) 너비 — # 열은 기본으로 숨겨 둘 수 있어 표 스크롤 상자의 data 값으로 읽는다(없으면 고객만). */
+const sheetFrozenWidth = (scroller: HTMLElement | null) => Number(scroller?.dataset.sheetFrozenW) || W.customer
+
 /**
  * 필터를 건 열을 보이는 자리로 가로 스크롤한다 — 그 달 묶음(계 · W1~W5)이 들어가면 묶음째, 아니면 그 열만(이미 보이면
  * 그대로). 얼마나 밀지는 sheetRevealScrollDelta(순수 함수)가 정하고 여기서는 머리 칸 사각형만 잰다.
@@ -362,7 +370,7 @@ function revealSheetColumn(anchor: HTMLButtonElement, filterKey: string) {
   const delta = sheetRevealScrollDelta(
     column,
     first && last ? { left: first.left, right: last.right } : null,
-    { left: left + W.num + W.customer, right: left + scroller.clientWidth },
+    { left: left + sheetFrozenWidth(scroller), right: left + scroller.clientWidth },
   )
   if (delta !== 0) scroller.scrollBy({ left: delta })
 }
@@ -419,7 +427,7 @@ function SheetFilterMenu({
       }
       const rect = anchor.getBoundingClientRect()
       const span = anchor.isConnected
-        ? sheetMenuAnchorSpan(rect, { left: 0, right: viewportW, top: 0, bottom: viewportH }, scrollerRect, W.num + W.customer)
+        ? sheetMenuAnchorSpan(rect, { left: 0, right: viewportW, top: 0, bottom: viewportH }, scrollerRect, sheetFrozenWidth(scroller))
         : null
       if (!span) {
         close(false)
@@ -642,6 +650,8 @@ export interface LedgerSheetProps {
   pendingByCell: Map<string, MatrixPendingDraft> | null
   /** 행 id → "저장 중" 칸(F-05 — 칸 저장이 서버 응답을 기다리는 동안 그 주차 칸이 aria-busy · '저장 중…'). 없으면 없음. */
   savingCells?: ReadonlyMap<string, ReadonlySet<string>> | null
+  /** `#` 시트 행 번호 열의 첫 상태 — 기본 숨김. 화면에서는 시트 머리 왼쪽 위 버튼으로 바꾼다. */
+  initialShowRowNumbers?: boolean
 }
 
 export default function LedgerSheet({
@@ -663,13 +673,17 @@ export default function LedgerSheet({
   editor,
   pendingByCell,
   savingCells = null,
+  initialShowRowNumbers = false,
 }: LedgerSheetProps) {
   const pastCols = columns.pastMonths.length === 0 ? 0 : columns.pastPinned ? 1 : columns.pastMonths.length
   const laterCols = columns.laterMonths.length > 0 ? 1 : 0
-  const leadCols = 8
+  // `#` 시트 행 번호 열은 기본으로 숨긴다 — 시트 머리 왼쪽 위 버튼으로 켠다. 끄면 고객 열이 맨 왼쪽에 붙는다.
+  const [showRowNumbers, setShowRowNumbers] = useState(initialShowRowNumbers)
+  const numW = showRowNumbers ? W.num : 0
+  const leadCols = showRowNumbers ? 8 : 7
   const totalCols = leadCols + pastCols + columns.blocks.length * 6 + laterCols + 2
   const minWidth =
-    W.num + W.customer + W.manager + W.product + W.region + W.contract + W.channel + W.item +
+    numW + W.customer + W.manager + W.product + W.region + W.contract + W.channel + W.item +
     pastCols * W.past + columns.blocks.length * (W.total + SHEET_WEEK_W * 5) + laterCols * W.later + W.fy + W.note
 
   // 이번 주 열(D-3) — 기준 달이 오늘(업무일 KST)이 든 달일 때만. 시트 쓰기와 같은 주차 규칙(1·8·15·22·29일).
@@ -713,7 +727,7 @@ export default function LedgerSheet({
           aria-label={`${label}${now ? " · 이번 주" : ""} 필터 메뉴${on ? ` — ${setLabel} 걸림` : ""}`}
           title={on ? `${label} · ${setLabel} 걸림 — 눌러서 바꾸거나 풉니다` : `${label} — 눌러서 필터를 겁니다(값 있음 · 확도 · 값 없음)`}
           onClick={(event) => toggleMenu(key, event.currentTarget)}
-          className={`flex h-[25px] w-full items-center justify-end gap-1 overflow-hidden px-1 text-[11.5px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#084734] ${
+          className={`group/fhead flex h-[25px] w-full items-center justify-end gap-1 overflow-hidden px-1 text-[11.5px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#084734] ${
             on ? "font-bold text-white focus-visible:outline-white" : month ? "font-bold text-[#111110] hover:bg-[#DDD9D3]" : "text-[#615D59] hover:bg-[#E8E8E4] hover:text-[#111110]"
           } ${open ? "shadow-[inset_0_-2px_0_#084734]" : ""}`}
         >
@@ -725,7 +739,13 @@ export default function LedgerSheet({
           {on ? (
             <span className="min-w-0 truncate text-[10px] font-semibold">{setLabel}</span>
           ) : (
-            <Filter aria-hidden className="h-2.5 w-2.5 shrink-0 opacity-60" strokeWidth={2.4} />
+            // 필터 아이콘은 시트 상자에 마우스를 올렸을 때 · 이 머리에 키보드 포커스가 있을 때 · 메뉴가 열렸을 때만 보인다.
+            // 걸린 필터는 위의 초록 바탕 · 요약으로 늘 보인다.
+            <Filter
+              aria-hidden
+              className={`h-2.5 w-2.5 shrink-0 transition-opacity group-hover/sheet:opacity-60 group-focus-visible/fhead:opacity-60 ${open ? "opacity-60" : "opacity-0"}`}
+              strokeWidth={2.4}
+            />
           )}
         </button>
       </th>
@@ -752,7 +772,8 @@ export default function LedgerSheet({
       aria-label="매출 장부 시트"
       aria-busy={loading || undefined}
       data-ledger-sheet-scroll
-      className="min-h-[240px] flex-1 overflow-auto border-t border-[#E8E8E4] bg-white max-lg:max-h-[calc(100dvh-13rem)]"
+      data-sheet-frozen-w={numW + W.customer}
+      className="group/sheet min-h-[240px] flex-1 overflow-auto border-t border-[#E8E8E4] bg-white max-lg:max-h-[calc(100dvh-13rem)]"
     >
       {partial ? (
         // 일부만 불러왔다(F-13) — 표 위 한 줄. 가로로 밀어도 왼쪽에 남는다.
@@ -766,9 +787,9 @@ export default function LedgerSheet({
         </div>
       ) : null}
       <table className="w-full border-separate border-spacing-0 tabular-nums" style={{ tableLayout: "fixed", minWidth }}>
-        <caption className="sr-only">건별 매출 — 기준 달과 다음 달은 주차 칸, 그 밖의 달은 묶음. # 은 시트 행 번호</caption>
+        <caption className="sr-only">건별 매출 — 기준 달과 다음 달은 주차 칸, 그 밖의 달은 묶음.{showRowNumbers ? " # 은 시트 행 번호" : ""}</caption>
         <colgroup>
-          <col style={{ width: W.num }} />
+          {showRowNumbers ? <col style={{ width: W.num }} /> : null}
           <col style={{ width: W.customer }} />
           <col style={{ width: W.manager }} />
           <col style={{ width: W.product }} />
@@ -788,9 +809,21 @@ export default function LedgerSheet({
         <thead className="sticky top-0 z-20">
           {/* 월 묶음 띠 */}
           <tr>
-            <th className="sticky left-0 z-30 box-border h-6 border-b border-b-[#E8E8E4] bg-[#F6F5F4] p-0" />
-            <th className="sticky z-30 box-border h-6 border-b border-b-[#E8E8E4] bg-[#F6F5F4] p-0" style={{ left: W.num }} />
-            <th colSpan={leadCols - 2 + pastCols} className="box-border h-6 border-b border-b-[#E8E8E4] bg-[#F6F5F4] p-0" />
+            {showRowNumbers ? <th className="sticky left-0 z-30 box-border h-6 border-b border-b-[#E8E8E4] bg-[#F6F5F4] p-0" /> : null}
+            <th className="sticky z-30 box-border h-6 border-b border-b-[#E8E8E4] bg-[#F6F5F4] p-0 text-left" style={{ left: numW }}>
+              <button
+                type="button"
+                aria-pressed={showRowNumbers}
+                onClick={() => setShowRowNumbers((on) => !on)}
+                title={showRowNumbers ? "시트 행 번호(#) 열 숨기기" : "시트 '2. REV' 행 번호(#) 열 보이기"}
+                className={`h-6 px-2 text-[11px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#084734] ${
+                  showRowNumbers ? "font-semibold text-[#084734]" : "text-[#615D59] hover:text-[#111110]"
+                }`}
+              >
+                # 행 번호
+              </button>
+            </th>
+            <th colSpan={6 + pastCols} className="box-border h-6 border-b border-b-[#E8E8E4] bg-[#F6F5F4] p-0" />
             {columns.blocks.map((block) => (
               <th
                 key={block.month}
@@ -805,8 +838,10 @@ export default function LedgerSheet({
           </tr>
           {/* 열 이름 — 월 "계"와 주차 열은 필터 메뉴 버튼 */}
           <tr>
-            <th scope="col" title="시트 '2. REV' 행 번호(동기화 시점)" className={`${HEAD} sticky left-0 z-30 bg-[#F6F5F4] text-right font-normal text-[#615D59]`}>#</th>
-            <th scope="col" className={`${HEAD} sticky z-30 border-l border-l-[#E8E8E4] border-r border-r-[#E8E8E4] bg-[#F6F5F4] text-left font-semibold text-[#31302E]`} style={{ left: W.num }}>고객</th>
+            {showRowNumbers ? (
+              <th scope="col" title="시트 '2. REV' 행 번호(동기화 시점)" className={`${HEAD} sticky left-0 z-30 bg-[#F6F5F4] text-right font-normal text-[#615D59]`}>#</th>
+            ) : null}
+            <th scope="col" className={`${HEAD} sticky z-30 border-l border-l-[#E8E8E4] border-r border-r-[#E8E8E4] bg-[#F6F5F4] text-left font-semibold text-[#31302E]`} style={{ left: numW }}>고객</th>
             {plainHead("manager", "담당", "text-left")}
             {plainHead("product", "제품", "text-left", "제품군 — SW · HW")}
             {plainHead("region", "지역", "text-left")}
@@ -832,17 +867,17 @@ export default function LedgerSheet({
           </tr>
           {/* 합계 — 지금 보이는 행만(부호 그대로 · 적용분만). 열 필터가 걸려 있으면 "필터 결과"(D-4), 불러오는 중이면 금액 없이. */}
           <tr>
-            <td className={`${SUM} sticky left-0 z-30 text-[11px]`} />
+            {showRowNumbers ? <td className={`${SUM} sticky left-0 z-30 text-[11px]`} /> : null}
             <th
               scope="row"
               title={partial ? partialNotice ?? undefined : undefined}
               className={`${SUM} sticky z-30 border-l border-l-[#F0F0EC] border-r border-r-[#E8E8E4] text-left text-[11px]`}
-              style={{ left: W.num }}
+              style={{ left: numW }}
             >
               {sumLabel}
               {loading ? null : <> <span className="font-medium text-[#615D59]">{views.length.toLocaleString("ko-KR")}행</span></>}
             </th>
-            <td colSpan={leadCols - 2} className={SUM} />
+            <td colSpan={6} className={SUM} />
             {columns.pastMonths.length === 0 ? null : columns.pastPinned ? (
               <td className={`${SUM} border-l border-l-[#F0F0EC] text-right`} title={sumTitle(columns.pastLabel ?? "", totals.past)}>
                 {sumAmount(totals.past.total, textW(W.past))}
@@ -918,6 +953,7 @@ export default function LedgerSheet({
                   editConfidence={isEditingRow ? editor!.editConfidence : "expected"}
                   pendingByCell={pendingByCell}
                   savingCells={savingCells?.get(rowId) ?? null}
+                  showRowNumber={showRowNumbers}
                 />
               )
             })

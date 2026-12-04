@@ -9,7 +9,7 @@ import {
   reviewReasonAfterSave,
   type DistributorSettlementRecord,
 } from "@/lib/distributor-settlements"
-import { buildConfigurableStandardQuoteDetails, finalizeStandardQuoteDetails, resolveQuoteSupplier } from "@/lib/standard-quote-template"
+import { STANDARD_QUOTE_SUPPLIER, buildConfigurableStandardQuoteDetails, finalizeStandardQuoteDetails, resolveQuoteSupplier } from "@/lib/standard-quote-template"
 
 /**
  * 설치 완료 → 총판 정산 자동 준비 · 검토 요청(2026-11).
@@ -89,7 +89,7 @@ const CUSTOMER_QUOTE = finalizeStandardQuoteDetails(
   {
     ...buildConfigurableStandardQuoteDetails({ templateId: "recording_studio", baseQuantity: 2 }),
     ...resolveQuoteSupplier("recording_studio"),
-    recipientCompanyName: "성남여고",
+    recipientCompanyName: "[기관 A]",
   },
   "recording_studio"
 )
@@ -102,9 +102,9 @@ const DRAFT: DistributorSettlementRecord = {
   sourceVersionId: "qv_1",
   issuedVersionId: null,
   distributorName: "퀴드러닝",
-  distributorContactName: "배철웅",
+  distributorContactName: "[담당자 1]",
   distributorEmail: null,
-  distributorPhone: "010-9238-5874",
+  distributorPhone: "010-0000-0000",
   issueTrigger: "on_accept",
   autoEmail: true,
   priceTemplateId: null,
@@ -138,6 +138,12 @@ const DRAFT: DistributorSettlementRecord = {
   notes: null,
   cancelledAt: null,
   installedAt: null,
+  confirmedAt: null,
+  confirmedByName: null,
+  revisedAt: null,
+  discount: null,
+  documentTitle: null,
+  generalNotes: null,
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-01T00:00:00.000Z",
 }
@@ -200,7 +206,7 @@ async function loadService(options: {
         valid_until: null,
         total_amount: 16_600_000,
       },
-      customerName: "성남여고",
+      customerName: "[기관 A]",
     }),
   }))
   vi.doMock("@/lib/notifications/emit-event", () => ({ emitNotificationEvent }))
@@ -228,7 +234,7 @@ describe("설치 완료 → 총판 정산 자동 준비 · 검토 요청", () =>
       issueTrigger: "on_install",
       priceTemplateId: "tpl_1",
       distributorName: "퀴드러닝",
-      distributorContactName: "배철웅",
+      distributorContactName: STANDARD_QUOTE_SUPPLIER.contactName,
     })
     // 녹화 세트만 포함, 안내 줄은 빠지고, 원가는 템플릿 값.
     expect(params.input.lines).toHaveLength(1)
@@ -296,6 +302,30 @@ describe("설치 완료 → 총판 정산 자동 준비 · 검토 요청", () =>
       settlement: { reviewRequiredReason: `${INSTALL_REVIEW_PREFIX}(2026-11-10 출고 확정, 로트 C1) · …` },
     })
     const outcome = await service.requestDistributorReviewOnInstall(MOVEMENT)
+    expect(outcome.status).toBe("already_requested")
+    expect(flagDistributorSettlementReview).not.toHaveBeenCalled()
+    expect(emitNotificationEvent).not.toHaveBeenCalled()
+  })
+
+  it("나중 출고의 로트 방식이 정산 방식과 어긋나면 그 로트 기준으로 한 번 더 검토를 요청한다", async () => {
+    // 첫 출고(C1)로 C방식 초안이 생긴 뒤 나머지가 H 로트로 나가면, 검토자가 H 재고분까지 C방식으로 발행하지 않게 알린다.
+    const { service, saveDistributorSettlementDraft, flagDistributorSettlementReview, emitNotificationEvent } = await loadService({
+      settlement: { fulfillmentMode: "C", reviewRequiredReason: `${INSTALL_REVIEW_PREFIX}(2026-11-10 출고 확정, 로트 C1) · …` },
+    })
+    const outcome = await service.requestDistributorReviewOnInstall({ ...MOVEMENT, lot_no: "H8", occurred_at: "2026-11-12T00:00:00.000Z" })
+    expect(outcome).toMatchObject({ status: "review_requested", created: false, mode: "C" })
+    expect(saveDistributorSettlementDraft).not.toHaveBeenCalled()
+    const reason = flagDistributorSettlementReview.mock.calls[0][1]
+    expect(reason).toContain("2026-11-12 출고 확정, 로트 H8")
+    expect(reason).toContain("로트는 H방식인데 정산은 C방식입니다")
+    expect(emitNotificationEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it("어긋난 로트로 이미 다시 알렸으면 같은 로트의 다음 출고 확정은 넘어간다", async () => {
+    const { service, flagDistributorSettlementReview, emitNotificationEvent } = await loadService({
+      settlement: { fulfillmentMode: "C", reviewRequiredReason: `${INSTALL_REVIEW_PREFIX}(2026-11-12 출고 확정, 로트 H8) · 로트는 H방식인데 정산은 C방식입니다 — …` },
+    })
+    const outcome = await service.requestDistributorReviewOnInstall({ ...MOVEMENT, lot_no: "H8" })
     expect(outcome.status).toBe("already_requested")
     expect(flagDistributorSettlementReview).not.toHaveBeenCalled()
     expect(emitNotificationEvent).not.toHaveBeenCalled()

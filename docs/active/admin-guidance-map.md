@@ -26,7 +26,7 @@
 | 관심사 | 코드 SSOT |
 | --- | --- |
 | 탭 목록·표시명·기본 역할 | `components/admin/admin-nav.ts` |
-| 전체/간소 판정·상시/기타 배치·사람별 예외·로그인 착지 경로 | `components/admin/admin-nav-access.ts` |
+| 전체/간소 판정·상시/접힘 배치·사람별 예외·로그인 착지 경로 | `components/admin/admin-nav-access.ts` |
 | active 판정 | `components/admin/nav-active.ts` |
 | 인증 컨텍스트·API 역할 묶음·capability | `lib/admin-auth.ts`, `lib/admin-capabilities.ts` |
 | 클라이언트 요청·캐시 | `lib/admin-client.ts` |
@@ -37,9 +37,12 @@
 판정은 `admin-nav-access.ts`의 `hasFullAdminNav` 하나다 — 사이드바·⌘K·화면 안 탭이 이 함수만 쓴다.
 
 - **전체 사이드바**: `SUPER_ADMIN` 역할, 또는 `admin_profiles.nav_preset`이 `super`인 지정 계정. 상시 목록은
-  `DEFAULT_PRIMARY_HREFS`, 기본 숨김은 `DEFAULT_HIDDEN_HREFS`, 나머지는 접힌 "기타"다(2026-09-10 ~ 11-19의 전원 공통 사이드바 그대로).
-- **간소 사이드바**: 그 밖의 모든 계정. 상시는 `SIMPLE_NAV_PRIMARY_HREFS`(매출 장부 · 견적·문서 · 하드웨어 재고 — 하드웨어는 2026-11-23 추가)뿐이고 나머지는 전부 기본 숨김이다.
-  범주 소제목·"숨긴 탭 N" 묶음·"사이드바 편집" 진입점을 그리지 않는다.
+  `DEFAULT_PRIMARY_HREFS`, 기본 숨김은 `DEFAULT_HIDDEN_HREFS`, 나머지는 범주마다 따로 접힌 "접힘" 묶음이다
+  (2026-11-09 D안, [사이드바 재배치 기획](admin-sidebar-reorder-fold-plan-2026-11-09.md)). 상시는 소제목 없이 범주 사이 간격만 둔다.
+- **간소 사이드바**: 그 밖의 모든 계정. 상시는 `SIMPLE_NAV_PRIMARY_HREFS`이고 나머지는 전부 기본 숨김이다.
+  "숨긴 탭 N" 묶음·"사이드바 편집" 진입점을 그리지 않는다.
+
+두 사이드바는 Overview → 매출 장부 → 견적·문서 → 하드웨어 재고 순서로 시작한다.
 
 지정 계정은 역할을 올리지 않는다 — 역할은 API 권한이고 지정은 메뉴 표시다. 설정 › 회원의 사이드바 배치에서
 `SUPER_ADMIN`이 "전체 사이드바"를 켜고 끈다(`PATCH /api/admin/users`, 저장값 `nav_preset = "super"` 또는 `null`).
@@ -52,7 +55,7 @@ AI 올인원(`/admin/ai`)은 시안 스위치(`NEXT_PUBLIC_ADMIN_AI_PREVIEW=1`, 
 마케팅 프로젝트는 2026-10 캠페인 관리(`/admin/campaigns/manage`)의 "프로젝트" 탭으로 합쳐져 사이드바 항목에서
 빠졌다(옛 주소 `/admin/campaigns/projects`는 `?view=projects`로 넘기는 스텁, ⌘K는 마케팅 허브 자식 명령).
 
-**배치는 두 자리(상시·기타) + 숨김이다. 숨김은 메뉴와 눈에 보이는 목록에서만 적용되고 주소 진입을 막지 않는다** —
+**배치는 두 자리(상시·접힘) + 숨김이다. 숨김은 메뉴와 눈에 보이는 목록에서만 적용되고 주소 진입을 막지 않는다** —
 `getAccessibleAdminNavItems`는 어느 계정에서든 항상 전체를 돌려준다(active 판정·모바일 헤더 라벨이 의존).
 ⌘K 명령 목록은 계정에 따라 다르다: 전체 계정은 숨긴 탭도 ⌘K로 찾고, 간소 계정은 숨긴 최상위 탭과 그 자식 명령이
 빠진다(`getPaletteAdminNavItems` — 전역 팔레트와 CRM 팔레트가 함께 쓴다).
@@ -97,7 +100,10 @@ CRM 하위 탭은 같은 컬럼에 `crm:<href>` 키(`hidden`·`shown`)로 저장
 | CRM·그로스 | CRM, 캠페인(마케팅 허브), 리드, Branch, 캘린더 | [그로스 플레이북](playbook/04-growth-crm.md), 마케팅 허브는 [마케팅 탭 재구성 기획](marketing-tab-dashboard-restructure-2026-09-14.md) |
 | 외부 네오CRM 되밀기 | 리드 등록, 콜·데모·방문·메모 쓰기, 승인 큐 | [네오CRM 되밀기 지침](neocrm-writeback-guide-2026-09-07.md) |
 | 공개 챗봇·CS 운영 | RAG, 공개 챗봇, 외부 CS 대시보드 | [챗봇 플레이북](playbook/05-chatbot.md), [CS 콘솔 IA](cs-admin-console-ia-2026-07-27.md) |
-| 갈매봇·원격 오더 | 어드민 전역 AI 위젯, `/admin/ai`(시안 스위치, 기본 꺼짐), 오더 카드·오더 등급 | [갈매봇 위젯·원격 오더 기획](admin-ai-widget-remote-order-plan-2026-09-28.md). 셸 연결은 Admin 코어, 대화는 챗봇/CS, 오더 핸들러는 해당 도메인 |
+| 갈매봇·원격 오더 | 어드민 전역 AI 위젯(묻기: 지식·담당자·링크, 오더), `/admin/ai`(시안 스위치, 기본 꺼짐·운영에서는 무시), 오더 카드·오더 등급, 새 대화 | [갈매봇 위젯·원격 오더 기획](admin-ai-widget-remote-order-plan-2026-09-28.md), [구조와 작업 리스트](admin-ai-structure-worklist-2026-09-29.md)(묶음 B1~B7). 셸 연결은 Admin 코어, 대화는 챗봇/CS, 오더 핸들러는 해당 도메인 |
+| 담당자 표 | 설정 › 담당자 표(`/admin/settings?tab=contacts`), `app/api/admin/team-contacts`(읽기 SUPER_ADMIN·ADMIN, 쓰기·CSV 넣기 SUPER_ADMIN), `internal_team_contacts`(마이그레이션 `20261126_internal_team_contacts.sql`, 서울 미적용) — 갈매봇·위컴 1:1 한국 지사 담당 안내가 60초 캐시로 읽는다 | [담당자 표 연결](internal-team-contacts-2026-11-26.md) — 연락 방법은 종류만(전화·이메일 거절), 단체방은 이름 없이 역할만, 본사 행은 저장만(보충 설계 §5) |
+| 위컴 방 갈매봇(수신구) | `app/api/webhook/wecom-aibot`, `lib/wecom/aibot-*`(위컴 지능형 로봇 URL 콜백 → 갈매봇 조율기, 기본 꺼짐) | [위컴 갈매봇 수신구](wecom-aibot-bridge.md) — 단체방은 정보·링크·사내 역할 담당자만(고객사 담당·상담 내역·관련 상담 건수는 1:1 안내), 1:1 은 조회·상담 내역(역할대로)까지, 쓰기는 위컴에서 실행하지 않는다(어드민 확인 링크만) |
+| 홈페이지 MCP·공용 도구 | `app/api/mcp`, `lib/mcp`(외부 AI 클라이언트용 도구 입구·어댑터), `lib/ops-tools`(도구 정의 정본 `registry.ts`·실행기 `run.ts`, 운영은 [홈페이지 MCP 운영](home-mcp-operations.md)) | 기획 §6.5 — MCP는 오더 엔진의 또 다른 입구이고 도구 정의는 갈매봇과 한 벌을 공유한다. 읽기는 공용 원천, **쓰기는 다른 신뢰 모델**(클라이언트 승인 → S2 뒤 서버 티켓)이라 갈매봇은 MCP 쓰기를 부르지 않는다. 담당자 안내(D)의 재료는 `lib/internal-cs-chat/escalation-routing.ts`, 링크 안내(C)는 `lib/admin-ai/links.ts`(B4 신설). 내부 CS 브리지(`internal-cs-ai-bridge.md`)의 MCP와는 다른 물건이다 |
 | 플랫폼·데이터 | Supabase, migration, cron, 알림, Portal V2 | [플랫폼 플레이북](playbook/06-platform-data.md), [운영 장애·Cron·Webhook 지침](operational-failure-handling-guidelines.md), [ADR-010](../adr/ADR-010-operational-failure-containment.md), [DB 마이그레이션 런북](db-migration-runbook.md), [Supabase 운영 복구·하드닝 계획](supabase-operational-recovery-hardening-plan-2026-09-01.md) |
 | 하드웨어 C/H 방식·총판 정산 | `/admin/quotes` 견적 상세 총판 정산, 총판 미수금 탭, 총판용 견적서, 하드웨어 매출 인식 시점 | [총판 정산 — C방식/H방식](../hardware-ops/distributor-settlement.md) |
 | KR Team·매출 장부 | `/admin/branch`, `/admin/branch/ledger`, 동기화·정합성 | [Classin KR Team 스킬](../../.codex/skills/classin-kr-team/SKILL.md), [월별 목표·채움 차트](revenue-monthly-goal-chart.md). 장부 반영 때 '2. REV' 시트 쓰기는 [ADR-011](../adr/ADR-011-rev-sheet-writeback-from-ledger.md)·[REV 시트 쓰기 런북](rev-sheet-writeback-runbook.md) — 반영은 `lib/branch/sheet-writeback/apply-service.ts` 하나로만 |
@@ -119,6 +125,9 @@ Admin 코어는 `app/api/admin/*`, `components/admin/*`, `lib/repositories/*` �
   보조, 인사이트)은 이 탭으로 옮기지 않고 바로가기만 둔다 — 각 화면이 계속 정본이다.
 - 갈매봇은 오더 티켓을 작성만 한다. 쓰기는 사람이 확인 버튼을 눌러야 실행되고, 오더 등급(R0~R4)은
   코드에 고정한다.
+- 갈매봇은 **묻기(지식·담당자·링크, R0)**와 오더(R1 이상)를 한다. 질문형 문장("누구야·링크 알려줘·되나·초안·예정")은 실행 오더
+  카드로 보내지 않는다. 오더함 표에서는 확인하지 않고 "카드 열기"로 카드에서만 확인한다. 시안(샘플 데이터)은 운영
+  (`VERCEL_ENV=production`)에서 스위치를 무시한다.
 - `/admin/branch`는 성과·탐색, `/admin/branch/ledger`는 입력·검수·마감 작업면이다.
 - Notion 마케팅 캘린더 원천은 라이브 읽기 전용이다. 이 규칙은 Admin 자체 일정 엔티티의 DB
   저장을 금지하는 것이 아니라, Notion 원천 이벤트를 별도 정본으로 복제하거나 양방향 쓰기하지

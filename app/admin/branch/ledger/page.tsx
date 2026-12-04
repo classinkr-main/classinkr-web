@@ -9,6 +9,7 @@ import { getVerifiedAdminContextForPage } from "@/lib/admin/page-auth"
 import { openPrefetchLane } from "@/lib/admin/prefetch-budget"
 import { BRANCH_READ_ADMIN_API_ROLES, hasAdminApiRole } from "@/lib/admin-auth"
 import { fiscalYearOfYm, resolvePeriodDate } from "@/lib/branch/fiscal"
+import { ledgerDefaultManager } from "@/lib/branch/personal-scope"
 import { readBranchPipelineRows } from "@/lib/branch/pipeline-rows"
 import { getBusinessDateParts } from "@/lib/business-time"
 
@@ -38,7 +39,7 @@ async function prefetchLedgerRows(manager: string): Promise<BranchPipelineRespon
   if (!admin || !hasAdminApiRole(admin.role, BRANCH_READ_ADMIN_API_ROLES)) return null
 
   const rows = await readBranchPipelineRows({
-    manager,
+    manager: manager || undefined,
     team: INITIAL_TEAM,
     period: INITIAL_PERIOD,
     periodDate: resolvePeriodDate(INITIAL_PERIOD, null),
@@ -48,7 +49,8 @@ async function prefetchLedgerRows(manager: string): Promise<BranchPipelineRespon
 
 async function PersonalSalesLedger() {
   const admin = await getVerifiedAdminContextForPage()
-  const defaultManager = await resolvePersonalBranchManager(admin && hasAdminApiRole(admin.role, BRANCH_READ_ADMIN_API_ROLES) ? admin : null)
+  const personalManager = await resolvePersonalBranchManager(admin && hasAdminApiRole(admin.role, BRANCH_READ_ADMIN_API_ROLES) ? admin : null)
+  const defaultManager = ledgerDefaultManager(personalManager)
   // openPrefetchLane은 run()을 기다리지 않고 즉시 {promise, generatedAt}을 돌려준다 —
   // readBranchPipelineRows 콜드 미스가 아무리 느려도 TTFB에 1ms도 얹지 않는다. 예전
   // settleWithinBudget은 1.2초 예산을 다 기다린 뒤에야 null을 반환했고, 그 null을 받은

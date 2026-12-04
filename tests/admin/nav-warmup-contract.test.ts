@@ -30,10 +30,10 @@ describe("admin nav warm-up cache-key parity", () => {
     expect(warmupUrls("/admin/overview")).not.toContain("/api/admin/leads?scope=dashboard")
   })
 
-  it("warms the compact Overview blog contract without replacing the Blog page cache key", () => {
+  it("warms the blog overview without caching the permission-scoped editor list", () => {
     expect(warmupUrls("/admin/overview")).toContain("/api/admin/blog?scope=overview")
     expect(warmupUrls("/admin/overview")).not.toContain("/api/admin/blog")
-    expect(warmupUrls("/admin/blog")).toContain("/api/admin/blog")
+    expect(warmupUrls("/admin/blog")).toEqual([])
   })
 
   it("warms the exact default matching page query", () => {

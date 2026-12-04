@@ -415,7 +415,7 @@ function buildExternalCrmSource(
               ? `Xiaoshouyi credential 미설정으로 최근 sync ${skippedRuns}건을 건너뛰었습니다.`
               : "Xiaoshouyi/eeoCRM은 read-only snapshot sync부터 연결합니다.",
     actionLabel: configured || loadedRecordCount > 0 ? "Snapshot 상태 확인" : "환경변수 연결 필요",
-    actionHref: "/admin/settings",
+    actionHref: "/admin/settings?tab=integrations",
   }
 }
 
@@ -822,6 +822,12 @@ async function assembleAdminCrmRevenueDashboard(): Promise<CrmRevenueDashboard> 
     return createEmptyDashboard(safeMonths, [message])
   }
 
+  // REV 딜(시트 + 장부, 액티브 임포트 우선) 읽기는 아래 쿼리 묶음과 독립이므로 함께 시작한다(결과는 아래 같은 자리에서 사용).
+  const ledgerRevenuePromise = readLedgerRevenueDeals({ fiscalYear: businessFy() }).catch((error: unknown) => {
+    console.error("[admin-crm-revenue] REV 딜(시트 + 장부)을 읽지 못해 미러 행으로 집계합니다", error)
+    return null
+  })
+
   const [
     partnersResult,
     quotesResult,
@@ -1022,10 +1028,8 @@ async function assembleAdminCrmRevenueDashboard(): Promise<CrmRevenueDashboard> 
   // D1(2026-11-25): 시트 행 + 장부 항목(lib/branch/ledger-revenue.ts) — 장부 화면·KR Team 확정과 같은 정의다. 장부에서
   // 새로 만든 행은 확정 source link 가 없어 미매칭 시트 금액으로 병기된다(합산하지 않는다 — 앱 매출과는 따로 본다).
   // 정정은 원본 시트 행의 그 달을 대체하므로 record key 는 원본 그대로다.
-  const ledgerRevenue = await readLedgerRevenueDeals({ fiscalYear: businessFy() }).catch((error: unknown) => {
-    console.error("[admin-crm-revenue] REV 딜(시트 + 장부)을 읽지 못해 미러 행으로 집계합니다", error)
-    return null
-  })
+  // 액티브 임포트 우선(readRevDealsPreferActiveWithSource)도 이 읽기 안에서 처리된다 — 위에서 쿼리 묶음과 함께 시작했다.
+  const ledgerRevenue = await ledgerRevenuePromise
   const sheetDeals: Array<SheetRevDealRow & { raw?: Record<string, unknown> | null }> = ledgerRevenue?.deals ?? sheetResult.rows
   const sourceLinks = sourceLinksResult.rows
   const externalSourceLinks = externalSourceLinksResult.rows

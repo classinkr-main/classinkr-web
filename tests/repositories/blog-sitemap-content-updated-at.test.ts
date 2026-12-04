@@ -16,8 +16,8 @@ const state = vi.hoisted(() => ({
   respond: (() => ({ data: [], error: null })) as (columns: string) => FakeResult,
 }))
 
-vi.mock("@/lib/supabase/admin", () => ({
-  createSupabaseAdminClient: () => ({
+vi.mock("@/lib/supabase/public-read", () => ({
+  createSupabasePublicReadClient: () => ({
     from() {
       let columns = ""
       const builder = {

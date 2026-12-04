@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
@@ -47,7 +47,7 @@ describe("resolveContactLinkLocation", () => {
 describe("lead submission wiring", () => {
   const leadForms = [
     ["app/contact/page.tsx", 'formType: "contact"'],
-    ["components/sections/DemoModal.tsx", 'formType: "demo"'],
+    ["components/sections/DemoConsultationForm.tsx", 'formType: "demo"'],
     ["components/events/EventSignupModal.tsx", 'formType: "event"'],
     ["components/showroom/ShowroomBookingForm.tsx", 'formType: "showroom"'],
     ["components/checkout/CheckoutRequestForm.tsx", 'formType: "checkout_request"'],
@@ -76,7 +76,7 @@ describe("lead submission wiring", () => {
   it("forms whose server response carries stored pass it through", () => {
     for (const file of [
       "app/contact/page.tsx",
-      "components/sections/DemoModal.tsx",
+      "components/sections/DemoConsultationForm.tsx",
       "components/events/EventSignupModal.tsx",
     ]) {
       expect(read(file)).toContain("stored: data.stored,")
@@ -86,7 +86,11 @@ describe("lead submission wiring", () => {
 
 describe("URL hygiene wiring", () => {
   it("the chatbot no longer puts the conversation draft in the contact URL", () => {
-    const source = read("components/ui/FloatingChatbot.tsx")
+    // 위젯은 셸과 components/ui/chatbot/ 모듈로 나뉘어 있다(상담 카드는 ConsultationBridge.tsx).
+    const source = [
+      "components/ui/FloatingChatbot.tsx",
+      ...readdirSync(join(projectRoot, "components/ui/chatbot")).map((name) => `components/ui/chatbot/${name}`),
+    ].map(read).join("\n")
     expect(source).not.toMatch(/prefill:\s*draft/)
     expect(source).toContain("stashContactPrefill(draft)")
   })

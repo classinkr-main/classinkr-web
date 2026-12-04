@@ -1,5 +1,12 @@
 import "server-only"
 import Anthropic from "@anthropic-ai/sdk"
+import {
+  DEFAULT_GEMINI_FAST_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  resolveGeminiModel as resolveSharedGeminiModel,
+  thinkingConfigFor,
+  withGeminiModelFallback,
+} from "@/lib/marketing/gemini-model"
 
 // KR Team AI 인사이트 — 모델 호출 공통부.
 // 순서(2026-11-25 결정): Claude(Anthropic API) 먼저 → 실패하면 Gemini 한 번 더.
@@ -31,16 +38,16 @@ export interface StructuredResult<T> {
 }
 
 const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-pro"
-const DEFAULT_GEMINI_FAST_MODEL = "gemini-2.5-flash"
-const UNSUPPORTED_GEMINI_MODELS = new Set(["gemini-3.1-pro"])
 
+/**
+ * Gemini 모델 이름 — 어드민 AI 공용 해석(lib/marketing/gemini-model.ts)을 그대로 쓴다.
+ * 종료된 gemini-1.x/2.x 는 env 에 남아 있어도 무시하고 기본값(3.x)을 쓴다. 이 파일에 기본값을 따로 두지 않는다 —
+ * 2.5 기본값을 들고 있으면 Claude 가 실패했을 때의 Gemini 대체 호출이 404 로 같이 죽는다.
+ */
 export function resolveGeminiModel(mode: InsightMode): string {
-  const envName = mode === "fast" ? "GEMINI_FAST_MODEL" : "GEMINI_MODEL"
-  const fallback = mode === "fast" ? DEFAULT_GEMINI_FAST_MODEL : DEFAULT_GEMINI_MODEL
-  const configured = process.env[envName]?.trim()
-  if (!configured || UNSUPPORTED_GEMINI_MODELS.has(configured)) return fallback
-  return configured
+  return mode === "fast"
+    ? resolveSharedGeminiModel("GEMINI_FAST_MODEL", DEFAULT_GEMINI_FAST_MODEL)
+    : resolveSharedGeminiModel("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
 }
 
 export function resolveClaudeModel(): string {
@@ -70,10 +77,15 @@ export function toClaudeSchema(schema: unknown): unknown {
   return out
 }
 
+const CLAUDE_TIMEOUT_MS = 120_000
+/** Gemini 폴백 fetch 타임아웃 — 응답이 안 오면 사슬이 영원히 멈춰 크론이 플랫폼 상한에 죽는다. */
+export const GEMINI_BRANCH_FETCH_TIMEOUT_MS = 60_000
+
 let anthropicClient: Anthropic | null = null
 function getAnthropic(): Anthropic {
-  // 요청 한 번이 길어질 수 있어 타임아웃을 넉넉히, 재시도는 1회(실패하면 Gemini로 넘어간다).
-  if (!anthropicClient) anthropicClient = new Anthropic({ maxRetries: 1, timeout: 180_000 })
+  // 재시도 없이 120초로 끊는다(실패하면 Gemini로 넘어간다). 라우트 maxDuration(300초) 안에
+  // Claude(120) + Gemini(GEMINI_BRANCH_FETCH_TIMEOUT_MS) 한 라운드가 들어가야 한다.
+  if (!anthropicClient) anthropicClient = new Anthropic({ maxRetries: 0, timeout: CLAUDE_TIMEOUT_MS })
   return anthropicClient
 }
 
@@ -128,31 +140,49 @@ async function vertexAccessToken(): Promise<string> {
 }
 
 export async function callGeminiStructured<T>(call: StructuredCall<T>): Promise<StructuredResult<T>> {
-  const model = resolveGeminiModel(call.mode)
-  const body = {
-    systemInstruction: { parts: [{ text: call.system }] },
-    contents: [{ role: "user", parts: [{ text: call.user }] }],
-    generationConfig: { responseMimeType: "application/json", responseSchema: call.schema, temperature: 0.4 },
-  }
   const vertex = vertexConfig()
-  let url: string
   const headers: Record<string, string> = { "Content-Type": "application/json", Connection: "close" }
   let provider: InsightProvider
+  let urlFor: (model: string) => string
   if (vertex) {
-    url = `https://${vertex.host}/v1/projects/${vertex.project}/locations/${vertex.location}/publishers/google/models/${model}:generateContent`
+    urlFor = (model) => `https://${vertex.host}/v1/projects/${vertex.project}/locations/${vertex.location}/publishers/google/models/${model}:generateContent`
     headers.Authorization = `Bearer ${await vertexAccessToken()}`
     provider = "gemini-vertex"
   } else {
     const apiKey = process.env.GEMINI_API_KEY
     if (!apiKey) throw new Error("GEMINI_API_KEY not set (Vertex 미설정)")
-    url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`
+    urlFor = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`
     provider = "gemini-studio"
   }
-  const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) })
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`)
-  const json = (await res.json()) as GeminiResponse
-  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? ""
-  return { result: call.validate(JSON.parse(text)), raw: json, model, provider }
+  // 모델 없음(404)이면 공용 폴백 사슬로 한 번씩 넘어간다. 모델마다 URL·thinkingConfig 를 다시 만든다.
+  return withGeminiModelFallback(resolveGeminiModel(call.mode), async (model) => {
+    const thinking = thinkingConfigFor(model)
+    const body = {
+      systemInstruction: { parts: [{ text: call.system }] },
+      contents: [{ role: "user", parts: [{ text: call.user }] }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: call.schema,
+        temperature: 0.4,
+        ...(thinking ? { thinkingConfig: thinking } : {}),
+      },
+    }
+    const res = await fetch(urlFor(model), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(GEMINI_BRANCH_FETCH_TIMEOUT_MS),
+    }).catch((e: unknown) => {
+      if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
+        throw new Error(`Gemini 응답 타임아웃(${GEMINI_BRANCH_FETCH_TIMEOUT_MS / 1000}초 초과) — model=${model}`)
+      }
+      throw e
+    })
+    if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`)
+    const json = (await res.json()) as GeminiResponse
+    const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? ""
+    return { result: call.validate(JSON.parse(text)), raw: json, model, provider }
+  })
 }
 
 /** Claude 먼저, 실패하면 Gemini. 둘 다 실패하면 두 이유를 함께 던진다. */

@@ -1441,7 +1441,7 @@ async function checkHealth(
         message: due
           .map((item) => `${METRIC_LABELS[item.metric]} ${item.value}건`)
           .join(" | "),
-        routeUrl: "/admin/settings",
+        routeUrl: "/admin/settings?tab=integrations",
         source: "meta_lead_mirror",
         payload: {
           mode: report.mode,

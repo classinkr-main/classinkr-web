@@ -154,6 +154,19 @@ describe("REV 시트 워크스페이스 — 미러 행 + 장부 항목", () => {
     expect(mirrorQuery?.select).toContain("pending_cells:raw->pendingCells")
   })
 
+  it("시트 고정 상태(revSheetLock)를 함께 싣는다 — 화면이 오래됨 경고 대신 고정 문구를 보인다(R-10)", async () => {
+    vi.stubEnv("BRANCH_REV_SHEET_LOCKED_AT", "2026-12-01")
+    try {
+      mirrorRows = [mirror()]
+      mocks.readSources.mockResolvedValue(sources())
+      const { getAdminCrmRevenueSheetWorkspace } = await import("@/lib/admin-crm-revenue-sheet")
+      const workspace = await getAdminCrmRevenueSheetWorkspace()
+      expect(workspace.revSheetLock?.lockedAt).toBe("2026-12-01")
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("장부 항목을 못 읽으면 시트 값만 쓰고 경고한다", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     mirrorRows = [mirror()]

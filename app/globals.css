@@ -48,29 +48,6 @@
   --radius-2xl: 16px; /* 히어로 카드, 피처 블록 */
   --radius-full: 9999px; /* 배지, 필 태그 */
 
-  --animate-accordion-down: accordion-down 0.3s ease-in-out;
-  --animate-accordion-up: accordion-up 0.3s ease-in-out;
-
-  @keyframes accordion-down {
-    from {
-      height: 0;
-    }
-
-    to {
-      height: var(--radix-accordion-content-height);
-    }
-  }
-
-  @keyframes accordion-up {
-    from {
-      height: var(--radix-accordion-content-height);
-    }
-
-    to {
-      height: 0;
-    }
-  }
-
   --animate-shimmer: shimmer 2s linear infinite;
   @keyframes shimmer {
     from {
@@ -471,6 +448,16 @@ main:has([data-ledger-sheet]) > .mx-auto {
 @keyframes fadeInUp {
   from { opacity: 0; transform: translateY(8px) scale(0.96); }
   to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* 챗봇 답이 흐르는 동안 새 문단·항목이 한 번 떠오른다(components/ui/chatbot/MessageList.tsx). 반복 없음. */
+@keyframes chat-block-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.chat-block-in { animation: chat-block-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-block-in { animation: none; }
 }
 
 @keyframes shake {

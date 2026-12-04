@@ -306,7 +306,7 @@ export interface LedgerTopBarProps {
   /** 매출 입력 버튼 — 콕핏에서는 화면 안에 입력기가 있어 숨긴다. */
   onNewEntry: (() => void) | null
   scope: { mine: boolean; all: boolean; hint: string | null }
-  onScopeMine: () => void
+  onScopeMine?: () => void
   onScopeAll: () => void
   // ── 2줄
   /** 장부 탭일 때만 — 건별 | 기관별 | 매니저별(주차 검수 보기 중이면 그 칸이 하나 더 붙는다). */
@@ -412,7 +412,7 @@ export default function LedgerTopBar({
           })}
         </div>
         <div role="group" aria-label="장부 데이터 범위" className={SEG_GROUP}>
-          <button type="button" aria-pressed={scope.mine} onClick={onScopeMine} className={`${SEG_BUTTON} ${scope.mine ? "bg-[#F6F5F4] font-semibold text-[#111110]" : "text-[#615D59] hover:text-[#111110]"}`}>내 담당</button>
+          {onScopeMine && <button type="button" aria-pressed={scope.mine} onClick={onScopeMine} className={`${SEG_BUTTON} ${scope.mine ? "bg-[#F6F5F4] font-semibold text-[#111110]" : "text-[#615D59] hover:text-[#111110]"}`}>내 담당</button>}
           <button type="button" aria-pressed={scope.all} onClick={onScopeAll} className={`${SEG_BUTTON} ${scope.all ? "bg-[#F6F5F4] font-semibold text-[#111110]" : "text-[#615D59] hover:text-[#111110]"}`}>전체 담당자</button>
         </div>
         <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="월 이동">

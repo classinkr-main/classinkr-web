@@ -7,6 +7,7 @@ import {
   type StandardQuoteTemplateId,
 } from "@/lib/standard-quote-template"
 import { HARDWARE_INSTALL_PRICE_KRW } from "@/lib/billing/hardware-catalog"
+import { normalizeQuoteDetailsFromStructuredJson } from "@/lib/portal/quote-details"
 
 // "설치비 추가" 옵션(2026-11-24) — 하드웨어 템플릿 공통 토글, 기본 꺼짐, 금액 수정 가능.
 const HARDWARE: StandardQuoteTemplateId[] = ["board_86", "board_75", "camera_t1", "recording_studio", "recording_studio_75"]
@@ -22,6 +23,33 @@ function build(templateId: StandardQuoteTemplateId, selections: Record<string, s
 
 const installLine = (details: ReturnType<typeof build>) =>
   (details.lineItems ?? []).find((line) => line.itemCode === INSTALL_FEE_ITEM_CODE)
+
+describe("설치 방식 행 삭제", () => {
+  it.each(["board_86", "board_75", "camera_t1"] as const)(
+    "%s에서 삭제 후 수량과 저장 상태가 바뀌어도 설치 방식 행을 다시 생성하지 않는다",
+    (templateId) => {
+      const group = getStandardQuoteOptionGroups(templateId).find((item) => item.id === "installation_mode")
+      expect(group?.control === "radio" && group.options.some((option) => option.value === "none")).toBe(true)
+      const installation = (details: ReturnType<typeof build> | null) =>
+        details?.lineItems?.find((line) => line.optionGroupId === "installation_mode")
+
+      const original = build(templateId, { install_fee: true })
+      expect(installation(original)).toBeDefined()
+
+      const removed = build(templateId, { installation_mode: "none" }, 1, original)
+      expect(installation(removed)).toBeUndefined()
+
+      const saved = normalizeQuoteDetailsFromStructuredJson({ quoteDetails: removed })
+      expect(saved?.optionSelections?.installation_mode).toBe("none")
+      const resized = build(templateId, {}, 3, saved ?? undefined)
+      expect(installation(resized)).toBeUndefined()
+      expect(installLine(resized)).toMatchObject({ quantity: 3, unitPrice: HARDWARE_INSTALL_PRICE_KRW })
+
+      const restored = build(templateId, { installation_mode: "included_quote" }, 3, resized)
+      expect(installation(restored)).toMatchObject({ unitPrice: 0 })
+    }
+  )
+})
 
 describe("설치비 추가 옵션", () => {
   it.each(HARDWARE)("%s 에 토글이 있고 기본은 꺼짐", (templateId) => {
@@ -51,8 +79,12 @@ describe("설치비 추가 옵션", () => {
         line.itemCode === INSTALL_FEE_ITEM_CODE ? { ...line, unitPrice: 300_000 } : line
       ),
     }
-    const rebuilt = build("board_86", { install_fee: true, camera_bundle: true }, 2, edited)
-    expect(installLine(rebuilt)?.unitPrice).toBe(300_000)
+    const rebuilt = build("board_86", { install_fee: true, camera_bundle: true }, 3, edited)
+    expect(installLine(rebuilt)).toMatchObject({ unitPrice: 300_000, quantity: 3, lineSupplyAmount: 900_000 })
+    const saved = normalizeQuoteDetailsFromStructuredJson({ quoteDetails: rebuilt })
+    expect(saved?.lineItems?.filter((line) => line.itemCode === INSTALL_FEE_ITEM_CODE)).toMatchObject([
+      { itemName: "배송·설치비", itemType: "installation", quantity: 3, unitPrice: 300_000, billingMode: "included_in_quote" },
+    ])
   })
 
   it("합계에 들어간다", () => {

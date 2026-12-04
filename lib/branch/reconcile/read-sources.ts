@@ -9,6 +9,7 @@ import "server-only"
 //
 // 이 파일에는 쓰기·동기화·캐시 만료가 없다(tests/branch/reconcile/reconcile-readonly.test.ts 가 글자로 막는다).
 
+import { REV_WRITE_TARGET } from "@/lib/branch/sheet-writeback/config"
 import { envSheetId, readRangeWithFormat } from "@/lib/branch/google-sheets"
 import { fiscalYearMonths } from "@/lib/branch/fiscal"
 import { REV_RANGE } from "@/lib/branch/parsers/rev"
@@ -47,7 +48,8 @@ export type ReconcileDbSource = "screen" | "mirror" | "import"
 /** 시트 한 번 읽기. 스프레드시트 id 는 끝 6글자만 돌려준다(로그용). */
 export async function readLiveReconcileSheet(): Promise<{ input: ReconcileSheetInput; spreadsheetIdTail: string }> {
   const spreadsheetId = envSheetId("dashboard")
-  const grid = await readRangeWithFormat(spreadsheetId, REV_RANGE)
+  const tabId = spreadsheetId === REV_WRITE_TARGET.spreadsheetId ? REV_WRITE_TARGET.sheetId : undefined
+  const grid = await readRangeWithFormat(spreadsheetId, REV_RANGE, tabId)
   return {
     input: { grid, range: REV_RANGE, readAt: new Date().toISOString() },
     spreadsheetIdTail: spreadsheetId.slice(-6),

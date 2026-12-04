@@ -1,11 +1,8 @@
-"use client"
-
 import { ArrowRight } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { DemoModal } from "@/components/sections/DemoModal"
 import { TrackedLink } from "@/components/TrackedLink"
 import { Reveal } from "@/components/landing/Reveal"
 import { GatewayLink } from "./GatewayLink"
+import { HomeDemoButton } from "./HomeDemoButton"
 import { HOME_COPY } from "./home-copy"
 
 const { pilot } = HOME_COPY
@@ -28,12 +25,7 @@ export function HomePilotCta({ source = "home_final_cta", heading = pilot.headin
         <p className="mt-10 text-caption text-fg-muted break-keep">{pilot.honest}</p>
 
         <div className="mt-10 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-          <DemoModal trackingButton="final_consultation">
-            <Button variant="line" size="cta" className="w-full sm:w-auto">
-              {pilot.primaryCta}
-              <ArrowRight aria-hidden className="arrow-nudge" />
-            </Button>
-          </DemoModal>
+          <HomeDemoButton label={pilot.primaryCta} trackingButton="final_consultation" />
           <TrackedLink
             href={pilot.secondaryHref}
             ctaId="final_lead_magnet"

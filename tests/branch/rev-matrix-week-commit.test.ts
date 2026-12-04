@@ -92,9 +92,10 @@ describe("mergeWeekCellCommit — 같은 달 주차를 잇는다(F-02)", () => {
   it("주차 병합이 없는 한 주차 초안(옛 초안)은 그 주차 금액만 들고, 나머지는 시트 주차로 채운다", () => {
     const row = sheetRow({ monthlyPayments: { [MONTH]: 40_000 }, weeklyPayments: { [MONTH]: [40_000, 0, 0, 0, 0] } })
     const pending: MatrixPendingDraft = { id: "d-legacy", kind: "edit-row", amount: 60_000, confidence: "confirmed", weekly: null, weeklyConfidence: null, week: 2 }
-    const result = mergeWeekCellCommit({ pendingDraft: pending, sheetRow: row, month: MONTH, week: 3, amount: 10_000 })
+    const result = mergeWeekCellCommit({ pendingDraft: pending, sheetRow: row, month: MONTH, week: 3, amount: 10_000, today: "2026-12-10" })
     expect(result.weekly).toEqual([40_000, 0, 60_000, 10_000, 0])
-    expect(result.weeklyConfidence).toEqual([null, null, "confirmed", "expected", null])
+    // 시트 주차 W1 은 화면 칸과 같은 확도(무색상 행의 이번 달 = 예정)를 잇는다(R-14).
+    expect(result.weeklyConfidence).toEqual(["expected", null, "confirmed", "expected", null])
     expect(result.base).toBe("pending")
   })
 

@@ -120,25 +120,20 @@ export function IntroList({ items, nested = false }: { items: IntroListItem[]; n
   )
 }
 
-export function IntroToggle({
+function IntroToggle({
   title,
   blocks,
   videoSource,
-  depth = 0,
-  defaultOpen,
+  depth,
 }: {
   title: string
   blocks: IntroBlock[]
   videoSource?: string
-  depth?: number
-  defaultOpen?: boolean
+  depth: number
 }) {
   const nested = depth > 0
   return (
-    <details
-      className={cn("group border-t border-line-hair last:border-b", nested && "border-b")}
-      open={defaultOpen}
-    >
+    <details className={cn("group border-t border-line-hair last:border-b", nested && "border-b")}>
       <summary
         className={cn(
           "flex cursor-pointer list-none items-center justify-between gap-4 py-5 text-fg-ink [&::-webkit-details-marker]:hidden",

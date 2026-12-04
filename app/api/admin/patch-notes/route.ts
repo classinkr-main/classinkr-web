@@ -22,6 +22,7 @@ function parseListOptions(req: NextRequest): GetAllPatchNotesOptions | undefined
     }
   }
   if (params.get("summary") === "1") options.summary = true
+  if (params.get("status") === "published") options.status = "published"
   return Object.keys(options).length > 0 ? options : undefined
 }
 

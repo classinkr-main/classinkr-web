@@ -130,4 +130,17 @@ describe("GET /api/admin/branch/deals/[id] — mirror id → active import line 
     expect(getBranchRevDeal).toHaveBeenCalledWith(LINE_ID)
     expect(readRevDealFromActiveImportById).toHaveBeenCalledWith(LINE_ID)
   })
+
+  it("answers not_found for ledger overlay ids instead of sending a non-UUID to Postgres", async () => {
+    verifyAdmin.mockResolvedValue(null)
+    getBranchRevDeal.mockRejectedValue(Object.assign(new Error("invalid input syntax for type uuid"), { code: "22P02" }))
+    const { GET } = await loadRoute()
+
+    for (const id of ["ledger-33333333-3333-4333-8333-333333333333", "draft-44444444-4444-4444-8444-444444444444"]) {
+      const res = await GET(request(id), params(id))
+      expect(res.status).toBe(404)
+    }
+    expect(getBranchRevDeal).not.toHaveBeenCalled()
+    expect(readRevDealFromActiveImportById).not.toHaveBeenCalled()
+  })
 })

@@ -293,20 +293,32 @@ describe("admin command palette — 간소 사이드바 계정", () => {
   const simpleCommands = (over: Partial<NavAccessContext> = {}) =>
     resolveAdminCommands({ role: "ADMIN", overrides: {}, ...over })
 
-  it("기본 목록은 매출 장부·견적·문서·하드웨어 재고와 견적의 자식 명령뿐이다", () => {
+  it("매니저 기본 목록에 설정, 업데이트 로그, 랜딩페이지 주소를 포함한다", () => {
     expect(simpleCommands().map((cmd) => cmd.href)).toEqual([
+      "/admin/overview",
       "/admin/branch/ledger",
       "/admin/quotes",
       "/admin/quotes?tab=hardware&action=new",
       "/admin/quotes?tab=hardware&action=recording_studio",
       // 하드웨어 재고(2026-11-23 간소 상시) — 자기 자식 명령은 없다. 위 둘은 견적·문서의 자식이다.
       "/admin/hardware",
+      "/admin/settings",
+      "/admin/settings?tab=updates",
+      "/admin/settings?tab=links",
+      "/admin/settings?tab=integrations",
+      "/admin/settings?tab=members",
+      "/admin/settings?tab=contacts",
+      "/admin/requests",
     ])
-    expect(new Set(simpleCommands().map((cmd) => cmd.group))).toEqual(new Set(["영업·매출"]))
+    expect(new Set(simpleCommands().map((cmd) => cmd.group))).toEqual(new Set(["홈", "영업·매출", "운영·시스템"]))
   })
 
-  it.each(["EDITOR", "VIEWER", "BRANCH", "PARTNER", "admin"])("%s 도 같은 간소 목록을 받는다", (role) => {
-    expect(simpleCommands({ role })).toEqual(simpleCommands())
+  it.each(["EDITOR", "VIEWER", "BRANCH", "PARTNER", "admin"])("%s 는 역할에 맞는 간소 목록을 받는다", (role) => {
+    const expected = simpleCommands().filter((cmd) => {
+      if (cmd.href.startsWith("/admin/settings")) return role === "admin"
+      return !["VIEWER", "PARTNER"].includes(role) || cmd.href !== "/admin/requests"
+    })
+    expect(simpleCommands({ role })).toEqual(expected)
   })
 
   it.each(["staff", "sales", "marketing", "cs", "lead", "branch", ""])(
@@ -316,14 +328,11 @@ describe("admin command palette — 간소 사이드바 계정", () => {
     }
   )
 
-  it("숨긴 최상위 탭과 그 자식 명령이 없다 — Overview·CRM·설정·CS 콘솔", () => {
+  it("숨긴 최상위 탭과 그 자식 명령이 없다 — CRM·CS 콘솔", () => {
     const hrefs = simpleCommands().map((cmd) => cmd.href)
     for (const href of [
-      "/admin/overview",
       "/admin/crm",
       "/admin/crm/customers/leads",
-      "/admin/settings",
-      "/admin/settings?tab=members",
       "/admin/chatbot",
       "/admin/docs",
       "/admin/events",
@@ -349,11 +358,13 @@ describe("admin command palette — 간소 사이드바 계정", () => {
   })
 
   it("보이는 탭을 숨기면 그 자식 명령도 함께 빠진다", () => {
-    const hrefs = simpleCommands({ overrides: { "/admin/quotes": "hidden" } }).map((cmd) => cmd.href)
-    expect(hrefs).toEqual(["/admin/branch/ledger", "/admin/hardware"])
-    expect(
-      simpleCommands({ overrides: { "/admin/quotes": "hidden", "/admin/hardware": "hidden" } }).map((cmd) => cmd.href)
-    ).toEqual(["/admin/branch/ledger"])
+    const overrides = { "/admin/settings": "hidden", "/admin/quotes": "hidden" } as const
+    expect(simpleCommands({ overrides }).map((cmd) => cmd.href)).toEqual([
+      "/admin/overview", "/admin/branch/ledger", "/admin/hardware", "/admin/requests",
+    ])
+    expect(simpleCommands({ overrides: { ...overrides, "/admin/hardware": "hidden" } }).map((cmd) => cmd.href)).toEqual([
+      "/admin/overview", "/admin/branch/ledger", "/admin/requests",
+    ])
   })
 
   it("getAccessibleAdminNavItems 는 간소 계정에서도 ADMIN_NAV 전체다 — 팔레트 쪽에서만 거른다", () => {

@@ -29,11 +29,12 @@ import {
   createArticleJsonLd,
   createBreadcrumbJsonLd,
   getBlogOgImagePath,
+  isOrganizationAuthor,
   toAbsoluteUrl,
 } from "@/lib/seo"
 
-export const revalidate = 3600 // 1시간마다 재생성
-export const dynamicParams = true
+// 공개 범위를 바꾸는 즉시 기존 주소에서도 다시 권한을 확인한다.
+export const dynamic = "force-dynamic"
 
 async function getOptionalRelatedPosts(post: NonNullable<Awaited<ReturnType<typeof getPublishedPostBySlug>>>) {
   try {
@@ -95,12 +96,6 @@ export async function generateMetadata({
   }
 }
 
-export async function generateStaticParams() {
-  // Supabase 블로그 본문은 빌드 워커에서 전체 사전 생성하지 않고 ISR로 생성한다.
-  // 일부 외부 수집 글 렌더링 중 Next 정적 워커가 4GB 힙 한계에 닿는 것을 방지한다.
-  return []
-}
-
 interface BlogDetailPageProps {
   params: Promise<{ slug: string }>
 }
@@ -132,7 +127,12 @@ export default async function BlogDetailPage({
   const benefits = post.benefitItems.filter(Boolean)
   const ctaHref = sanitizePublicUrl(post.cta.buttonHref, "")
   const authorAvatarSrc = sanitizePublicImageUrl(post.authorAvatarUrl, "")
-  const authorInitial = post.author.trim().slice(0, 1) || "C"
+  const authorName = post.author.trim()
+  const authorInitial = authorName.slice(0, 1) || "C"
+  const authorByline =
+    !authorName || authorName.endsWith("매니저") || isOrganizationAuthor(authorName)
+      ? authorName
+      : `${authorName} 매니저`
   // 목차가 있을 때만 왼쪽 레일을 연다 — 제목 없는 글에 빈 목차 카드가 서던 걸 막는다.
   const hasToc = post.pageLayout !== "minimal" && headings.length > 0
   // 본문 칼럼(720px)이 화면 가운데 오도록 xl에서는 목차 레일과 같은 폭의 빈 칸을 오른쪽에 둔다.
@@ -206,8 +206,12 @@ export default async function BlogDetailPage({
 
           <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-black/[0.08] pt-5">
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-[#615D59]">
-              <span className="font-medium text-[#31302E]">{post.author}</span>
-              <span aria-hidden className="text-[#A39E98]">·</span>
+              {authorByline && (
+                <>
+                  <span className="font-medium text-[#31302E]">{authorByline}</span>
+                  <span aria-hidden className="text-[#A39E98]">·</span>
+                </>
+              )}
               <span>{post.date}</span>
               <span aria-hidden className="text-[#A39E98]">·</span>
               <span className="inline-flex items-center gap-1">

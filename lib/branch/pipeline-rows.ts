@@ -8,6 +8,7 @@ import {
   readRevDealsFromActiveImport,
   SALES_LEDGER_IMPORTS_CACHE_TAG,
 } from "@/lib/repositories/sales-ledger-imports"
+import { LEDGER_REVENUE_CACHE_TAGS, readLedgerRevenueDeals } from "@/lib/branch/ledger-revenue"
 import { listRevRevenue, type RevRevenueRow } from "@/lib/branch/computations/pipeline"
 import { revReadTimeFields, type RevReadTimeFields } from "@/lib/branch/computations/rev-confirmed"
 import { dateFromYmMonth, fyOf, ymKey } from "@/lib/branch/fiscal"
@@ -22,6 +23,11 @@ export interface BranchPipelineRowsQuery {
   periodDate?: Date | null
   manager?: string
   region?: string
+  /**
+   * true 면 시트 행 + 장부 항목(D1 — readLedgerRevenueDeals, 히어로 확정과 같은 원천). KR Team 화면(목표·주 차트·주간 보고·
+   * 파이프라인 표·칸반·액션 보드)이 쓴다(R-01). 기본 false = 시트만 — 장부 워크벤치는 화면에서 직접 오버레이를 얹는다.
+   */
+  withLedger?: boolean
 }
 
 /**
@@ -96,6 +102,30 @@ const getCachedBranchPipelineRows = unstable_cache(
   { revalidate: 60, tags: [SALES_LEDGER_IMPORTS_CACHE_TAG, BRANCH_REV_DEALS_CACHE_TAG] },
 )
 
+// D1 변형(R-01) — 같은 조립을 시트 행 + 장부 항목(readLedgerRevenueDeals, 전 팀 합친 뒤 listRevRevenue 가 범위를 건다)으로.
+async function assembleBranchPipelineLedgerRows(
+  team: BranchPipelineTeam | undefined,
+  period: BranchPipelinePeriod | undefined,
+  periodMonth: string | null,
+  manager: string | undefined,
+  region: string | undefined,
+): Promise<BranchPipelineRevenueRow[]> {
+  const periodDate = periodMonth ? dateFromYmMonth(periodMonth) : null
+  const { deals } = await readLedgerRevenueDeals({ fiscalYear: fyOf(periodDate ?? new Date()) })
+  return listRevRevenue(
+    deals,
+    { team, manager, region },
+    period && periodDate ? { period, now: periodDate } : undefined
+  ).map(readTimeFieldAttacher(deals))
+}
+
+const getCachedBranchPipelineLedgerRows = unstable_cache(
+  shareInFlightByArgs("branch-pipeline-rows-ledger-v1", assembleBranchPipelineLedgerRows),
+  ["branch-pipeline-rows-ledger-v1"],
+  // 장부 태그를 더 건다 — 반영·되돌리기가 항목 태그를 즉시 만료하면 이 조립도 다음 조회에 새로 만든다.
+  { revalidate: 60, tags: [SALES_LEDGER_IMPORTS_CACHE_TAG, BRANCH_REV_DEALS_CACHE_TAG, ...LEDGER_REVENUE_CACHE_TAGS] },
+)
+
 /** 캐시 키의 기간 — 기준일의 KST 영업월 'YYYY-MM'(기준일이 없거나 틀리면 null). 같은 달의 요청은 같은 키다(F-50). */
 export function pipelinePeriodCacheMonth(periodDate: Date | null | undefined): string | null {
   if (!periodDate || Number.isNaN(periodDate.getTime())) return null
@@ -114,8 +144,8 @@ export function pipelinePeriodCacheMonth(periodDate: Date | null | undefined): s
 export async function readBranchPipelineRows(
   query: BranchPipelineRowsQuery = {}
 ): Promise<BranchPipelineRevenueRow[]> {
-  const { team, period, periodDate = null, manager, region } = query
-  return getCachedBranchPipelineRows(
+  const { team, period, periodDate = null, manager, region, withLedger } = query
+  return (withLedger ? getCachedBranchPipelineLedgerRows : getCachedBranchPipelineRows)(
     team,
     period,
     pipelinePeriodCacheMonth(periodDate),

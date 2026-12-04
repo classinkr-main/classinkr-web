@@ -212,9 +212,48 @@ export const SCHEMA_CONTRACT_MIGRATIONS = [
   // 쇼룸 예약 Compass 확정(2026-11-06) — 확정 칸 4개 + compass_demos_v.at. 미적용이면 확정 크론이 건너뛰고(브리지 down)
   // 어드민 접수 큐는 확정 칸 없이 읽는다(warning). 코드 배포 전에 적용한다.
   "supabase/migrations/20261106_showroom_booking_compass_confirm.sql",
+  // 챗봇 Claude 라벨 · 사용량(2026-11-12) — 없어도 코드는 돈다(라벨 건너뜀, 예산은 인스턴스 메모리 합계만).
+  // CHATBOT_PROVIDER=claude 를 켜기 전에 적용한다(warning).
+  "supabase/migrations/20261112_chatbot_claude_labels.sql",
+  // 총판 정산 스냅샷(2026-11-23) — 쿼드러닝 계정 잔액 보드·Overview 카드. RLS deny-all, 쓰기는 업로드 스크립트뿐.
+  "supabase/migrations/20261123_partner_settlement_snapshots.sql",
+  // 총판 견적서 확인·발행 후 수정(2026-11-24). 미적용이면 새 칸 없이 읽고(42703 폴백) 확인 버튼·발행 후 수정만 막힌다.
+  "supabase/migrations/20261124_distributor_settlement_confirm_revise.sql",
+  "supabase/migrations/20261125031832_admin_requests.sql",
+  "supabase/migrations/20261125062633_admin_requests_reporter_review.sql",
+  "supabase/migrations/20261125083325_admin_requests_retry_receipts.sql",
+  // 한국팀·본사 담당자 표(2026-11-26) — 갈매봇·위컴 1:1 담당자 안내. RLS deny-all. 미적용이면 안내는 빈 표로 돌고
+  // 카드에 "담당자 표를 읽지 못했습니다"가 붙는다(warning).
+  "supabase/migrations/20261126_internal_team_contacts.sql",
+  "supabase/migrations/20261203101555_blog_post_visibility.sql",
+  "supabase/migrations/20261203101556_blog_draft_reviews.sql",
 ] as const
 
 export const SCHEMA_PROBES: SchemaProbe[] = [
+  {
+    kind: "table",
+    table: "admin_requests",
+    label: "관리자 요청 재시도 영수증",
+    columns: ["submission_fingerprint", "mutation_receipts"],
+    migration: "supabase/migrations/20261125083325_admin_requests_retry_receipts.sql",
+    impact: "접수와 상태 변경을 저장하거나 안전하게 재시도할 수 없다.",
+  },
+  {
+    kind: "table",
+    table: "admin_requests",
+    label: "요청자 해결 확인과 재확인",
+    columns: ["requester_review", "requester_reviewed_at"],
+    migration: "supabase/migrations/20261125062633_admin_requests_reporter_review.sql",
+    impact: "요청 목록과 처리 결과 확인이 동작하지 않는다.",
+  },
+  {
+    kind: "table",
+    table: "admin_requests",
+    label: "관리자 요청과 캡처 보관",
+    columns: ["id", "reporter_id", "logs", "acknowledged_at", "capture_expires_at", "revision"],
+    migration: "supabase/migrations/20261125031832_admin_requests.sql",
+    impact: "관리자 요청 접수, 답변 및 확인한 캡처의 자동 정리가 동작하지 않는다.",
+  },
   {
     kind: "table",
     table: "quote_documents",
@@ -260,6 +299,38 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
     forbidden: { operator: "neq", column: "status", value: "PUBLISHED" },
     migration: "supabase/migrations/20260818_rls_blog_posts_patch_notes.sql",
     impact: "발행 전 초안·휴지통 글이 anon 키로 읽히고 쓰기까지 열려 있다.",
+  },
+  {
+    kind: "table",
+    table: "blog_post_records",
+    label: "블로그 공개 범위와 링크 토큰",
+    columns: ["id", "visibility", "share_token"],
+    migration: "supabase/migrations/20261203101555_blog_post_visibility.sql",
+    impact: "일부 공개 글 저장·열람에 필요한 열이 없습니다.",
+  },
+  {
+    kind: "anon",
+    table: "blog_post_records",
+    label: "링크·매니저 전용 글의 익명 테이블 열람 차단",
+    forbidden: { operator: "neq", column: "visibility", value: "public" },
+    migration: "supabase/migrations/20261203101555_blog_post_visibility.sql",
+    impact: "일부 공개 글이 공개 API에 노출될 수 있습니다.",
+  },
+  {
+    kind: "table",
+    table: "blog_draft_reviews",
+    label: "블로그 초안 첨삭",
+    columns: ["id", "post_id", "author_name", "author_user_id", "comment", "suggestion", "quote",
+      "from_pos", "to_pos", "source_hash", "created_at", "resolved_at", "resolved_by"],
+    migration: "supabase/migrations/20261203101556_blog_draft_reviews.sql",
+    impact: "초안의 첨삭을 조회·저장할 수 없습니다.",
+  },
+  {
+    kind: "anon",
+    table: "blog_draft_reviews",
+    label: "초안 첨삭 익명 열람 차단",
+    migration: "supabase/migrations/20261203101556_blog_draft_reviews.sql",
+    impact: "내부 검토 의견이 공개 API에 노출될 수 있습니다.",
   },
   {
     kind: "anon",
@@ -985,6 +1056,15 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
   },
   {
     kind: "table",
+    table: "distributor_settlements",
+    label: "총판 견적서 확인·발행 후 수정·할인·문구",
+    columns: ["distributor_confirmed_at", "distributor_confirmed_name", "revised_at", "discount", "document_text"],
+    migration: "supabase/migrations/20261124_distributor_settlement_confirm_revise.sql",
+    severity: "warning",
+    impact: "총판 정산은 그대로 동작하지만 총판의 링크 확인 버튼, 발행 후 금액 수정, 총판 견적서 할인·제목·기타사항 저장이 '적용 필요'로 막힌다.",
+  },
+  {
+    kind: "table",
     table: "distributor_settlement_payments",
     label: "총판 입금 기록",
     columns: ["id", "settlement_id", "amount", "paid_on", "memo", "created_by", "created_at"],
@@ -1094,6 +1174,76 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
     severity: "warning",
     impact:
       "META_CRM_SIGNAL_ENABLED 를 켜도 크론이 원장을 읽지 못해 아무것도 보내지 않는다(cron/meta-crm-signal 500). 꺼져 있으면 영향 없다.",
+  },
+  {
+    kind: "table",
+    table: "chatbot_session_labels",
+    label: "챗봇 대화 라벨(의도·기관·단계·온도 — Claude Haiku)",
+    columns: ["session_id", "answer_event_id", "intent", "segment", "stage", "temperature", "session_temperature", "handoff"],
+    migration: "supabase/migrations/20261112_chatbot_claude_labels.sql",
+    severity: "warning",
+    impact:
+      "CHATBOT_LABELING_ENABLED(또는 CHATBOT_PROVIDER=claude)를 켜도 라벨링이 조용히 건너뛴다 — 대화 라벨이 쌓이지 않는다. 꺼져 있으면 영향 없다.",
+  },
+  {
+    kind: "table",
+    table: "chatbot_llm_usage",
+    label: "챗봇 Claude 호출 사용량·추정 비용(일·월 예산 가드)",
+    columns: ["kind", "model", "input_tokens", "output_tokens", "usd", "session_id", "created_at"],
+    migration: "supabase/migrations/20261112_chatbot_claude_labels.sql",
+    severity: "warning",
+    impact:
+      "CHATBOT_PROVIDER=claude 일 때 일·월 예산을 인스턴스 메모리 합계로만 잰다 — 서버리스 인스턴스가 여럿이면 상한을 넘겨 쓸 수 있다. gemini 면 영향 없다.",
+  },
+  {
+    kind: "rpc",
+    functionName: "chatbot_llm_usage_sum",
+    label: "챗봇 Claude 사용량 합계 RPC(예산 가드)",
+    // 읽기 전용 합계지만 id 인자가 없어 실행 프로브 규약(0-UUID)에 맞지 않는다 — 카탈로그·권한만 본다.
+    catalogIdentityTypes: "timestamp with time zone",
+    serviceRoleOnly: true,
+    migration: "supabase/migrations/20261112_chatbot_claude_labels.sql",
+    severity: "warning",
+    impact: "chatbot_llm_usage 와 같다 — 예산 가드가 인스턴스 메모리 합계로만 돈다.",
+  },
+  {
+    kind: "table",
+    table: "partner_settlement_snapshots",
+    label: "총판 정산 스냅샷(쿼드러닝 계정 잔액)",
+    columns: ["partner", "snapshot", "generated_at", "updated_by", "updated_at"],
+    migration: "supabase/migrations/20261123_partner_settlement_snapshots.sql",
+    minimumRows: 1,
+    seedCommand: "node --env-file=.env.local scripts/upload-partner-settlement-snapshot.mjs <snapshot.json>",
+    severity: "warning",
+    impact:
+      "총판 미수금 탭의 쿼드러닝 보드가 '아직 올라오지 않았다' 한 줄로 바뀌고 Overview 정산 잔액 카드가 사라진다. 견적별 총판 미수금은 그대로다.",
+  },
+  {
+    kind: "table",
+    table: "internal_team_contacts",
+    label: "한국팀·본사 담당자 표(갈매봇 담당자 안내)",
+    columns: [
+      "id",
+      "org",
+      "area",
+      "role",
+      "name",
+      "deputy",
+      "channel",
+      "prep",
+      "admin_link",
+      "note",
+      "confirmed_at",
+      "confirmed_by",
+      "active",
+      "sort_order",
+      "created_at",
+      "updated_at",
+    ],
+    migration: "supabase/migrations/20261126_internal_team_contacts.sql",
+    severity: "warning",
+    impact:
+      "갈매봇·위컴 1:1 의 한국 지사 업무 담당자 안내가 지금처럼 역할·계정 권한으로만 답하고 카드에 '담당자 표를 읽지 못했습니다'가 붙는다. 설정 › 담당자 표는 적용 안내만 보이고 저장은 503.",
   },
 ]
 

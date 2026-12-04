@@ -1,6 +1,6 @@
 import "server-only"
 import { readRangeWithFormat, envSheetId } from "@/lib/branch/google-sheets"
-import { parseRevWithStats, REV_RANGE, revParseWarning, revRowIdWarning, summarizeRevRowIds } from "@/lib/branch/parsers/rev"
+import { parseRevWithStats, resolveRevColumns, REV_RANGE, revParseWarning, revRowIdWarning, summarizeRevRowIds } from "@/lib/branch/parsers/rev"
 import { dshParseWarning, parseDshWithStats, DSH_RANGE } from "@/lib/branch/parsers/dsh"
 import { parseKpiBlocks, KPI_RANGE } from "@/lib/branch/parsers/kpi"
 import { replaceBranchRevDeals } from "@/lib/repositories/branch-deals"
@@ -15,16 +15,31 @@ interface SheetSyncOptions {
   refFy?: number
 }
 
+// DSH·KPI 를 파싱하고 0행이면 던진다 — replace(truncate+insert)가 빈 파싱으로 미러를 지우고 성공으로 남지 않게(REV·HW 가드와
+// 같은 꼴). 시트 고정 뒤에는 이 둘이 크론이 읽는 유일한 매출 시트라 더 중요하다. DSH 는 팀 행이 늘 있다(DQ-7). KPI 는 탭에
+// 데이터 줄(값이 있는 칸)이 있는데 0행일 때만 막는다(빈 KPI 탭은 그대로 교체 — HW 월별 판매 가드와 같은 규칙).
+function parseDshKpi(refFy: number, dshGrid: FormattedCell[][], kpiGrid: FormattedCell[][]) {
+  const { output, stats } = parseDshWithStats(dshGrid, refFy)
+  const kpi = parseKpiBlocks(kpiGrid)
+  const kpiRows = kpi.fy.length + Object.values(kpi.months).reduce((sum, rows) => sum + rows.length, 0)
+  const kpiHasData = kpiGrid.slice(2).some((row) => row.some((cell) => cell?.value != null && String(cell.value).trim() !== ""))
+  const problems: string[] = []
+  if (output.rows.length === 0) problems.push("DSH 0행")
+  if (kpiRows === 0 && kpiHasData) problems.push("KPI 0행(데이터 줄은 있음)")
+  if (problems.length > 0) {
+    throw new Error(`DSH·KPI 시트 읽기 이상 — ${problems.join(", ")}. 기존 미러는 건드리지 않았습니다.`)
+  }
+  return { dsh: output, kpi, stats }
+}
+
 // DSH 금액으로 못 읽은 칸(F-28)은 경고로만 싣는다 — 동기화는 성공이고 그 칸은 0 으로 읽힌다.
 async function replaceDshKpiMirrors(
   refFy: number,
-  dshGrid: FormattedCell[][],
-  kpiGrid: FormattedCell[][],
+  parsed: ReturnType<typeof parseDshKpi>,
 ): Promise<{ rows: number; warning?: string }> {
-  const { output, stats } = parseDshWithStats(dshGrid, refFy)
-  const dsh = await replaceBranchDshMirror(refFy, output)
-  const kpi = await replaceBranchKpiMirror(refFy, parseKpiBlocks(kpiGrid))
-  const warning = dshParseWarning(stats)
+  const dsh = await replaceBranchDshMirror(refFy, parsed.dsh)
+  const kpi = await replaceBranchKpiMirror(refFy, parsed.kpi)
+  const warning = dshParseWarning(parsed.stats)
   return { rows: dsh + kpi, ...(warning ? { warning } : {}) }
 }
 
@@ -40,6 +55,16 @@ export async function syncRev(opts: SheetSyncOptions = {}): Promise<{ rows: numb
     readRangeWithFormat(sheetId, KPI_RANGE),
   ])
   const { deals: parsed, stats } = parseRevWithStats(revGrid, { refFy })
+  // 빈 시트·고객 헤더 이름 변경 등으로 0행이 파싱되면 replace(truncate+insert)가 REV 미러 전체를 지우고
+  // 성공으로 기록된다. 시트 측 오류로 보고 쓰기 전에 던진다 — run-all 이 revOk=false 로 처리해
+  // 재캡처·링크 유지보수를 건너뛴다.
+  if (parsed.length === 0) {
+    const customerCol = resolveRevColumns(revGrid[1] ?? []).customer
+    const why = revGrid.length < 2 ? "시트 범위가 비어 있습니다" : customerCol < 0 ? "고객(Account) 열 머리를 인식하지 못했습니다" : "파싱된 행이 0개입니다"
+    throw new Error(`REV 시트(${REV_RANGE}) 읽기 이상 — ${why}. 기존 미러(branch_rev_deals)는 건드리지 않았습니다.`)
+  }
+  // DSH·KPI 도 REV 교체 전에 검사한다 — 하나가 비면 셋 다 그대로 둔다.
+  const dshKpiParsed = parseDshKpi(refFy, dshGrid, kpiGrid)
   const rows = parsed.map((p) => ({
     sheet_row: p.sheet_row, customer_name: p.customer_name, branch_contact: p.branch_contact,
     team: p.team, manager: p.manager, deal_type: p.deal_type, status: p.status,
@@ -50,7 +75,7 @@ export async function syncRev(opts: SheetSyncOptions = {}): Promise<{ rows: numb
     monthly_confirmed: p.monthly_confirmed, monthly_high_conf: p.monthly_high_conf, raw: p.raw,
   }))
   const n = await replaceBranchRevDeals(rows)
-  const dshKpi = await replaceDshKpiMirrors(refFy, dshGrid, kpiGrid)
+  const dshKpi = await replaceDshKpiMirrors(refFy, dshKpiParsed)
   // 범위 상한 도달 = 시트가 범위보다 커져 뒷부분 행이 잘렸을 수 있다는 신호.
   // 동기화 자체는 여전히 성공이므로 에러로 취급하지 않고 경고만 실어 보낸다.
   const warnings: string[] = []
@@ -77,5 +102,5 @@ export async function syncDshKpi(opts: SheetSyncOptions = {}): Promise<{ rows: n
     readRangeWithFormat(sheetId, DSH_RANGE),
     readRangeWithFormat(sheetId, KPI_RANGE),
   ])
-  return replaceDshKpiMirrors(refFy, dshGrid, kpiGrid)
+  return replaceDshKpiMirrors(refFy, parseDshKpi(refFy, dshGrid, kpiGrid))
 }
