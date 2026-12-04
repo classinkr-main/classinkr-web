@@ -1,5 +1,5 @@
 // 주차 칸 커밋의 시트 쓰기 판정(F-35) — 시트 쓰기가 켜져 있으면 워크벤치가 주차 칸 커밋을 서버 반영과 같은 판정으로 미리 돌리고,
-// 막히는 칸(지난 주차 등)은 저장하지 않는다. cellSheetWriteHint 에 주차 5칸(weekly · 병합 결과)을 넘기면 서버 plan.ts 가 초안
+// 막히는 칸(지난 달 등)은 저장하지 않는다. cellSheetWriteHint 에 주차 5칸(weekly · 병합 결과)을 넘기면 서버 plan.ts 가 초안
 // metadata.weekly 로 판정하는 것과 같은 결과다.
 import { readFileSync } from "fs"
 import { join } from "path"
@@ -56,8 +56,10 @@ describe("cellSheetWriteHint — 주차 칸 커밋(weekly)", () => {
     expect(cellSheetWriteHint(weekCommit(3, 300_000))?.tone).toBe("info")
   })
 
-  it("지난 주차 칸이면 막는다 — 저장하지 않는다(지난 주차는 시트에서 직접)", () => {
-    expect(cellSheetWriteHint(weekCommit(0, 300_000))).toEqual({ tone: "block", text: SHEET_WRITE_MESSAGES.past_week })
+  it("이번 달의 지난 주차는 저장할 수 있고 지난 달은 막는다", () => {
+    const input = weekCommit(0, 300_000)
+    expect(cellSheetWriteHint(input)).toEqual({ tone: "info", text: "시트 W1에 씁니다" })
+    expect(cellSheetWriteHint({ ...input, today: "2027-01-01" })).toEqual({ tone: "block", text: SHEET_WRITE_MESSAGES.past_week })
   })
 
   it("같은 달 대기 초안(W4)에 이어 W3 을 쳐도 판정은 두 주차를 함께 본다", () => {

@@ -8,7 +8,7 @@ const sidebar = readFileSync(join(process.cwd(), "components/admin/AdminSidebar.
 describe("AdminSidebar — 상시/접힘 2단 구조", () => {
   it("resolves placement through the shared access module, not a local copy", () => {
     expect(sidebar).toContain('from "./admin-nav-access"')
-    expect(sidebar).toContain("resolveAdminNavAccess(")
+    expect(sidebar).toContain("resolveAdminSidebarAccess(")
   })
 
   it("stops rendering section headers (접힘 묶음의 범주 이름이 대신한다)", () => {
@@ -87,12 +87,12 @@ describe("AdminSidebar — 개인 숨김(2026-09-25)", () => {
 })
 
 // 2026-11-20 — 기본값이 계정에 따라 둘이다. 사이드바는 판정을 스스로 하지 않고(역할·프리셋 비교 금지)
-// resolveAdminNavAccess 에 프리셋을 넘긴 뒤 결과의 fullNav 만 읽는다. 렌더 결과는
+// resolveAdminSidebarAccess 에 프리셋을 넘긴 뒤 결과의 fullNav 만 읽는다. 렌더 결과는
 // tests/admin/sidebar-flat-crm.test.tsx 의 "간소 사이드바" describe 가 본다.
 describe("AdminSidebar — 전체 / 간소 사이드바(2026-11-20)", () => {
   it("세션의 nav_preset 을 공유 판정에 넘긴다 — 빠뜨리면 지정 계정이 간소로 떨어진다", () => {
     expect(sidebar).toContain("navPreset?: string | null")
-    expect(sidebar).toMatch(/resolveAdminNavAccess\(\{\s*role: normalizedRole,\s*preset: navPreset,\s*overrides: normalizedOverrides,\s*\}\)/)
+    expect(sidebar).toMatch(/resolveAdminSidebarAccess\(\{\s*role: normalizedRole,\s*preset: navPreset,\s*overrides: normalizedOverrides,\s*\}\)/)
     expect(sidebar).toContain("const fullNav = navAccess.fullNav")
   })
 
@@ -226,7 +226,7 @@ describe("NavPreferenceEditor — 두 드로어 공통 본문", () => {
   it("previews with the shared resolver instead of a second implementation", () => {
     // 미리보기가 자체 계산을 하면 실제 사이드바와 어긋나고, 어긋난 미리보기는
     // 이 기능 전체의 신뢰를 깎는다.
-    expect(editor).toContain("resolveAdminNavAccess(")
+    expect(editor).toContain("resolveAdminSidebarAccess(")
     expect(editor).toContain("buildNavPreferenceRows(")
     expect(editor).toContain('from "@/components/admin/admin-nav-access"')
   })

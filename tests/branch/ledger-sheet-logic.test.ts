@@ -658,12 +658,14 @@ describe("결과 0행 안내 · 합계 행 이름(D-4)", () => {
 })
 
 describe("이번 주 열(D-3)", () => {
-  it("기준 달이 오늘이 든 달이면 그 주차 열 — 1·8·15·22·29일 시작(시트 쓰기와 같은 규칙)", () => {
+  it("기준 달이 오늘이 든 달이면 시트 쓰기와 같은 월요일 기준으로 주차 열을 고른다", () => {
     expect(sheetCurrentWeekKey(columns, "2026-11-01")).toBe("m0.w1")
-    expect(sheetCurrentWeekKey(columns, "2026-11-07")).toBe("m0.w1")
+    expect(sheetCurrentWeekKey(columns, "2026-11-02")).toBe("m0.w2")
     expect(sheetCurrentWeekKey(columns, "2026-11-08")).toBe("m0.w2")
-    expect(sheetCurrentWeekKey(columns, "2026-11-25")).toBe("m0.w4")
-    expect(sheetCurrentWeekKey(columns, "2026-11-30")).toBe("m0.w5")
+    expect(sheetCurrentWeekKey(columns, "2026-11-09")).toBe("m0.w3")
+    expect(sheetCurrentWeekKey(columns, "2026-11-16")).toBe("m0.w4")
+    expect(sheetCurrentWeekKey(columns, "2026-11-25")).toBe("m0.w5")
+    expect(sheetCurrentWeekKey(buildSheetColumns(["2026-02"], "2026-02"), "2026-02-28")).toBe("m0.w4")
   })
 
   it("다른 달을 보고 있거나 날짜가 아니면 없다", () => {

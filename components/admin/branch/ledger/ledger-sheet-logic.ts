@@ -8,7 +8,7 @@
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import { ledgerMonthBucket } from "@/lib/branch/computations/revenue-core"
 import { formatMoneyExact } from "@/lib/branch/ledger-format"
-import { currentWeekStart } from "@/lib/branch/sheet-writeback/target"
+import { weekIndexOfDate } from "@/lib/branch/sheet-writeback/target"
 import { channelLabel, contractLabel, rowMonthHasRefund } from "./ledger-simple-logic"
 import { DIRECT_LOCK_MESSAGES, directMonthLock, redWeekMask } from "./ledger-direct-locks"
 import {
@@ -878,14 +878,14 @@ export function objectParticle(word: string): "을" | "를" | "을(를)" {
 
 /**
  * 이번 주 열 키("m0.w4") — 기준 달이 오늘이 든 달일 때만. 다른 달을 보고 있으면 null.
- * 주차 규칙은 시트 쓰기와 같다(currentWeekStart — 1·8·15·22·29일 시작, 29일부터는 W5). today 는 업무일(KST) YYYY-MM-DD.
+ * 시트 쓰기와 같은 월요일 기준 주차를 사용한다. 마지막 주차는 그 달에 존재하는 칸 수로 제한한다.
  */
 export function sheetCurrentWeekKey(columns: Pick<SheetColumns, "blocks">, today: string): string | null {
   if (!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(today)) return null
   const anchor = columns.blocks.find((block) => block.slot === 0)
   if (!anchor || anchor.month !== today.slice(0, 7)) return null
-  const startDay = Number(currentWeekStart(today).slice(8, 10))
-  return `m0.w${(startDay - 1) / 7 + 1}`
+  const week = weekIndexOfDate(today, sheetMonthWeekCount(anchor.month))
+  return `m0.w${week + 1}`
 }
 
 // ── 금액 글자 맞추기(C-2 가) ────────────────────────────────────────────────────────────────────

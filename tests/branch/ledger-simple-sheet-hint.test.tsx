@@ -139,8 +139,8 @@ function simulate(steps: Step[], hint: NonNullable<LedgerCellEditApi["sheetHint"
 }
 
 describe("키·저장 — block 이면 Enter 저장 안 함, touched 는 확도 키·띠만", () => {
-  it("block(지난 주차)이면 Enter 를 눌러도 저장하지 않는다", () => {
-    const result = simulate([{ type: "type", value: "7,000" }, { type: "key", key: "Enter" }], realHint("2026-10-29"))
+  it("block(지난 달)이면 Enter 를 눌러도 저장하지 않는다", () => {
+    const result = simulate([{ type: "type", value: "7,000" }, { type: "key", key: "Enter" }], realHint("2026-11-01"))
     expect(result.commits).toEqual([])
     expect(result.blocked).toEqual([SHEET_WRITE_MESSAGES.past_week])
   })
@@ -153,13 +153,19 @@ describe("키·저장 — block 이면 Enter 저장 안 함, touched 는 확도 
   it("금액만 바꾸면 touched=false, 확도 키를 누르면 touched=true 로 저장한다", () => {
     expect(simulate([{ type: "type", value: "7000" }, { type: "key", key: "Enter" }], realHint()).commits)
       .toEqual([{ amount: 7000, confidence: "expected", confidenceTouched: false }])
-    expect(simulate([{ type: "type", value: "7000" }, { type: "key", key: "c" }, { type: "key", key: "Enter" }], realHint()).commits)
-      .toEqual([{ amount: 7000, confidence: "confirmed", confidenceTouched: true }])
-    // 한글 자판(ㅊ)·띠 클릭도 같은 "직접 고름"이다.
-    expect(simulate([{ type: "key", key: "ㅊ" }, { type: "key", key: "Enter" }], realHint()).commits)
-      .toEqual([{ amount: 5000, confidence: "confirmed", confidenceTouched: true }])
+    expect(simulate([{ type: "type", value: "7000" }, { type: "key", key: "h" }, { type: "key", key: "Enter" }], realHint()).commits)
+      .toEqual([{ amount: 7000, confidence: "high-confidence", confidenceTouched: true }])
+    // 한글 자판(ㅗ)·띠 클릭도 같은 "직접 고름"이다.
+    expect(simulate([{ type: "key", key: "ㅗ" }, { type: "key", key: "Enter" }], realHint()).commits)
+      .toEqual([{ amount: 5000, confidence: "high-confidence", confidenceTouched: true }])
     expect(simulate([{ type: "band", value: "high-confidence" }, { type: "key", key: "Enter" }], realHint()).commits)
       .toEqual([{ amount: 5000, confidence: "high-confidence", confidenceTouched: true }])
+  })
+
+  it("확정을 직접 고르면 Enter 를 막고 시트에서 확정하도록 안내한다", () => {
+    const result = simulate([{ type: "key", key: "c" }, { type: "key", key: "Enter" }], realHint())
+    expect(result.commits).toEqual([])
+    expect(result.blocked).toEqual([SHEET_WRITE_MESSAGES.confirm_in_sheet])
   })
 
   it("선택 상자 위·조합키의 글자는 확도가 아니다(touched 그대로)", () => {
@@ -309,7 +315,7 @@ describe("DraftQueue — 행 배지·사유 한 줄(sheetWrites)", () => {
     expect(html.match(/data-sheet-write-badge="/g) ?? []).toHaveLength(2)
     expect(html).toMatch(/<span data-sheet-write-badge="success"[^>]*>시트 반영됨<\/span>/)
     expect(html).toMatch(/<span data-sheet-write-badge="danger"[^>]*>실패<\/span>/)
-    expect(html).toMatch(new RegExp(`<p data-sheet-write-reason="true"[^>]*>${SHEET_WRITE_MESSAGES.past_week}</p>`))
+    expect(html.match(/<p data-sheet-write-reason="true"[^>]*>([^<]*)<\/p>/)?.[1]).toBe(SHEET_WRITE_MESSAGES.past_week)
     expect(html.match(/data-sheet-write-reason/g) ?? []).toHaveLength(1)
   })
 
