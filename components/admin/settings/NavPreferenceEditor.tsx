@@ -1,8 +1,7 @@
 "use client"
 
-// 사이드바 편집기 공통 본문 — 행마다 상시 | 접힘 | 숨김 3단 선택 + 미리보기.
-// (2026-11-09 사이드바 재배치 D안) 사이드바의 "기타" 묶음이 범주별 접힘으로 바뀌어 선택지 라벨도
-// "기타" → "접힘"이다. 저장값("folded")은 그대로다.
+// 사이드바 편집기 공통 본문 — 행마다 배치 선택 + 미리보기.
+// 저장값 "folded"는 전체 사이드바에서 하단, 간소 사이드바에서 범주별 접힘을 뜻한다.
 //
 // 두 곳이 같은 본문을 쓴다: 본인 편집(MyNavEditorDrawer, /api/admin/me/nav)과 설정 › 회원의
 // SUPER_ADMIN 편집(MemberNavAccessDrawer, /api/admin/users). 행 목록·미리보기를 두 벌로 두면
@@ -113,10 +112,10 @@ export default function NavPreferenceEditor({
   const landingHref = resolveAdminLandingHref(ctx)
 
   const foldedItems = preview.folded.flatMap((group) => group.items)
-  // 사이드바가 범주마다 따로 접으므로 미리보기도 묶음 단위로 보여 준다 — "주문·매출 2 · 시스템 2".
-  const foldedGroupSummary = preview.folded
-    .map((group) => `${ADMIN_NAV_CATEGORY_META[group.category].label} ${group.items.length}`)
-    .join(" · ")
+  const foldedLabel = preview.fullNav ? "하단" : "접힘"
+  const foldedSummary = preview.fullNav
+    ? foldedItems.map((item) => item.label).join(" · ")
+    : preview.folded.map((group) => `${ADMIN_NAV_CATEGORY_META[group.category].label} ${group.items.length}`).join(" · ")
   const crmHiddenRows = crmRows.filter((row) => row.preference === "hidden")
   const exceptionCount =
     rows.filter((row) => row.isException).length + crmRows.filter((row) => row.isException).length
@@ -135,7 +134,7 @@ export default function NavPreferenceEditor({
       {/* 안내 — 이 화면이 접근을 다루지 않는다는 것과 숨김의 범위를 분명히 한다. */}
       <div className="border-b border-[#e8e8e4] px-5 py-3">
         <p className="text-[12px] leading-relaxed text-[#1a1a1a]/55">
-          여기서는 {whose} 사이드바에서 각 탭이 상시(상단)·접힘(범주별 묶음)·숨김 중 어디에 놓일지만 정합니다.
+          여기서는 {whose} 사이드바에서 각 탭이 상시(상단)·{preview.fullNav ? "하단(구분선 아래)" : "접힘(범주별 묶음)"}·숨김 중 어디에 놓일지만 정합니다.
           숨김은 목록에서 치우는 것일 뿐 도달성을 줄이지 않습니다. 실제 데이터 권한은 각 화면의 서버
           검사가 정합니다.
         </p>
@@ -206,7 +205,7 @@ export default function NavPreferenceEditor({
                           : "border-transparent text-[#1a1a1a]/40 hover:bg-white hover:text-[#111110]"
                       }`}
                     >
-                      {option.label}
+                      {option.value === "folded" ? foldedLabel : option.label}
                     </button>
                   )
                 })}
@@ -301,7 +300,7 @@ export default function NavPreferenceEditor({
         </p>
         {foldedItems.length > 0 ? (
           <p className="text-[11px] text-[#1a1a1a]/50">
-            ▸ 접힘 {foldedItems.length} — {foldedGroupSummary}
+            {preview.fullNav ? null : "▸ "}{foldedLabel} {foldedItems.length} — {foldedSummary}
           </p>
         ) : null}
         {preview.hidden.length > 0 ? (

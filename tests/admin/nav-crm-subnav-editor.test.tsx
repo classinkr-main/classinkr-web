@@ -66,12 +66,21 @@ describe("NavPreferenceEditor — 전체 / 간소 사이드바(2026-11-20)", () 
     return button ? { pressed: button.includes('aria-pressed="true"'), disabled: /\sdisabled=""/.test(button) } : null
   }
 
+  it("전체 계정은 구분선 아래 배치와 탭 순서를 미리보기에서 보여 준다", () => {
+    const html = render({})
+    expect(html).toContain("하단(구분선 아래)")
+    expect(html).toContain("하단 7 — KR Team · 캠페인 관리 · Analytics · 자료 퍼널 · 설정 · 요청 · 개발 도구")
+    expect(html).not.toContain("접힘(범주별 묶음)")
+    expect(optionPressed(html, "KR Team", "하단")).toEqual({ pressed: true, disabled: false })
+  })
+
   it("간소 계정 미리보기는 공통 업무 메뉴 네 개를 실제 사이드바 순서로 보여 준다", () => {
     const html = render({}, { role: "ADMIN" })
     expect(html).toContain("간소 사이드바 계정입니다. 기본 상시 메뉴는 Overview · 매출 장부 · 견적·문서 · 하드웨어 재고입니다.")
     expect(html).toContain(">상시 4</span>")
     expect(html).toContain("Overview · 매출 장부 · 견적·문서 · 하드웨어 재고</span>")
     expect(html).toContain("접힘 2 — 시스템 2")
+    expect(optionPressed(html, "설정", "접힘")).toEqual({ pressed: true, disabled: false })
     expect(html).toContain("숨김 11 — 캘린더")
     expect(html).not.toContain("▸ 기타")
     expect(optionPressed(html, "매출 장부", "상시")).toEqual({ pressed: true, disabled: false })
