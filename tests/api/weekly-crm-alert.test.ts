@@ -1,7 +1,9 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { GET, POST } from "@/app/api/cron/weekly-crm-alert/route"
-import { compareSalesKpi, weeklyCard, weeklyMonths } from "@/lib/branch/weekly-crm-alert"
+import { compareSalesKpi, revenueCheck, weeklyCard, weeklyMonths } from "@/lib/branch/weekly-crm-alert"
+import { reconcileRevLedger } from "@/lib/branch/reconcile/rev-ledger-reconcile"
+import { revGrid, sheetInput, mirrorDeals, ledgerInput, BASE_ROWS, AS_OF, SYNC_AT, NOW, monthCol } from "../branch/reconcile/fixtures/rev-reconcile-fixtures"
 import { KPI_METRICS, type KpiRow } from "@/lib/branch/parsers/kpi"
 
 const h = vi.hoisted(() => ({ receipt: new Map<string, string>(), collect: vi.fn() }))
@@ -47,9 +49,28 @@ describe("홈페이지 주간 대조", () => {
     const pairs = Object.fromEntries(KPI_METRICS.map(k => [k, { actual: 1, goal: 2 }])) as KpiRow["pairs"]
     const expected = { member: "박한", pairs }
     const actual = { member: "Han", pairs: { ...pairs, VST: { actual: 2, goal: 3 } } }
+    expect(compareSalesKpi([expected], [actual]).details).toEqual(["박한 · 방문 (목표·실적)"])
     expect(compareSalesKpi([expected], [actual]).counts).toEqual({ 방문: 1 })
     expect(compareSalesKpi([], [actual]).unavailable).toBe(true)
     expect(compareSalesKpi([expected, expected], [actual]).unavailable).toBe(true)
+  })
+  it("금액이 바뀐 행의 담당과 고객사를 한 번만 표시한다", () => {
+    const rows = BASE_ROWS.map((row, i) => i === 0 ? { ...row, manager: "Han", customer: "예시가람학원" } : row)
+    const grid = revGrid(rows)
+    const deals = mirrorDeals(grid, { today: AS_OF, syncedAt: SYNC_AT })
+    grid[2][monthCol("2026-12")] = { value: 9999, numberValue: 9999, bg: null }
+    const report = reconcileRevLedger(sheetInput(grid), ledgerInput(deals), {
+      fiscalYear: 2026, asOf: AS_OF, now: NOW, months: ["2026-12"],
+    })
+    expect(revenueCheck("2026-12", report, false).details).toEqual(["박한 · 예시가람학원"])
+    expect(revenueCheck("2026-12", report, true).details).toBeUndefined()
+  })
+  it("상세 행 제한을 넘으면 남은 항목 수를 표시한다", () => {
+    const details = Array.from({ length: 8 }, (_, i) => "예시 담당 · 예시 고객사" + i)
+    const text = weeklyCard("2026-12-04", [{ label: "매출", counts: {}, details }])?.template_card.sub_title_text
+    expect(text).toContain("예시 고객사4")
+    expect(text).not.toContain("예시 고객사5")
+    expect(text).toContain("외 3개 항목")
   })
   it("확인 불가를 0건과 구분한다", () => {
     expect(weeklyCard("2026-12-04", [{ label: "매출", counts: {} }])).toBeNull()
