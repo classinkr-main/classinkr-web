@@ -152,7 +152,8 @@ describe("v2 '2. 매출' — parseRev", () => {
     expect(b.monthly_payments["2026-12"]).toBe(40)
     expect(b.monthly_confirmed["2026-12"]).toBe(0)
     expect(b.monthly_red["2026-12"]).toBeUndefined()
-    expect(b.raw.pendingCells).toEqual({ "2026-12": [{ week: 2, start: "2026-12-08", amount: 40 }] })
+    // 월~일 주 — 12/1 이 화요일이라 w2 는 7일(월)에 시작한다.
+    expect(b.raw.pendingCells).toEqual({ "2026-12": [{ week: 2, start: "2026-12-07", amount: 40 }] })
     expect(b.raw.weeklyColors).toMatchObject({ "2026-12": "-r---", "2027-02": "---b", "2027-03": "----k" })
     expect(b.monthly_high_conf["2027-02"]).toBe(20)
     expect(b.monthly_payments["2027-03"]).toBe(10)

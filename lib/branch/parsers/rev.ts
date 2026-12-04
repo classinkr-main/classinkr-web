@@ -8,6 +8,7 @@ import { isUnparsedSheetAmount, sheetCellAmount } from "@/lib/branch/sheet-numbe
 import type { RevMonthWeekMismatch, RevPendingCell } from "@/lib/branch/computations/rev-confirmed"
 import { getBusinessDateParts } from "@/lib/business-time"
 import { nominalBranchRange } from "@/lib/branch/sheet-tabs"
+import { weekStartOf } from "@/lib/branch/sheet-weeks"
 
 // 예정 칸(raw.pendingCells)·월≠주 합(raw.monthWeekMismatch)의 모양은 캐논(rev-confirmed.ts)이 정한다 — 파서는 싣기만 한다.
 export type { RevMonthWeekMismatch, RevPendingCell }
@@ -186,11 +187,11 @@ function asDate(v: unknown): string | null {
   return `${m[1]}-${m[2].padStart(2,"0")}-${m[3].padStart(2,"0")}`
 }
 
-// 원장 주차 칸의 시작일(Compass ADR-0062와 같은 규칙) — 머리에 날짜가 없어 7일 묶음 관례를 쓴다.
-// w1 = 1일, w2 = 8일, w3 = 15일, w4 = 22일, w5 = 29일, 월 합계 칸(week 0)은 1일.
+// 원장 주차 칸의 시작일 — 시트 가이드(2026-12-04)의 월~일 주 규칙(lib/branch/sheet-weeks.ts, 쓰기 target.ts 와 같은 함수).
+// w1 = 1일, w2 = 1일 뒤 첫 월요일, w3..w5 = 그 뒤 7일씩. 월 합계 칸(week 0)은 1일. week 는 1-based(0 = 월 합계).
+// 예전 규칙(1·8·15·22·29일, Compass ADR-0062)은 버렸다 — 빨간 예정 칸이 그 주 시작일(월요일)에 확정으로 오른다.
 export function ledgerCellStart(ym: string, week: number): string {
-  const day = week <= 1 ? 1 : 1 + 7 * (week - 1)
-  return `${ym}-${String(day).padStart(2, "0")}`
+  return week <= 1 ? `${ym}-01` : weekStartOf(ym, week - 1)
 }
 
 // 시작일이 오늘(KST, YYYY-MM-DD) 뒤인 칸의 빨간 금액은 결제가 아니라 예정이다. 시작일 당일부터 확정.
