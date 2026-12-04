@@ -323,7 +323,8 @@ describe("on 모드 — 성공 경로와 순서", () => {
     expect(mode).toBe("on")
     expect(results).toEqual([expect.objectContaining({ id: "a", ok: true, status: 200, sheet: { code: "written", message: "시트에 반영됨" } })])
     expect(calls).toEqual([
-      "sheets.get",
+      "sheets.get", // gid → 탭 이름(resolveRevTabTitle)
+      "sheets.get", // 칸 다시 읽기
       "entries",
       "insert:a=sending",
       "sheets.batchUpdate",

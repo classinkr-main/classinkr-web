@@ -352,7 +352,7 @@ async function restoreShifted(
         restorable.flatMap((item) => item.requests),
         layout,
         undefined,
-        { allowClear: true },
+        { allowClear: true, tabTitle: before.title || undefined },
       )
     } catch (e) {
       failure = `restore_failed: ${errorText(e)}`
@@ -517,7 +517,7 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string):
     let after: LiveGrid | null = null
     try {
       const requests = buildUpdateCellsRequests(writePlans, REV_WRITE_TARGET.sheetId)
-      after = await batchUpdateAndReadBack(REV_WRITE_TARGET.spreadsheetId, requests, layout)
+      after = await batchUpdateAndReadBack(REV_WRITE_TARGET.spreadsheetId, requests, layout, undefined, { tabTitle: live.title || undefined })
     } catch (e) {
       // 쓰기 단계 분류는 classifyGoogleWriteError — 바로 앞 읽기가 성공했으니 403·보호 범위는 "시트 잠김"(sheet_locked, 409,
       // 다시 눌러도 같다). 시트 고정 스위치가 켜지면 이 갈래까지 오지 않는다(모드 off).

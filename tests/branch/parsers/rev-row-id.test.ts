@@ -385,8 +385,10 @@ describe("⑦ pipeline 행(RevRevenueRow·BranchPipelineRow)으로 옮긴다", (
 
 describe("⑧ 범위·색 판정 정본", () => {
   it("REV_RANGE 는 시트 쓰기 다시 읽기 범위와 같고 Row ID 열(CG)까지 덮는다 · 행 상한 1000 그대로", () => {
-    expect(REV_RANGE).toBe(REV_WRITE_READ_RANGE)
+    // 시트 쓰기 다시 읽기(REV_WRITE_READ_RANGE — 탭 이름 없이 'A1:DF1000', 이름은 gid 로 찾는다)는 동기화 범위보다 좁지 않다.
+    const writeEnd = REV_WRITE_READ_RANGE.match(/:([A-Z]+)\d+$/)?.[1] ?? ""
     const end = REV_RANGE.match(/:([A-Z]+)\d+$/)?.[1] ?? ""
+    expect(a1LettersToCol(writeEnd)).toBeGreaterThanOrEqual(a1LettersToCol(end) ?? Number.POSITIVE_INFINITY)
     expect(a1LettersToCol(end)).toBeGreaterThanOrEqual(84)
     expect(parseRangeLastRow(REV_RANGE)).toBe(1000)
   })

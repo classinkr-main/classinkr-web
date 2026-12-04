@@ -2,13 +2,15 @@
 //
 // 판정 순서(초안마다, 하나라도 걸리면 그 초안은 쓰지 않는다):
 //   new-row → app_only(시트 쓰기 대상 아님)
-//   탭 title·sheetId 가 REV_WRITE_TARGET 와 다름 → not_allowed / 머리 구조 이상 → layout_changed
+//   탭 sheetId(gid)가 REV_WRITE_TARGET 와 다름 → not_allowed(탭 이름은 보지 않는다 — v2 개명) / 머리 구조 이상 → layout_changed
 //   baseline 없음 → no_baseline / 행 ID 없음 → no_row_id / 행 ID 0행 → row_not_found · 2행+ → row_id_duplicate
 //   A열 고객 바뀜 → identity_changed / 그 달 블록 없음 → month_not_in_sheet
 //   baseline 과 live 주차 칸이 다름 → (live 가 이미 의도한 결과면 already_written, 아니면 conflict)
 //   planWeekWrites 거절 → 그 코드(주차 토큰 metadata.week 도 넘긴다) / 대상 칸 수식(상수 산식 포함)·글자 → formula_cell
 //   월 합계 수식 불규칙 → month_formula_irregular / 같은 (행 ID, 달) 두 건 → 늦게 고친 것만, 나머지 conflict
 //   바꿀 칸 없음 → noop(code no_change — 시트에 쓴 것이 없으므로 장부 되돌리기를 막지 않는다)
+
+import type { FormattedCell } from "@/lib/branch/google-sheets"
 
 import { REV_WRITE_TARGET } from "./config"
 import {
@@ -38,6 +40,11 @@ export interface LiveGrid {
   header: Array<string | number | null>
   /** grid index 0 = sheet row 1 */
   rows: LiveCell[][]
+  /**
+   * 같은 응답을 동기화 파서(parsers/rev.ts parseRevWithStats)가 읽는 꼴로 바꾼 것 — 쓴 행을 미러에 바로 넣을 때 동기화와 같은
+   * 파서로 읽어 확도가 같게 한다(sheets-client.ts 가 채운다). 테스트 그리드처럼 없을 수 있다.
+   */
+  formatted?: FormattedCell[][]
 }
 
 export interface DraftForWrite {
@@ -342,7 +349,7 @@ export function planDraftWrites(
   drafts: DraftForWrite[],
   opts: { today: string; refFy: number },
 ): { layoutError?: string; layout?: RevLayout; plans: DraftPlan[] } {
-  const targetMatches = live.title === REV_WRITE_TARGET.tabTitle && live.sheetId === REV_WRITE_TARGET.sheetId
+  const targetMatches = live.sheetId === REV_WRITE_TARGET.sheetId
   const resolved = targetMatches ? resolveRevLayout(live.header, opts.refFy) : null
   const layoutError = resolved && isRevLayoutError(resolved) ? resolved.detail : undefined
   const layout = resolved && !isRevLayoutError(resolved) ? resolved : undefined

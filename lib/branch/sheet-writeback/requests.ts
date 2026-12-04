@@ -79,6 +79,11 @@ export function buildUpdateCellsRequests(plans: WriteDraftPlan[], sheetId: numbe
   return requests
 }
 
+export interface RequestAllowOptions {
+  /** 값 없는 userEnteredValue(칸 비우기)를 받는다 — 행 이동 되돌리기, 같은 달 칸 옮기기·비우기(계획이 baseline 을 확인한 뒤)만. */
+  allowClear?: boolean
+}
+
 function notAllowed(): never {
   throw new Error("not_allowed")
 }
@@ -112,7 +117,7 @@ export function assertRequestsAllowed(
   requests: unknown[],
   layout: RevLayout,
   sheetId: number,
-  opts: { allowClear?: boolean } = {},
+  opts: RequestAllowOptions = {},
 ): void {
   if (!Array.isArray(requests)) notAllowed()
   const weekCols = allowedWeekCols(layout)
@@ -149,7 +154,7 @@ export function assertRequestsAllowed(
 
     if (writesValue) {
       if (cell.userEnteredValue === undefined) {
-        // 값 없이 userEnteredValue 를 고치면 칸이 비워진다 — 되돌리기 전용.
+        // 값 없이 userEnteredValue 를 고치면 칸이 비워진다 — 되돌리기·같은 달 칸 옮기기/비우기 전용(allowClear).
         if (!opts.allowClear) notAllowed()
       } else {
         const value = cell.userEnteredValue

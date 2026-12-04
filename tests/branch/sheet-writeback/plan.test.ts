@@ -51,8 +51,8 @@ describe("planDraftWrites — 대상·구조", () => {
     })
   })
 
-  it("탭 title·sheetId 가 다르면 not_allowed", () => {
-    expect(only(plan([baseRow], [editDraft({ baseline: baseBaseline })], { title: "1. DSH" }))).toMatchObject({ action: "refuse", code: "not_allowed" })
+  it("탭 sheetId(gid)가 다르면 not_allowed — 탭 이름은 보지 않는다(v2 개명 '2. REV' → '2. 매출')", () => {
+    expect(only(plan([baseRow], [editDraft({ baseline: baseBaseline })], { title: "2. 매출" }))).toMatchObject({ action: "write" })
     expect(only(plan([baseRow], [editDraft({ baseline: baseBaseline })], { sheetId: 1 }))).toMatchObject({ action: "refuse", code: "not_allowed" })
   })
 

@@ -1,26 +1,33 @@
 import "server-only"
 
-// '2. REV' 쓰기 전용 Sheets 호출 — 저장소에서 이 시트에 쓰는 유일한 런타임 경로.
+// '2. 매출'(옛 '2. REV') 쓰기 전용 Sheets 호출 — 저장소에서 이 시트에 쓰는 유일한 런타임 경로.
 //
 // 인증은 lib/google.ts 의 공용 서비스계정 클라이언트(sheets 지연 프록시)를 그대로 쓴다(새 인증 없음).
 // 호출마다 REV_WRITE_TIMEOUT_MS 마감이 걸리고 재시도하지 않는다 — googleapis 는 기본으로 재시도를 켜므로
 // retry:false 를 명시한다. 쓰기는 보내기 직전에 대상(spreadsheetId·env·sheetId)과 요청 허용 목록을
 // 다시 검사하고, 통과하지 못하면 Error("not_allowed") 로 던진다(아무것도 보내지 않음).
+//
+// 탭은 gid(REV_WRITE_TARGET.sheetId)로 찾는다 — 이름은 resolveRevTabTitle 이 라이브 시트에서 읽는다(v2 개명 대응).
+// 이 도우미는 A1 그룹이 lib/branch/google-sheets.ts 에 gid → 이름 도우미를 만들면 그것으로 바꿔 끼울 자리다(같은 꼴: id → title).
 
 import type { sheets_v4 } from "googleapis"
 
-import { envSheetId } from "@/lib/branch/google-sheets"
+import { envSheetId, toFormattedCell, type FormattedCell } from "@/lib/branch/google-sheets"
 import { sheets } from "@/lib/google"
 
-import { REV_WRITE_READ_RANGE, REV_WRITE_TARGET, REV_WRITE_TIMEOUT_MS } from "./config"
+import { REV_WRITE_TARGET, REV_WRITE_TIMEOUT_MS, revWriteReadRange } from "./config"
 import type { RevLayout } from "./layout"
 import type { LiveCell, LiveGrid } from "./plan"
-import { assertRequestsAllowed } from "./requests"
+import { assertRequestsAllowed, type RequestAllowOptions } from "./requests"
+import { assertRowIdFillRequestsAllowed, type RowIdFillContext } from "./row-id-fill"
 
+// 배경색(effectiveFormat.backgroundColor)도 읽는다 — 쓴 행을 미러에 넣을 때 동기화 파서(parsers/rev.ts)가 빨강 배경(옛 표기)도
+// 확정으로 보므로 같은 재료가 있어야 확도가 같다.
 const GRID_FIELDS =
-  "properties(sheetId,title),data(rowData(values(effectiveValue,userEnteredValue,formattedValue,effectiveFormat(textFormat(foregroundColor)))))"
+  "properties(sheetId,title),data(rowData(values(effectiveValue,userEnteredValue,formattedValue,effectiveFormat(backgroundColor,textFormat(foregroundColor)))))"
 const READ_FIELDS = `sheets(${GRID_FIELDS})`
 const WRITE_RESPONSE_FIELDS = `updatedSpreadsheet(sheets(${GRID_FIELDS}))`
+const TITLE_FIELDS = "sheets(properties(sheetId,title))"
 
 function callOptions(signal?: AbortSignal) {
   const deadline = AbortSignal.timeout(REV_WRITE_TIMEOUT_MS)
@@ -47,6 +54,17 @@ export function assertWriteTarget(spreadsheetId: string): void {
   if (envId !== REV_WRITE_TARGET.spreadsheetId) notAllowed()
 }
 
+/**
+ * gid(REV_WRITE_TARGET.sheetId) 탭의 지금 이름. 메타만 읽는다(그리드 없음). 탭이 없으면 status 404 오류
+ * (classifyGoogleError → sheet_error — 바뀐 것 없음). A1 의 gid 도우미가 생기면 이 함수 몸통만 바꾼다.
+ */
+export async function resolveRevTabTitle(spreadsheetId: string, signal?: AbortSignal): Promise<string> {
+  const response = await sheets.spreadsheets.get({ spreadsheetId, fields: TITLE_FIELDS }, callOptions(signal))
+  const title = response.data.sheets?.find((sheet) => sheet.properties?.sheetId === REV_WRITE_TARGET.sheetId)?.properties?.title
+  if (!title) throw Object.assign(new Error("rev_tab_not_found"), { status: 404 })
+  return title
+}
+
 function toLiveCell(cell: sheets_v4.Schema$CellData | undefined): LiveCell {
   const numberValue = cell?.effectiveValue?.numberValue
   const formula = cell?.userEnteredValue?.formulaValue
@@ -70,21 +88,35 @@ export function toLiveGrid(spreadsheet: sheets_v4.Schema$Spreadsheet | null | un
   if (!sheet) throw new Error("readback_missing")
   const rowData = sheet.data?.[0]?.rowData ?? []
   const rows = rowData.map((row) => (row.values ?? []).map((cell) => toLiveCell(cell)))
+  const formatted: FormattedCell[][] = rowData.map((row) =>
+    (row.values ?? []).map((cell) => toFormattedCell(cell as Parameters<typeof toFormattedCell>[0])),
+  )
   const header = (rows[1] ?? []).map((cell) => cell.text ?? cell.value ?? null)
   return {
     title: sheet.properties?.title ?? "",
     sheetId: typeof sheet.properties?.sheetId === "number" ? sheet.properties.sheetId : -1,
     header,
     rows,
+    formatted,
   }
 }
 
+/** gid 로 탭 이름을 찾고(resolveRevTabTitle) 그 탭의 A1:DF1000 을 읽는다. */
 export async function readLiveGrid(spreadsheetId: string, signal?: AbortSignal): Promise<LiveGrid> {
+  const title = await resolveRevTabTitle(spreadsheetId, signal)
   const response = await sheets.spreadsheets.get(
-    { spreadsheetId, ranges: [REV_WRITE_READ_RANGE], includeGridData: true, fields: READ_FIELDS },
+    { spreadsheetId, ranges: [revWriteReadRange(title)], includeGridData: true, fields: READ_FIELDS },
     callOptions(signal),
   )
   return toLiveGrid(response.data)
+}
+
+export interface BatchUpdateOptions extends RequestAllowOptions {
+  /**
+   * 되읽기 범위에 붙일 탭 이름 — 바로 앞 readLiveGrid 결과의 title 을 넘긴다. 없으면 gid 로 한 번 더 찾는다.
+   * 이름이 그사이 바뀌었으면 구글이 400(범위 오류)으로 거절해 쓰지 않는다(batchUpdate 는 전부 아니면 전무).
+   */
+  tabTitle?: string
 }
 
 export async function batchUpdateAndReadBack(
@@ -92,12 +124,26 @@ export async function batchUpdateAndReadBack(
   requests: unknown[],
   layout: RevLayout,
   signal?: AbortSignal,
-  opts: { allowClear?: boolean } = {},
+  opts: BatchUpdateOptions = {},
 ): Promise<LiveGrid> {
   assertWriteTarget(spreadsheetId)
   if (!Array.isArray(requests) || requests.length === 0) notAllowed()
-  assertRequestsAllowed(requests, layout, REV_WRITE_TARGET.sheetId, opts)
+  const { tabTitle, ...allow } = opts
+  assertRequestsAllowed(requests, layout, REV_WRITE_TARGET.sheetId, allow)
+  return sendCheckedBatch(spreadsheetId, requests, tabTitle, signal)
+}
 
+/**
+ * 검사를 마친 요청을 한 번(재시도 없음) 보내고 되읽은 그리드를 돌려준다 — 이 파일 안의 쓰기 함수만 부른다.
+ * 200 인데 되읽은 그리드가 없으면 쓴 결과를 확인할 수 없다 — "결과 모름"(readback_missing)으로 던진다.
+ */
+async function sendCheckedBatch(
+  spreadsheetId: string,
+  requests: unknown[],
+  tabTitle: string | undefined,
+  signal?: AbortSignal,
+): Promise<LiveGrid> {
+  const title = tabTitle ?? (await resolveRevTabTitle(spreadsheetId, signal))
   const response = await sheets.spreadsheets.batchUpdate(
     {
       spreadsheetId,
@@ -105,15 +151,31 @@ export async function batchUpdateAndReadBack(
       requestBody: {
         requests: requests as sheets_v4.Schema$Request[],
         includeSpreadsheetInResponse: true,
-        responseRanges: [REV_WRITE_READ_RANGE],
+        responseRanges: [revWriteReadRange(title)],
         responseIncludeGridData: true,
       },
     },
     callOptions(signal),
   )
-  // 200 인데 되읽은 그리드가 없으면 쓴 결과를 확인할 수 없다 — "결과 모름"으로 다룬다.
   if (!response.data.updatedSpreadsheet) throw new Error("readback_missing")
   return toLiveGrid(response.data.updatedSpreadsheet)
+}
+
+/**
+ * 빈 Row ID 칸 채우기(row-id-fill.ts) 전용 쓰기 — 대상·허용 목록(빈 칸·Row ID 열·형식 맞는 ID)을 다시 검사한 뒤 한 번 보낸다.
+ * ctx 는 바로 앞에 읽은 그리드로 rowIdFillContext 가 센 것을 넘긴다(계획이 틀려도 빈 칸 밖은 못 쓴다).
+ */
+export async function fillRowIdsAndReadBack(
+  spreadsheetId: string,
+  requests: unknown[],
+  ctx: RowIdFillContext,
+  signal?: AbortSignal,
+  opts: { tabTitle?: string } = {},
+): Promise<LiveGrid> {
+  assertWriteTarget(spreadsheetId)
+  if (ctx.sheetId !== REV_WRITE_TARGET.sheetId) notAllowed()
+  assertRowIdFillRequestsAllowed(requests, ctx)
+  return sendCheckedBatch(spreadsheetId, requests, opts.tabTitle, signal)
 }
 
 function errorStatus(e: unknown): number | null {
