@@ -35,7 +35,7 @@ function item(overrides: Partial<CockpitWeekItem>): CockpitWeekItem {
 
 const noop = async () => null
 
-function render(items: CockpitWeekItem[], revSheetBaseUrl: string | null = "https://docs.google.com/spreadsheets/d/EXAMPLE_SHEET_ID_0001/edit#gid=957802439") {
+function render(items: CockpitWeekItem[], revSheetBaseUrl: string | null = "https://docs.google.com/spreadsheets/d/EXAMPLE_SHEET_ID_0001/edit#gid=957802439", directSave = false) {
   return renderToStaticMarkup(
     <CockpitWorkspace
       today="2026-12-03"
@@ -57,6 +57,7 @@ function render(items: CockpitWeekItem[], revSheetBaseUrl: string | null = "http
       onOpenQueue={() => {}}
       onShowInLedger={() => {}}
       onOpenBoard={() => {}}
+      directSave={directSave}
     />,
   ).replace(/<!-- -->/g, "")
 }
@@ -139,5 +140,19 @@ describe("콕핏 저장 경로 배선(소스 스캔) — 새 매출 계산 · �
 
   it("콕핏 · 보드는 범위 행 전체로 칸을 찾는다(접힌 그룹 때문에 저장이 무음으로 실패하지 않게)", () => {
     expect(workbench).toContain('const cellLookupRows = lens === "ledger" || lens === "cockpit" || lens === "board" ? filteredRows : visibleDealRows')
+  })
+})
+
+describe("콕핏 — 바로 저장(T-D1) 켜짐", () => {
+  it("안내 줄은 '시트에 바로 저장', 체크 큐 링크 대신 시트 링크", () => {
+    const html = render([item({ key: "b::2026-12::w0", rowId: "b", queued: true })], undefined, true)
+    expect(html.replace(/&#x27;/g, "'")).toContain("시트 '2. 매출'에 바로 저장된다")
+    expect(html).not.toContain("체크 큐를 거쳐 장부에 들어간다")
+    expect(html).toContain("시트에서 확인 ↗")
+  })
+  it("되돌리기는 바로 저장이면 취소할 초안 없이 처리 전 값을 다시 쓴다(소스 스캔)", () => {
+    const source = read("components/admin/branch/SalesLedgerWorkbench.tsx")
+    expect(source).toContain("hadPending: directSave || lookupMatrixPending(displayPendingByCell, { rowId, month }, kind) != null")
+    expect(source).toContain("directSave={directSave}")
   })
 })

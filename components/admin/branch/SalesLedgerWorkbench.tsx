@@ -3714,10 +3714,11 @@ export default function SalesLedgerWorkbench({
         week,
         prevAmount: matrixCellValue({ rowId, month, week }),
         prevConfidence: confidence ?? matrixCellConfidence({ rowId, month, week }),
-        hadPending: lookupMatrixPending(displayPendingByCell, { rowId, month }, kind) != null,
+        // 바로 저장(T-D1)이면 취소할 초안이 없다 — 되돌리기는 늘 처리 전 값을 시트에 다시 쓴다(recommit).
+        hadPending: directSave || lookupMatrixPending(displayPendingByCell, { rowId, month }, kind) != null,
       }))
     },
-    [displayPendingByCell, matrixCellConfidence, matrixCellValue, rowById],
+    [directSave, displayPendingByCell, matrixCellConfidence, matrixCellValue, rowById],
   )
   // 칸 저장 여러 번 — 같은 틱에 모두 부른다. 같은 (행, 달)은 onCommitCell 이 응답 전 저장에 이어 붙여(F-05) 초안 한 건이 된다.
   // 로컬 임시 저장("local")도 저장으로 센다(그 까닭은 onCommitCell 토스트가 말한다).
@@ -3768,7 +3769,7 @@ export default function SalesLedgerWorkbench({
       ])
       const ok = await commitCockpitCells(item.rowId, plan.commits)
       if (!ok) {
-        pushMatrixToast({ kind: "error", text: "다음 주로 옮기기가 다 저장되지 않았습니다 — 체크 큐에서 그 딜 초안을 확인하세요." })
+        pushMatrixToast({ kind: "error", text: directSave ? "다음 주로 옮기기가 다 저장되지 않았습니다 — 시트에서 그 행을 확인하세요." : "다음 주로 옮기기가 다 저장되지 않았습니다 — 체크 큐에서 그 딜 초안을 확인하세요." })
         return null
       }
       return {
@@ -3781,7 +3782,7 @@ export default function SalesLedgerWorkbench({
         sheetRow: item.sheetRow,
       }
     },
-    [businessToday, cockpitTouched, commitCockpitCells, editRowOverrideMonths, matrixCellConfidence, matrixCellValue, pushMatrixToast, rowById],
+    [businessToday, cockpitTouched, commitCockpitCells, directSave, editRowOverrideMonths, matrixCellConfidence, matrixCellValue, pushMatrixToast, rowById],
   )
   // 되돌리기 — 새로 만든 초안은 취소(기존 칸 '실행 취소'와 같은 cancelDraft 경로), 있던 초안에 합쳐졌으면 처리 전 값을 다시 쓴다.
   const cockpitUndo = useCallback(
@@ -3802,11 +3803,11 @@ export default function SalesLedgerWorkbench({
       pushMatrixToast(
         ok
           ? { kind: "info", text: "되돌렸습니다 — 그 칸은 처리 전 값으로 돌아갑니다." }
-          : { kind: "error", text: "되돌리기가 다 반영되지 않았습니다 — 체크 큐에서 그 초안 상태를 확인하세요." },
+          : { kind: "error", text: directSave ? "되돌리기가 다 저장되지 않았습니다 — 시트에서 그 칸을 확인하세요." : "되돌리기가 다 반영되지 않았습니다 — 체크 큐에서 그 초안 상태를 확인하세요." },
       )
       return ok
     },
-    [commitCockpitCells, pendingByCell, pushMatrixToast, rowById],
+    [commitCockpitCells, directSave, pendingByCell, pushMatrixToast, rowById],
   )
   // 편집기 저장 결과를 콕핏에 알린다(처리 기록 · 확인 링크) — 저장 자체는 saveDraft · saveEditedDraft 그대로.
   const [cockpitLastSave, setCockpitLastSave] = useState<CockpitLastSave | null>(null)
@@ -5278,6 +5279,7 @@ export default function SalesLedgerWorkbench({
                 onConfirm={cockpitConfirm}
                 onDefer={cockpitDefer}
                 onUndo={cockpitUndo}
+                directSave={directSave}
                 onOpenQueue={() => selectRailView("queue")}
                 onShowInLedger={(customer, month) => {
                   setQuery(customer)

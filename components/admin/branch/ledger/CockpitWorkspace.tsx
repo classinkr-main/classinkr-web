@@ -111,6 +111,8 @@ interface CockpitWorkspaceProps {
   onOpenBoard: () => void
   /** 오른쪽 체크 큐 레일이 열려 폭이 좁다 — 요약을 아래로 내린다. */
   narrow?: boolean
+  /** 바로 저장(T-D1) 켜짐 — 칸 · 편집기 저장이 체크 큐를 거치지 않고 시트 '2. 매출'에 바로 쓴다. 문구 · 확인 링크가 바뀐다. */
+  directSave?: boolean
 }
 
 const LOG_FILTERS: Array<{ id: CockpitLogFilter; label: string }> = [
@@ -142,17 +144,22 @@ export function CockpitVerifyLinks({
   onOpenQueue,
   sheetUrl,
   prefix,
+  direct = false,
 }: {
   onOpenQueue: () => void
   sheetUrl: string | null
   prefix?: ReactNode
+  /** 바로 저장 — 체크 큐를 거치지 않으니 큐 링크 없이 시트 링크만. */
+  direct?: boolean
 }) {
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {prefix}
-      <button type="button" onClick={onOpenQueue} className={LINK_BUTTON}>
-        체크 큐에서 보기
-      </button>
+      {direct ? null : (
+        <button type="button" onClick={onOpenQueue} className={LINK_BUTTON}>
+          체크 큐에서 보기
+        </button>
+      )}
       {sheetUrl ? (
         <a href={sheetUrl} target="_blank" rel="noopener noreferrer" className={LINK_BUTTON}>
           시트에서 확인 ↗
@@ -192,6 +199,7 @@ export function CockpitWorkspace({
   onShowInLedger,
   onOpenBoard,
   narrow = false,
+  directSave = false,
 }: CockpitWorkspaceProps) {
   const todayMonth = today.slice(0, 7)
   const [tab, setTab] = useState<CockpitTab>("week")
@@ -220,7 +228,7 @@ export function CockpitWorkspace({
               kind: "fix",
               item,
               label: "금액 고침",
-              touched: [{ month: lastSave.month, week: item.week, prevAmount: item.amount, prevConfidence: item.confidence, hadPending: lastSave.deduped }],
+              touched: [{ month: lastSave.month, week: item.week, prevAmount: item.amount, prevConfidence: item.confidence, hadPending: lastSave.deduped || directSave }],
               undoable: !lastSave.deduped,
               sheetRow: item.sheetRow,
             },
@@ -381,9 +389,10 @@ export function CockpitWorkspace({
         {savedLink?.place === "new" ? (
           <p role="status" className="mx-4 mt-3 rounded-lg border border-[#084734]/15 bg-[#F2FAF6] px-3 py-2 text-[12px] text-[#084734]">
             <CockpitVerifyLinks
+              direct={directSave}
               onOpenQueue={onOpenQueue}
               sheetUrl={revSheetRowUrl(revSheetBaseUrl, null)}
-              prefix={<span className="font-bold">새 딜을 체크 큐에 넣었습니다 —</span>}
+              prefix={<span className="font-bold">{directSave ? "새 딜을 시트에 저장했습니다 —" : "새 딜을 체크 큐에 넣었습니다 —"}</span>}
             />
           </p>
         ) : null}
@@ -468,7 +477,7 @@ export function CockpitWorkspace({
                         </span>
                       </span>
                       <span className="rounded-full bg-[#F0F0EC] px-2 py-0.5 text-[11.5px] font-bold text-[#31302E]">체크 대기</span>
-                      <CockpitVerifyLinks onOpenQueue={onOpenQueue} sheetUrl={revSheetRowUrl(revSheetBaseUrl, record.sheetRow)} />
+                      <CockpitVerifyLinks direct={directSave} onOpenQueue={onOpenQueue} sheetUrl={revSheetRowUrl(revSheetBaseUrl, record.sheetRow)} />
                       {record.undoable ? (
                         <button
                           type="button"
@@ -499,7 +508,7 @@ export function CockpitWorkspace({
                 </ul>
                 {undoNotice ? (
                   <p role="status" className={`px-2.5 pt-1 text-[12px] ${undoNotice.ok ? "text-[#084734]" : "text-[#B43E3E]"}`}>
-                    {undoNotice.ok ? "되돌렸습니다 — 이번 주 확인 목록으로 돌아갔습니다." : "되돌리지 못했습니다 — 체크 큐에서 그 초안 상태를 확인하세요."}
+                    {undoNotice.ok ? "되돌렸습니다 — 이번 주 확인 목록으로 돌아갔습니다." : (directSave ? "되돌리지 못했습니다 — 시트에서 그 칸을 확인하세요." : "되돌리지 못했습니다 — 체크 큐에서 그 초안 상태를 확인하세요.")}
                   </p>
                 ) : null}
               </div>
@@ -566,9 +575,10 @@ export function CockpitWorkspace({
                     {saved && savedLink ? (
                       <p role="status" className="mx-2.5 mb-3 rounded-lg border border-[#084734]/15 bg-[#F2FAF6] px-3 py-2 text-[12px] text-[#084734]">
                         <CockpitVerifyLinks
+                          direct={directSave}
                           onOpenQueue={onOpenQueue}
                           sheetUrl={revSheetRowUrl(revSheetBaseUrl, savedLink.sheetRow)}
-                          prefix={<span className="font-bold">체크 큐에 넣었습니다 —</span>}
+                          prefix={<span className="font-bold">{directSave ? "시트에 저장했습니다 —" : "체크 큐에 넣었습니다 —"}</span>}
                         />
                       </p>
                     ) : null}
@@ -640,10 +650,16 @@ export function CockpitWorkspace({
         ) : null}
 
         <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#F0F0EC] px-5 py-3 text-[12px] text-[#615D59]">
-          <span>매출시트가 우선 — 여기서 옮기거나 고친 것은 체크 큐를 거쳐 장부에 들어간다. 시트에서 확인할 수 있다.</span>
-          <button type="button" onClick={onOpenQueue} className={LINK_BUTTON}>
-            체크 큐 {openDraftCount.toLocaleString("ko-KR")}건
-          </button>
+          <span>
+            {directSave
+              ? "매출시트가 우선 — 여기서 옮기거나 고친 것은 시트 '2. 매출'에 바로 저장된다. 시트에서 확인할 수 있다."
+              : "매출시트가 우선 — 여기서 옮기거나 고친 것은 체크 큐를 거쳐 장부에 들어간다. 시트에서 확인할 수 있다."}
+          </span>
+          {!directSave || openDraftCount > 0 ? (
+            <button type="button" onClick={onOpenQueue} className={LINK_BUTTON}>
+              체크 큐 {openDraftCount.toLocaleString("ko-KR")}건
+            </button>
+          ) : null}
         </div>
       </section>
 
