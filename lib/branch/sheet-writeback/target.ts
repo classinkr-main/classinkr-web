@@ -72,6 +72,11 @@ export interface PlanWeekWritesInput {
    * 칸이 4개인 달은 마지막 칸으로 자른다.
    */
   draftWeek?: number | null
+  /**
+   * 바로 저장의 칸 비우기(metadata.clear, 금액 0 — 화면 Delete): "month" 면 그 달 값 있는 칸 전부, 주차 번호(0-based)면 그 칸만
+   * 비운다(값 없음 + 검정). 금액이 0 일 때만 본다. 비울 칸이 없으면 쓸 것 없음.
+   */
+  clear?: "month" | number | null
 }
 
 export type PlanWeekWritesResult =
@@ -192,7 +197,12 @@ export function planWeekWrites(input: PlanWeekWritesInput): PlanWeekWritesResult
     return { ok: false, refusal: "confirm_in_sheet" }
   }
 
-  if (input.draftWeekly) {
+  if (input.clear != null && input.draftAmount === 0 && !input.draftWeekly) {
+    const targets = input.clear === "month"
+      ? baselineWeeks.flatMap((week, index) => (week.value > 0 ? [index] : []))
+      : baselineWeeks[Math.min(input.clear, weekCount - 1)]?.value > 0 ? [Math.min(input.clear, weekCount - 1)] : []
+    for (const index of targets) writes.push({ weekIndex: index, value: null, color: "k", clear: true })
+  } else if (input.draftWeekly) {
     // 주차 단위 초안. 칸이 4개인 달에 w5 값이 오면 마지막 칸으로 합친다.
     const weekly = input.draftWeekly
     if (weekly.some((value) => !isWeekAmount(value))) return { ok: false, refusal: "amount_invalid" }

@@ -252,6 +252,16 @@ describe("양방향 싱크(valueLivesInSheet, P1-8) — 값은 시트 칸에만,
     expect(result.overrides.get("line-1")).toEqual(new Set(["2026-11"]))
   })
 
+  it("바로 저장(metadata.saveMode direct) 항목·적용 초안은 쓰기 모드와 상관없이 얹지 않는다", () => {
+    const direct = overlay({
+      sheetRows: [stale],
+      ledgerEntries: [entry({ metadata: { confidence: "expected", week: "month", saveMode: "direct" } })],
+      drafts: [draft({ id: "d-direct", metadata: { confidence: "expected", week: "w2", saveMode: "direct" } })],
+    })
+    expect(direct.appliedRows).toEqual([])
+    expect(monthSum(direct.rows, "2026-11")).toBe(30_000)
+  })
+
   it("서버 합치기(mergeLedgerIntoDeals)도 같은 규칙", () => {
     const deal = {
       id: "line-1", sheet_row: 12, customer_name: "예시학원1", branch_contact: null, team: "BD", manager: "예시A",

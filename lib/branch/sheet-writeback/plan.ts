@@ -54,6 +54,9 @@ export interface DraftForWrite {
   amount: number
   currency: string
   customer: string
+  /** 새 행(P2-1)이 시트 Manager·Team 칸에 쓰는 값 — 기존 행 쓰기는 보지 않는다. */
+  manager?: string
+  team?: string
   sourceSnapshot: Record<string, unknown>
   metadata: Record<string, unknown>
   /** 같은 (행 ID, 달) 초안이 한 배치에 둘 이상일 때 늦게 고친 것만 쓴다. 없으면 배열 순서(뒤가 늦음). */
@@ -138,14 +141,14 @@ function sameWeeks(
   return a.every((week, index) => week.value === b[index].value && (week.value === 0 || week.color === b[index].color))
 }
 
-function draftWeekly(metadata: Record<string, unknown>): number[] | null {
+export function draftWeekly(metadata: Record<string, unknown>): number[] | null {
   const weekly = metadata.weekly
   if (!Array.isArray(weekly) || weekly.length !== 5) return null
   if (!weekly.every((value) => typeof value === "number" && Number.isFinite(value))) return null
   return weekly.some((value) => value > 0) ? (weekly as number[]) : null
 }
 
-function draftWeeklyConfidence(metadata: Record<string, unknown>): Array<DraftConfidenceLike | null> | null {
+export function draftWeeklyConfidence(metadata: Record<string, unknown>): Array<DraftConfidenceLike | null> | null {
   const raw = metadata.weeklyConfidence
   if (!Array.isArray(raw) || raw.length !== 5) return null
   const states = raw.map((value) => (value == null ? null : parseDraftConfidence(value)))
@@ -154,19 +157,26 @@ function draftWeeklyConfidence(metadata: Record<string, unknown>): Array<DraftCo
 }
 
 /** metadata.weeklyConfidenceTouched — 주차별로 확도를 직접 골랐는지(5칸 불리언). 모양이 틀리면 null(주차 표시 없음). */
-function draftWeeklyConfidenceTouched(metadata: Record<string, unknown>): boolean[] | null {
+export function draftWeeklyConfidenceTouched(metadata: Record<string, unknown>): boolean[] | null {
   const raw = metadata.weeklyConfidenceTouched
   if (!Array.isArray(raw) || raw.length !== 5 || !raw.every((value) => typeof value === "boolean")) return null
   return raw as boolean[]
 }
 
 /** metadata.week 의 주차 토큰("w1".."w5") → 0-based. "month"·없음·그 밖은 null(월 칸 수정). */
-function draftWeekToken(metadata: Record<string, unknown>): number | null {
+export function draftWeekToken(metadata: Record<string, unknown>): number | null {
   const match = typeof metadata.week === "string" ? /^w([1-5])$/.exec(metadata.week.trim()) : null
   return match ? Number(match[1]) - 1 : null
 }
 
-function draftFirstPayment(draft: DraftForWrite): string | null {
+/** 바로 저장의 칸 비우기 표지(metadata.clear — "month" 또는 "w1".."w5") → target.ts clear. 그 밖은 null. */
+export function draftClear(metadata: Record<string, unknown>): "month" | number | null {
+  if (metadata.clear === "month") return "month"
+  const match = typeof metadata.clear === "string" ? /^w([1-5])$/.exec(metadata.clear.trim()) : null
+  return match ? Number(match[1]) - 1 : null
+}
+
+export function draftFirstPayment(draft: DraftForWrite): string | null {
   const candidates = [
     (draft.sourceSnapshot.row as Record<string, unknown> | undefined)?.firstPayment,
     draft.sourceSnapshot.firstPayment,
@@ -299,6 +309,7 @@ function evaluateEditDraft(
     firstPayment: draftFirstPayment(draft),
     today,
     draftWeek: draftWeekToken(draft.metadata),
+    clear: draftClear(draft.metadata),
   }
 
   // baseline 에 그 달 값이 없었으면(weeks []) 칸 수는 live 로 정하고 값은 전부 0 이었던 것으로 본다.

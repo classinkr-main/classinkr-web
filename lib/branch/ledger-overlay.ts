@@ -314,6 +314,13 @@ export function isSheetWrittenCorrection(
   return row.draftKind === "edit-row" && Boolean(row.draftId) && sheetWrites[row.draftId as string]?.status === "written"
 }
 
+/** 바로 저장 표지(metadata.saveMode === "direct") — components/admin/branch/ledger/direct-save.ts DIRECT_SAVE_MODE 와 같은 글자. */
+export const DIRECT_SAVE_MODE = "direct"
+
+export function isDirectSaved(metadata: Record<string, unknown> | null | undefined): boolean {
+  return metadata?.saveMode === DIRECT_SAVE_MODE
+}
+
 /** 적용 초안 오버레이에서 미러가 이미 읽은 시트 쓰기 초안을 뺀다(draftId 없는 행은 그대로). */
 export function excludeSheetAbsorbedRows<T extends { draftId?: string }>(rows: T[], absorbed: ReadonlySet<string>): T[] {
   if (absorbed.size === 0) return rows
@@ -523,6 +530,9 @@ function planLedgerOverlay(sheetRows: LedgerRevenueRow[], sources: LedgerOverlay
     : [...entryCandidates, ...fallbackCandidates.filter((candidate) => !candidate.row.draftId || !entryDraftIds.has(candidate.row.draftId))]
   ).filter((candidate) => !candidate.row.draftId || !absorbedDraftIds.has(candidate.row.draftId))
     .filter((candidate) => !sources.valueLivesInSheet || isSheetWrittenCorrection(candidate.row, sources.sheetWrites ?? {}))
+    // 바로 저장(metadata.saveMode "direct") 초안·항목은 값이 이미 시트 칸에 있다 — 쓰기 모드와 상관없이 얹지 않는다(화면은 받은
+    // 미러 행으로 바꿔 끼운다). 감사 기록일 뿐이다.
+    .filter((candidate) => !isDirectSaved(candidate.row.draftMetadata))
   const candidateByRowId = new Map(appliedCandidates.map((candidate) => [candidate.row.id, candidate]))
 
   // 반영값·초안이 만들 때 본 시트 Row ID(시트 쓰기 baseline) — 원본 행을 찾는 1순위 키. 초안 → 항목 순(항목이 이긴다).

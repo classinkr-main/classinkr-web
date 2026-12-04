@@ -39,6 +39,8 @@ export const SHEET_WRITE_CODES = [
   "confirmed_cell",
   "confirm_in_sheet",
   "not_own_row",
+  "attribute_invalid",
+  "attribute_not_writable",
 ] as const
 
 export type SheetWriteCode = (typeof SHEET_WRITE_CODES)[number]
@@ -94,6 +96,10 @@ export const SHEET_WRITE_MESSAGES: Record<SheetWriteCode, string> = {
   confirm_in_sheet: "확정은 시트에서 ✓ 로만 표시합니다 — 앱에서는 고확도(파랑)·예정(검정)만 고를 수 있습니다",
   // 매니저는 자기 행(시트 Manager 칸)만 고친다(T-D2). 관리자(ADMIN·SUPER_ADMIN)는 전체.
   not_own_row: "본인 담당 행만 고칠 수 있습니다 — 담당 매니저나 관리자에게 요청해 주세요",
+  // 속성 칸(드롭다운) 값이 시트의 데이터 확인 목록에 없다(P2-2).
+  attribute_invalid: "시트 드롭다운에 없는 값입니다 — 목록에 있는 값을 골라 주세요",
+  // 앱이 고칠 수 없는 칸(Account·Manager·Team·Status·Sum) 또는 시트 머리에서 그 속성 칸을 찾지 못했다.
+  attribute_not_writable: "이 칸은 앱에서 고칠 수 없습니다 — 시트에서 직접 고쳐 주세요",
 }
 
 /**

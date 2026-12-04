@@ -10,12 +10,14 @@ const createBranchSalesLedgerDraft = vi.fn()
 const applyLedgerDraftsWithSheetWrite = vi.fn()
 const resolvePersonalBranchManager = vi.fn()
 const getBranchRevDeal = vi.fn()
+const updateBranchSalesLedgerDraft = vi.fn()
 
 vi.mock("@/lib/admin-auth", () => ({ CRM_STAFF_ADMIN_API_ROLES: ["ADMIN", "EDITOR"], requireVerifiedAdminContext }))
 vi.mock("@/lib/admin/personal-branch", () => ({ resolvePersonalBranchManager }))
 vi.mock("@/lib/repositories/branch-deals", () => ({ getBranchRevDeal }))
 vi.mock("@/lib/repositories/branch-sales-ledger-drafts", () => ({
   createBranchSalesLedgerDraft,
+  updateBranchSalesLedgerDraft,
   isBranchSalesLedgerDraftsNotReadyError: () => false,
 }))
 vi.mock("@/lib/branch/sheet-writeback/apply-service", () => ({ applyLedgerDraftsWithSheetWrite }))
@@ -64,6 +66,7 @@ beforeEach(() => {
   createBranchSalesLedgerDraft.mockImplementation(async (input: Record<string, unknown>) => ({ draft: { ...DRAFT, status: input.status ?? "draft" }, dedupedRecent: false }))
   resolvePersonalBranchManager.mockResolvedValue("Han")
   getBranchRevDeal.mockResolvedValue({ id: "deal-1", manager: "Han" })
+  updateBranchSalesLedgerDraft.mockImplementation(async (id: string, input: Record<string, unknown>) => ({ outcome: "updated", draft: { ...DRAFT, id, ...input } }))
 })
 
 afterEach(() => {
@@ -140,9 +143,58 @@ describe("켜짐 — 만들기·자가 체크·반영 한 번", () => {
     expect(createBranchSalesLedgerDraft).not.toHaveBeenCalled()
   })
 
-  it("본문 오류는 400(초안 POST 와 같은 파서)", async () => {
+  it("본문 오류는 400(초안 POST 와 같은 파서) — 금액 0 은 비우기·속성 칸만", async () => {
     writeOn()
     const { response } = await post(body({ amount: 0 }))
     expect(response.status).toBe(400)
+  })
+
+  it("만드는 초안에 바로 저장 표지(saveMode direct)를 싣는다", async () => {
+    writeOn()
+    applyLedgerDraftsWithSheetWrite.mockResolvedValue({ mode: "on", results: [{ id: "draft-1", ok: true, status: 200, sheet: { code: "written", message: "" } }] })
+    await post(body())
+    expect(createBranchSalesLedgerDraft.mock.calls[0][0].metadata).toMatchObject({ saveMode: "direct", week: "w2" })
+  })
+
+  it("칸 비우기(금액 0 + metadata.clear)는 받는다 — 감사 전용이라 draft 상태로 만든다", async () => {
+    writeOn()
+    applyLedgerDraftsWithSheetWrite.mockResolvedValue({ mode: "on", results: [{ id: "draft-1", ok: true, status: 200, sheet: { code: "written", message: "" } }] })
+    const { response } = await post(body({ amount: 0, metadata: { week: "w2", clear: "w2", saveMode: "direct" } }))
+    expect(response.status).toBe(200)
+    expect(createBranchSalesLedgerDraft).toHaveBeenCalledWith(expect.objectContaining({ amount: 0, status: "draft" }), "Tester")
+  })
+
+  it("속성 칸(attribute-edit)은 금액 0 이어도 받고 draft 상태로 만든다", async () => {
+    writeOn()
+    applyLedgerDraftsWithSheetWrite.mockResolvedValue({ mode: "on", results: [{ id: "draft-1", ok: true, status: 200, sheet: { code: "written", message: "" } }] })
+    const { response } = await post(body({
+      amount: 0,
+      sourceSnapshot: { attributesBefore: { importance: "" } },
+      metadata: { operation: "attribute-edit", attributes: { remark: "메모" }, saveMode: "direct" },
+    }))
+    expect(response.status).toBe(200)
+    expect(createBranchSalesLedgerDraft).toHaveBeenCalledWith(expect.objectContaining({ status: "draft", amount: 0 }), "Tester")
+  })
+
+  it("거절된 바로 저장은 큐에 남기지 않는다 — 초안을 cancelled 로 닫는다 · 남의 행 not_own_row 는 403", async () => {
+    writeOn()
+    applyLedgerDraftsWithSheetWrite.mockResolvedValue({
+      mode: "on",
+      results: [{ id: "draft-1", ok: false, status: 409, error: SHEET_WRITE_MESSAGES.not_own_row, sheet: { code: "not_own_row", message: SHEET_WRITE_MESSAGES.not_own_row } }],
+    })
+    const { response, json } = await post(body())
+    expect(updateBranchSalesLedgerDraft).toHaveBeenCalledWith("draft-1", { status: "cancelled" }, "Tester")
+    expect(response.status).toBe(403)
+    expect(json).toMatchObject({ ok: false, status: 403, error: SHEET_WRITE_MESSAGES.not_own_row, draft: { status: "cancelled" } })
+  })
+
+  it("꺼짐: 큐로 가는 초안은 바로 저장 표지를 떼고, 비우기·속성 칸은 초안 없이 queued", async () => {
+    vi.stubEnv("BRANCH_REV_SHEET_WRITE_ENABLED", "")
+    await post(body({ metadata: { week: "w2", saveMode: "direct" } }))
+    expect(createBranchSalesLedgerDraft.mock.calls[0][0].metadata).toEqual({ week: "w2" })
+    createBranchSalesLedgerDraft.mockClear()
+    const { json } = await post(body({ amount: 0, metadata: { clear: "month", saveMode: "direct" } }))
+    expect(json).toMatchObject({ ok: false, queued: true, sheet: { code: "disabled" } })
+    expect(createBranchSalesLedgerDraft).not.toHaveBeenCalled()
   })
 })

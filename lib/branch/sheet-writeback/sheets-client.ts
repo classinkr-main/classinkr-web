@@ -13,7 +13,7 @@ import "server-only"
 import type { sheets_v4 } from "googleapis"
 
 import { envSheetId, toFormattedCell, type FormattedCell } from "@/lib/branch/google-sheets"
-import { isBranchSheetTabMissingError, resolveBranchTab, toSheetTabMetas, type ResolvedBranchTab } from "@/lib/branch/sheet-tabs"
+import { a1Range, isBranchSheetTabMissingError, resolveBranchTab, toSheetTabMetas, type ResolvedBranchTab } from "@/lib/branch/sheet-tabs"
 import { sheets } from "@/lib/google"
 
 import { REV_WRITE_TARGET, REV_WRITE_TIMEOUT_MS, revWriteReadRange } from "./config"
@@ -21,6 +21,8 @@ import type { RevLayout } from "./layout"
 import type { LiveCell, LiveGrid } from "./plan"
 import { assertRequestsAllowed, type RequestAllowOptions } from "./requests"
 import { assertRowIdFillRequestsAllowed, type RowIdFillContext } from "./row-id-fill"
+import { assertAttributeRequestsAllowed } from "./attributes"
+import { assertNewRowRequestsAllowed, type NewRowContext } from "./new-row"
 
 // 배경색(effectiveFormat.backgroundColor)도 읽는다 — 쓴 행을 미러에 넣을 때 동기화 파서(parsers/rev.ts)가 빨강 배경(옛 표기)도
 // 확정으로 보므로 같은 재료가 있어야 확도가 같다.
@@ -171,6 +173,73 @@ async function sendCheckedBatch(
   )
   if (!response.data.updatedSpreadsheet) throw new Error("readback_missing")
   return toLiveGrid(response.data.updatedSpreadsheet)
+}
+
+/**
+ * 새 고객 행 끼우기(new-row.ts, P2-1) 전용 쓰기 — 대상·허용 목록(insertDimension 한 줄 · 그 행의 글자·주차 칸 · 기준 행 수식
+ * PASTE_FORMULA)을 다시 검사한 뒤 한 번 보낸다(원자적 — 전부 아니면 전무).
+ */
+export async function insertRowAndReadBack(
+  spreadsheetId: string,
+  requests: unknown[],
+  ctx: NewRowContext,
+  signal?: AbortSignal,
+  opts: { tabTitle?: string } = {},
+): Promise<LiveGrid> {
+  assertWriteTarget(spreadsheetId)
+  if (ctx.sheetId !== REV_WRITE_TARGET.sheetId) notAllowed()
+  assertNewRowRequestsAllowed(requests, ctx)
+  return sendCheckedBatch(spreadsheetId, requests, opts.tabTitle, signal)
+}
+
+/** 기존 행 속성 칸 쓰기(attributes.ts, P2-2) 전용 — 그 행 하나의 고칠 수 있는 속성 열만, 글자 값만. */
+export async function writeAttributesAndReadBack(
+  spreadsheetId: string,
+  requests: unknown[],
+  ctx: { sheetId: number; rowIndex: number; writableCols: ReadonlySet<number> },
+  signal?: AbortSignal,
+  opts: { tabTitle?: string } = {},
+): Promise<LiveGrid> {
+  assertWriteTarget(spreadsheetId)
+  if (ctx.sheetId !== REV_WRITE_TARGET.sheetId) notAllowed()
+  assertAttributeRequestsAllowed(requests, ctx)
+  return sendCheckedBatch(spreadsheetId, requests, opts.tabTitle, signal)
+}
+
+/**
+ * 한 행의 데이터 확인(드롭다운) 목록 — 열 → 허용 값. ONE_OF_LIST 만 푼다(ONE_OF_RANGE 등은 모른다 → 그 열은 빠진다 = 자유 글자).
+ * 읽기 전용(쓰기 아님). 실패하면 null(목록을 못 읽음 — 호출부가 자유 글자로 쓰고 표시한다).
+ */
+export async function readRowDropdowns(
+  spreadsheetId: string,
+  tabTitle: string,
+  rowIndex: number,
+  signal?: AbortSignal,
+): Promise<Map<number, string[]> | null> {
+  try {
+    const row1 = rowIndex + 1
+    const response = await sheets.spreadsheets.get(
+      {
+        spreadsheetId,
+        ranges: [a1Range(tabTitle, `A${row1}:M${row1}`)],
+        includeGridData: true,
+        fields: "sheets(data(rowData(values(dataValidation(condition(type,values(userEnteredValue))))))",
+      },
+      callOptions(signal),
+    )
+    const values = response.data.sheets?.[0]?.data?.[0]?.rowData?.[0]?.values ?? []
+    const lists = new Map<number, string[]>()
+    values.forEach((cell, col) => {
+      const condition = cell?.dataValidation?.condition
+      if (condition?.type !== "ONE_OF_LIST") return
+      const items = (condition.values ?? []).map((value) => String(value.userEnteredValue ?? "").trim()).filter(Boolean)
+      if (items.length > 0) lists.set(col, items)
+    })
+    return lists
+  } catch (e) {
+    console.warn("[branch/sheet-writeback/sheets-client] 드롭다운 목록 읽기 실패 — 자유 글자로 본다", e)
+    return null
+  }
 }
 
 /**
