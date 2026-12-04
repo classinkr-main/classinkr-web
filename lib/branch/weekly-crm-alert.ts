@@ -73,15 +73,19 @@ export function revenueCheck(month: string, report: ReconcileReport, frozen: boo
   return check
 }
 
+// 주간 알림은 2026년 12월 장부부터 시작한다. 첫 주에 걸친 11월은 제외한다.
+const FIRST_REPORT_MONTH = "2026-12"
+
 export function weeklyMonths(now: Date) {
   const start = new Date(now.getTime() - 6 * 86_400_000)
-  return [...new Set([getBusinessDateParts(start).month, getBusinessDateParts(now).month])]
+  return [...new Set([getBusinessDateParts(start).month, getBusinessDateParts(now).month])].filter(month => month >= FIRST_REPORT_MONTH)
 }
 
 export async function readWeeklyChecks(now: Date): Promise<WeeklyCheck[]> {
   const today = getBusinessDateParts(now).date
   const fy = fiscalYearOfYm(today)
   const months = weeklyMonths(now)
+  if (!months.length) return []
   const lock = currentRevSheetLock(now)
   const unavailable = (label: string): WeeklyCheck => ({ label, counts: {}, unavailable: true })
   const revenue = async (): Promise<WeeklyCheck[]> => {
