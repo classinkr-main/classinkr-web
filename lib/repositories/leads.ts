@@ -662,7 +662,20 @@ export interface CompassContactSyncLeadRow {
   assigned_to: string | null;
 }
 
-export async function getLeadsForCompassContactSync(): Promise<CompassContactSyncLeadRow[]> {
+export async function getLeadsForCompassContactSync(since?: string): Promise<CompassContactSyncLeadRow[]> {
+  if (since) {
+    const client = createSupabaseAdminClient();
+    const start = new Date(since).toISOString();
+    const result = await fetchSupabasePages<CompassContactSyncLeadRow>({
+      maxRows: LEAD_MAX_ROWS,
+      fetchPage: (from, to) => client.from("leads")
+        .select("id, phone, status, created_at, last_inflow_at, assigned_to", from === 0 ? { count: "exact" } : undefined)
+        .in("status", ["new", "contacted"]).or(`created_at.gte.${start},last_inflow_at.gte.${start}`)
+        .order("id").range(from, to),
+    });
+    if (result.error || result.truncated) throw new Error("월간 연락 반영 대상 조회 미완료");
+    return result.data;
+  }
   if (!USE_SUPABASE) return [];
 
   // created_at·last_inflow_at — 판정이 "이 문의보다 오래된 Compass 상태"를 거르는 기준(lib/compass/lead-contact-sync leadInflowAtMs).
