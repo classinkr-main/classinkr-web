@@ -128,7 +128,7 @@ const ADMIN_AI_NAV_ITEM: AdminNavItem = { href: ADMIN_AI_HREF, label: "AI 올인
 // 주문·매출(견적·문서·하드웨어 재고·KR Team·매출 장부) · 마케팅·분석 · 고객 지원(CS 콘솔) · 시스템.
 // CS 콘솔은 운영자 요청으로 콘텐츠 바로 밑이다 — 그래서 마케팅·분석 블록 뒤의 고객 지원 범주로 선언한다.
 // 상시는 DEFAULT_PRIMARY_HREFS(admin-nav-access.ts, 개수는 그 상수 위 주석이 정본)이고 소제목 없이 범주
-// 사이 간격만 두고 그린다. 나머지는 범주마다 따로 접힌다(주문·매출 · 마케팅·분석 · 시스템).
+// 사이 간격만 두고 그린다. 구분선 아래에서 전체 사이드바는 탭을 나열하고, 간소 사이드바는 범주별로 접는다.
 // 근거·시안: docs/active/admin-sidebar-reorder-fold-plan-2026-11-09.md.
 // **이 배열의 선언 순서를 바꾸면 상시 목록 순서와 접힘 묶음이 함께 흔들린다** — 상시 업무 메뉴 네 개 뒤에 나머지를 배치한다.
 export const ADMIN_NAV: AdminNavItem[] = [

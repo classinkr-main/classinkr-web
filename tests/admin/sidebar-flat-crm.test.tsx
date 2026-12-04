@@ -104,23 +104,31 @@ describe("사이드바 CRM 평탄화", () => {
     expect(hrefs).toContain("/admin/hardware")
   })
 
-  it("접힘 묶음이 범주마다 항목 수와 함께 토글로 렌더된다(2026-11-09 D안)", () => {
-    // 운영 상태는 기본 숨김이다. 시스템 묶음에는 설정, 요청, 개발 도구가 표시된다.
-    const html = render("/admin/crm")
-    expect(foldCount(html, "주문·매출")).toBe(1)
-    expect(foldCount(html, "마케팅·분석")).toBe(3)
-    expect(foldCount(html, "시스템")).toBe(3)
-    expect(html).not.toContain(">기타<")
+  it.each([
+    { role: "SUPER_ADMIN" },
+    { role: "ADMIN", navPreset: "super" },
+  ])("전체 사이드바는 구분선 아래 탭을 범주 제목 없이 기존 순서로 표시한다 ($role)", (options) => {
+    const html = render("/admin/crm", options)
+    const aside = html.slice(html.indexOf("<aside"))
+    const lowerNav = aside.split('class="mt-5 border-t border-[#f0f0ec]')[1]
+    expect(lowerNav).toBeDefined()
+    expect(navHrefs(lowerNav)).toEqual([
+      "/admin/branch",
+      "/admin/campaigns/manage",
+      "/admin/analytics",
+      "/admin/lead-magnets",
+      "/admin/settings",
+      "/admin/requests",
+      "/admin/dev",
+    ])
+    for (const label of ["주문·매출", "마케팅·분석", "시스템"]) {
+      expect(lowerNav).not.toContain(`>${label}<`)
+    }
     expect(hiddenCount(html)).toBe(1)
-    // 처음에는 전부 접혀 있다 — 접힌 탭 링크는 그리지 않는다.
-    expect(foldExpanded(html, "주문·매출")).toBe(false)
-    expect(navHrefs(html)).not.toContain("/admin/branch")
   })
 
-  it("지금 화면이 든 접힘 묶음만 열린다", () => {
+  it("구분선 아래 탭에서도 현재 경로와 모바일 헤더가 일치한다", () => {
     const html = render("/admin/branch")
-    expect(foldExpanded(html, "주문·매출")).toBe(true)
-    expect(foldExpanded(html, "마케팅·분석")).toBe(false)
     expect(activeNavHrefs(html)).toEqual(["/admin/branch"])
     expect(mobileHeader(html)).toContain("KR Team")
   })
@@ -208,7 +216,7 @@ describe("사이드바 CRM 평탄화", () => {
   })
 
   it("사람별 오버라이드가 상시 목록에서 항목을 내린다", () => {
-    // 전면 공개 이후 오버라이드는 차단이 아니라 자리 이동이다 — 상시에서 빠지고 제 범주 접힘 묶음으로 간다.
+    // 전체 사이드바에서 접힘으로 지정한 탭은 구분선 아래에 그대로 표시된다.
     const html = render("/admin/calendar", {
       role: "ADMIN",
       navPreset: "super",
@@ -217,8 +225,10 @@ describe("사이드바 CRM 평탄화", () => {
 
     // 모바일 하단 바로가기(MOBILE_PRIMARY_NAV)는 고정 목록이라 견적이 남는다 —
     // 여기서 확인하는 것은 사이드바 상시/접힘 배치가 오버라이드를 반영하는지다.
-    // 주문·매출 묶음은 KR Team과 내려온 견적이다.
-    expect(foldCount(html, "주문·매출")).toBe(2)
+    const aside = html.slice(html.indexOf("<aside"))
+    const [primaryNav, lowerNav] = aside.split('class="mt-5 border-t border-[#f0f0ec]')
+    expect(navHrefs(primaryNav)).not.toContain("/admin/quotes")
+    expect(navHrefs(lowerNav).slice(0, 2)).toEqual(["/admin/quotes", "/admin/branch"])
   })
 
   describe("개인 숨김", () => {
@@ -338,8 +348,11 @@ describe("간소 사이드바", () => {
       expect(html, label).not.toContain(label)
     }
     expect(foldCount(html, "시스템")).toBe(2)
+    expect(foldExpanded(html, "시스템")).toBe(false)
     expect(hiddenCount(html)).toBeNull()
-    expect(navHrefs(render("/admin/requests", SIMPLE))).toContain("/admin/requests")
+    const requestsHtml = render("/admin/requests", SIMPLE)
+    expect(foldExpanded(requestsHtml, "시스템")).toBe(true)
+    expect(navHrefs(requestsHtml)).toContain("/admin/requests")
     // 빠른 이동(⌘K)·로그아웃은 남는다 — 팔레트 목록은 따로 걸러진다(command-palette.test.ts).
     expect(html).toContain("빠른 이동·검색")
     expect(html).toContain("로그아웃")

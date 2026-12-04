@@ -39,6 +39,7 @@ import {
   ADMIN_NAV_CATEGORY_META,
   normalizeAdminRole,
   type AdminNavCategory,
+  type AdminNavItem,
   type AdminRole,
 } from "./admin-nav"
 import { resolveCrmRouteLabel } from "./crm-route-labels"
@@ -848,9 +849,8 @@ function AdminSidebarContent({ role, name, email, navPreset, navOverrides, onNav
   // 상시 목록 — 소제목 없이 범주 묶음 사이에 간격만 둔다(2026-11-09 D안). 묶음은 선언 순서를 지키는
   // 분할이라 항목 순서는 평면 목록과 같다. 모바일 드로어와 데스크톱이 같은 묶음을 쓰고 항목 마크업만 다르다.
   //
-  // 접힘 묶음 — 범주마다 따로 접는다(2026-11-09 D안, 그 전에는 "기타" 하나). 범주 이름이 곧 토글 라벨이라
-  // 펼치기 전에도 안에 무엇이 있는지 보인다. 현재 화면이 든 묶음은 저장된 펼침과 무관하게 열린다.
-  // 아이콘 레일에서는 묶음 대신 "접힌 탭" 버튼 하나만 둔다(누르면 사이드바를 펼치고 묶음을 연다).
+  // 전체 사이드바의 구분선 아래에는 탭을 순서대로 나열한다. 간소 사이드바는 기존 범주 토글을 쓴다.
+  // 아이콘 레일에서는 "접힌 탭" 버튼으로 사이드바를 펼친다.
   const renderFoldedGroups = (variant: "mobile" | "desktop") => {
     if (navAccess.folded.length === 0) return null
 
@@ -862,7 +862,7 @@ function AdminSidebarContent({ role, name, email, navPreset, navOverrides, onNav
         <div className="mt-5 border-t border-[#f0f0ec] pt-4">
           <button
             type="button"
-            onClick={() => expandFoldsFromRail(navAccess.folded.map((group) => group.category))}
+            onClick={fullNav ? toggle : () => expandFoldsFromRail(navAccess.folded.map((group) => group.category))}
             title={`접힌 탭 ${foldedCount}`}
             aria-label={`접힌 탭 ${foldedCount}개 펼치기`}
             className="flex w-full items-center justify-center rounded-lg px-2 py-2 text-[#1a1a1a]/45 transition-colors hover:bg-[#f5f5f2] hover:text-[#111110]"
@@ -873,9 +873,54 @@ function AdminSidebarContent({ role, name, email, navPreset, navOverrides, onNav
       )
     }
 
+    const renderItem = (item: AdminNavItem) => {
+      const isActive = isNavActive(item.href)
+      const isWip = item.maturity === "wip"
+
+      return (
+        <Link
+          aria-current={isActive ? "page" : undefined}
+          key={`${variant}-${item.href}`}
+          href={item.href}
+          onFocus={() => warmAdminTab(item.href)}
+          onMouseEnter={() => scheduleWarmAdminTab(item.href)}
+          onMouseLeave={cancelWarmAdminTab}
+          onPointerDown={() => warmAdminTab(item.href)}
+          onTouchStart={() => warmAdminTab(item.href)}
+          onClick={() => {
+            warmAdminTab(item.href, "click")
+            if (mobile) setMobileMenuOpen(false)
+          }}
+          className={`group flex items-center font-medium transition-colors ${
+            mobile ? "min-h-11 gap-3 rounded-md px-3 text-[14px]" : "gap-2.5 rounded-lg px-3 py-2 text-[13px]"
+          } ${
+            isActive
+              ? "bg-[#ECFDF5] text-[#084734]"
+              : isWip
+                ? mobile
+                  ? "text-[#1a1a1a]/40 hover:bg-[#f5f5f2] hover:text-[#1a1a1a]/65"
+                  : "text-[#1a1a1a]/35 hover:bg-[#f5f5f2] hover:text-[#1a1a1a]/60"
+                : mobile
+                  ? "text-[#1a1a1a]/65 hover:bg-[#f5f5f2] hover:text-[#111110]"
+                  : "text-[#1a1a1a]/60 hover:bg-[#f5f5f2] hover:text-[#111110]"
+          }`}
+        >
+          <span className={isActive ? "text-[#084734]" : mobile ? "text-[#1a1a1a]/40" : "text-[#1a1a1a]/30"}>
+            <item.icon className="h-4 w-4" />
+          </span>
+          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+          {isWip && !isActive && (
+            <span className="rounded bg-[#f0f0ec] px-1.5 py-0.5 text-[10px] font-normal text-[#1a1a1a]/40">
+              다듬는 중
+            </span>
+          )}
+        </Link>
+      )
+    }
+
     return (
       <div className={`mt-5 border-t border-[#f0f0ec] pt-4 ${mobile ? "space-y-1" : "space-y-0.5"}`}>
-        {navAccess.folded.map(({ category, items }) => {
+        {fullNav ? navAccess.folded.flatMap(({ items }) => items.map(renderItem)) : navAccess.folded.map(({ category, items }) => {
           const expanded = isFoldExpanded(category)
 
           return (
@@ -897,50 +942,7 @@ function AdminSidebarContent({ role, name, email, navPreset, navOverrides, onNav
 
               {expanded && (
                 <div className={`mb-1.5 mt-0.5 ${mobile ? "space-y-1" : "space-y-0.5"}`}>
-                  {items.map((item) => {
-                    const isActive = isNavActive(item.href)
-                    const isWip = item.maturity === "wip"
-
-                    return (
-                      <Link
-                        aria-current={isActive ? "page" : undefined}
-                        key={`${variant}-${item.href}`}
-                        href={item.href}
-                        onFocus={() => warmAdminTab(item.href)}
-                        onMouseEnter={() => scheduleWarmAdminTab(item.href)}
-                        onMouseLeave={cancelWarmAdminTab}
-                        onPointerDown={() => warmAdminTab(item.href)}
-                        onTouchStart={() => warmAdminTab(item.href)}
-                        onClick={() => {
-                          warmAdminTab(item.href, "click")
-                          if (mobile) setMobileMenuOpen(false)
-                        }}
-                        className={`group flex items-center font-medium transition-colors ${
-                          mobile ? "min-h-11 gap-3 rounded-md px-3 text-[14px]" : "gap-2.5 rounded-lg px-3 py-2 text-[13px]"
-                        } ${
-                          isActive
-                            ? "bg-[#ECFDF5] text-[#084734]"
-                            : isWip
-                              ? mobile
-                                ? "text-[#1a1a1a]/40 hover:bg-[#f5f5f2] hover:text-[#1a1a1a]/65"
-                                : "text-[#1a1a1a]/35 hover:bg-[#f5f5f2] hover:text-[#1a1a1a]/60"
-                              : mobile
-                                ? "text-[#1a1a1a]/65 hover:bg-[#f5f5f2] hover:text-[#111110]"
-                                : "text-[#1a1a1a]/60 hover:bg-[#f5f5f2] hover:text-[#111110]"
-                        }`}
-                      >
-                        <span className={isActive ? "text-[#084734]" : mobile ? "text-[#1a1a1a]/40" : "text-[#1a1a1a]/30"}>
-                          <item.icon className="h-4 w-4" />
-                        </span>
-                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                        {isWip && !isActive && (
-                          <span className="rounded bg-[#f0f0ec] px-1.5 py-0.5 text-[10px] font-normal text-[#1a1a1a]/40">
-                            다듬는 중
-                          </span>
-                        )}
-                      </Link>
-                    )
-                  })}
+                  {items.map(renderItem)}
                 </div>
               )}
             </div>
