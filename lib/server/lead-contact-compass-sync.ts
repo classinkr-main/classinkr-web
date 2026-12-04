@@ -144,14 +144,14 @@ async function loadOwnerResolver(): Promise<{ resolve: (name: string) => string 
 }
 
 export async function syncLeadContactFromCompass(
-  options: { dryRun?: boolean; now?: Date; writeDeadlineAt?: number } = {}
+  options: { dryRun?: boolean; dryRunSince?: string; now?: Date; writeDeadlineAt?: number } = {}
 ): Promise<LeadContactSyncReport> {
   const dryRun = options.dryRun === true
   const writeDeadlineAt = options.writeDeadlineAt ?? Number.POSITIVE_INFINITY
 
   let leads: Awaited<ReturnType<typeof getLeadsForCompassContactSync>>
   try {
-    leads = await getLeadsForCompassContactSync()
+    leads = await getLeadsForCompassContactSync(dryRun ? options.dryRunSince : undefined)
   } catch (error) {
     return emptyReport(dryRun, "failed", messageOf(error))
   }
@@ -283,6 +283,7 @@ export async function syncLeadContactFromCompass(
  */
 export async function syncLeadContactFromCompassWithinBudget(options: {
   budgetMs: number
+  dryRunSince?: string
   dryRun?: boolean
   now?: Date
 }): Promise<LeadContactSyncReport> {
@@ -302,6 +303,7 @@ export async function syncLeadContactFromCompassWithinBudget(options: {
     return await Promise.race([
       syncLeadContactFromCompass({
         dryRun,
+        dryRunSince: options.dryRunSince,
         now: options.now,
         writeDeadlineAt: startedAt + options.budgetMs - WRITE_MARGIN_MS,
       }).catch((error: unknown) => emptyReport(dryRun, "failed", messageOf(error))),
