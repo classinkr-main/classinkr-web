@@ -190,6 +190,22 @@ const ForecastBoard = dynamic(() => import("./ledger/ForecastBoard").then((m) =>
   loading: () => <LoadingPanel label="주차 Forecast 보드를 불러오는 중" />,
 })
 import { RevAuxAnalysisSection } from "./ledger/RevAuxAnalysisSection"
+// 콕핏 · 보드 순수 함수(2026-12-04) — 이번 주 확인 고르기 · 옮기기/되돌리기 계획 · 내 기록 · 딜 달 흐름. 화면 컴포넌트는 지연 로드 그대로.
+import {
+  buildCockpitLog,
+  buildCockpitWeekTodo,
+  buildDealMonthHistory,
+  cockpitDeferTarget,
+  cockpitWeekLabel,
+  pendingWeekCell,
+  planCockpitUndo,
+  planConfirmCommit,
+  planDeferCommits,
+  type CockpitCellCommit,
+  type CockpitTouchedCell,
+  type CockpitWeekItem,
+} from "./ledger/cockpit-logic"
+import type { CockpitActionRecord, CockpitFocus, CockpitLastSave } from "./ledger/CockpitWorkspace"
 import { RevMobileList } from "./ledger/RevMobileList"
 import { RevMatrixEditBar } from "./ledger/RevMatrixEditBar"
 import { buildCustomerOptions } from "./ledger/customer-suggest"
@@ -197,14 +213,15 @@ import { type CrmCoverageResponse } from "./CrmSyncStrip"
 import MultiSelect from "./MultiSelect"
 // 입력 레일·콕핏 2-pane(~1,350줄)은 기본 화면(REV 렌즈 + 접힌 레일)에서 렌더되지 않는다 —
 // DSH/보드/큐와 동일 관례(ssr:false + LoadingPanel)로 지연 로드해 첫 로드 번들에서 청크를 뺀다.
-// 레일은 railView==="input" 열림 시, 콕핏 2-pane은 lens==="cockpit" 전환 시에만 로드된다.
+// 레일은 railView==="input" 열림 시, 콕핏(탭 세 개 + 요약)은 lens==="cockpit" 전환 시에만 로드된다.
 const InputRailSection = dynamic(() => import("./ledger/InputRailSection").then((m) => m.InputRailSection), {
   ssr: false,
   loading: () => <LoadingPanel label="빠른 입력 폼을 불러오는 중" />,
 })
-const CockpitDealList = dynamic(() => import("./ledger/CockpitDealList").then((m) => m.CockpitDealList), {
+// 콕핏(2026-12-04, Cockpit1 시안) — 이번 주 확인 · 다른 달 고치기 · 내 기록. 예전 "내 딜 목록"(CockpitDealList)을 대신한다.
+const CockpitWorkspace = dynamic(() => import("./ledger/CockpitWorkspace").then((m) => m.CockpitWorkspace), {
   ssr: false,
-  loading: () => <LoadingPanel label="내 딜 목록을 불러오는 중" />,
+  loading: () => <LoadingPanel label="콕핏을 불러오는 중" />,
 })
 const CockpitEditor = dynamic(() => import("./ledger/CockpitEditor").then((m) => m.CockpitEditor), {
   ssr: false,
@@ -239,6 +256,7 @@ import {
   isMatrixDensity,
   loadStoredMatrixConfidence,
   lookupMatrixPending,
+  matrixCellLockKind,
   MATRIX_ANNUAL_W,
   MATRIX_CUSTOMER_W,
   MATRIX_DENSITY_STORAGE_KEY,
@@ -535,11 +553,14 @@ export default function SalesLedgerWorkbench({
   initialPipeline = null,
   defaultManager = UNMAPPED_BRANCH_MEMBER,
   initialBusinessDate,
+  revSheetBaseUrl = null,
 }: {
   defaultManager?: string
   initialPipeline?: LedgerPipelinePrefetch | null
   /** 서버가 정한 오늘(KST 'YYYY-MM-DD') — 첫 렌더의 이번 달 · 회계연도를 서버와 같게 연다(F-45). 없으면 브라우저 시계. */
   initialBusinessDate?: string
+  /** 매출시트 '2. 매출' 탭 URL(서버가 env 로 만든다, lib/branch/rev-sheet-link). 없으면 콕핏 · 보드의 시트 링크를 숨긴다. */
+  revSheetBaseUrl?: string | null
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -552,6 +573,8 @@ export default function SalesLedgerWorkbench({
   const [selectedMonth, setSelectedMonth] = useState(() => businessToday.slice(0, 7))
   // 첫 렌더부터 딥링크 렌즈(?lens=rev 등)로 — 기본 장부 화면이 한 번 그려졌다가 바뀌지 않게.
   const [lens, setLens] = useState<LedgerLens>(() => lensFromParam(searchParams.get("lens")))
+  // 보드 "콕핏에서 처리 →"가 콕핏에 넘기는 딜 · 달(콕핏이 한 번 읽는다). 탭으로 렌즈를 바꾸면(selectLens) 비운다 — 다시 들어올 때 옛 딜이 열리지 않게.
+  const [cockpitFocus, setCockpitFocus] = useState<CockpitFocus | null>(null)
   // 장부 탭 안 보기(2026-11-23) — 건별 시트가 기본, 기관별·매니저별은 조회용. URL `view`.
   const [ledgerView, setLedgerView] = useState<LedgerTableView>(() => ledgerTableViewFromParam(searchParams.get("view")))
   // 건별 시트의 열 필터 — 열 안 OR · 열끼리 AND(필터 기획 F-1). 생략 = 기본("이번 달 계 · 값 있음"). URL `cf`.
@@ -1129,6 +1152,7 @@ export default function SalesLedgerWorkbench({
 
   const selectLens = useCallback((nextLens: LedgerLens) => {
     setLens(nextLens)
+    setCockpitFocus(null)
     if (nextLens === "cockpit" && lens !== "cockpit") {
       setTeam("ALL")
       setManagerFilter(new Set(defaultManager ? [defaultManager] : []))
@@ -1931,7 +1955,8 @@ export default function SalesLedgerWorkbench({
   // 칸 편집이 찾는 행 범위. REV 매트릭스는 렌더된 품목 잎 행만, 장부 화면은 접힌 고객의 품목까지
   // 고치므로 범위·검색 필터 반영 행 전체(filteredRows) — 여기서 빠진 행은 저장이 무음으로 실패하고,
   // pendingByCell 에서 빠지면 같은 칸 재편집이 PATCH 대신 새 초안이 되어 이중 계상된다.
-  const cellLookupRows = lens === "ledger" ? filteredRows : visibleDealRows
+  // 콕핏(이번 주 확인 · 다음 주로)과 보드(넘어온 것 · 체크 대기 판정)도 접힌 그룹과 무관하게 범위 행 전체를 본다.
+  const cellLookupRows = lens === "ledger" || lens === "cockpit" || lens === "board" ? filteredRows : visibleDealRows
   const rowById = useMemo(() => {
     const map = new Map<string, LedgerRevenueRow>()
     for (const row of cellLookupRows) map.set(row.id, row)
@@ -2836,7 +2861,8 @@ export default function SalesLedgerWorkbench({
     return buildRevProductSummary(rows.filter((row) => row.customer === selectedRow.customer), month, businessToday)
   }, [draftForm.month, rows, selectedMonth, selectedRow, businessToday])
 
-  const loadDealDetail = useCallback(async (row: LedgerRevenueRow) => {
+  // monthOverride: 폼 타겟 달 — 콕핏이 "그 딜 · 그 달"을 열 때 넘긴다(생략하면 선택 달, 장부 입력 행은 자기 달).
+  const loadDealDetail = useCallback(async (row: LedgerRevenueRow, monthOverride?: string) => {
     setSelectedRow(row)
     setSelectedGroupKey(null)
     setSidePanelCollapsed(false)
@@ -2847,7 +2873,7 @@ export default function SalesLedgerWorkbench({
     const operation: DraftOperation = row.ledgerOrigin === "draft" && isDraftOperation(metadataString(row.draftMetadata, "operation"))
       ? metadataString(row.draftMetadata, "operation") as DraftOperation
       : "amount-change"
-    const formMonth = row.draftMonth ?? selectedMonth
+    const formMonth = row.draftMonth ?? monthOverride ?? selectedMonth
     // 주차 프리필(Ledger-1a): 폼 타겟 월에 explicit 주차 입력이 있으면 5칸을 채워 주차 분해
     // 모드로 연다 — inferred(일자 추정)/month-only는 실주차 입력이 아니라 월합계 모드 유지.
     // week 토큰은 저장 계약(week:"month")·이중계상 dedup 좌표와 일치하도록 month로 고정한다.
@@ -2865,7 +2891,7 @@ export default function SalesLedgerWorkbench({
       team: row.team ?? defaultBranchDraftTeam(team),
       productCategory: rowProductCategory(row),
       month: formMonth,
-      fromMonth: metadataString(row.draftMetadata, "fromMonth") ?? row.draftMonth ?? selectedMonth,
+      fromMonth: metadataString(row.draftMetadata, "fromMonth") ?? row.draftMonth ?? monthOverride ?? selectedMonth,
       week: weeklyPrefill ? "month" : metadataString(row.draftMetadata, "week") ?? "month",
       confidence: rowConfidence,
       amount: row.revenue ? String(Math.round(row.revenue)) : "",
@@ -2935,16 +2961,18 @@ export default function SalesLedgerWorkbench({
   }, [loadDealDetail])
 
   // M13: 콕핏 딜 선택 전용 진입 — loadDealDetail(REV·보드 공용, 시트 행을 항상 "예정"으로 시드)
-  // 뒤에 편집기 확도를 리스트 톤과 일치시킨다. 톤 규약은 CockpitDealList.rowConfidenceTone과 동일
+  // 뒤에 편집기 확도를 리스트 톤과 일치시킨다. 톤 규약은 cockpit-logic.rowConfidenceTone과 동일
   // (전액 확정=확정, 고확도 보유=고확도, 나머지=예정 — 부분 확정은 올리지 않음). loadDealDetail의
   // 동기 setDraftForm(전체 교체) 뒤에 함수형 갱신으로 얹혀 confidence/weeklyConfidence만 덮는다
   // (후속 fetch setDraftForm은 확도를 건드리지 않아 이 시드가 살아남는다). 리스트와 동일하게
   // selectedMonth 기준으로 판정한다.
-  const onSelectCockpitDeal = useCallback((row: LedgerRevenueRow) => {
-    void loadDealDetail(row)
-    const amount = rowMonthAmount(row, selectedMonth)
-    const confirmed = rowMonthConfirmed(row, selectedMonth)
-    const high = rowMonthHighConfidence(row, selectedMonth)
+  // month: 콕핏이 연 달(이번 주 확인 · 다른 달 고치기 · 보드에서 온 달). 생략하면 선택 달.
+  const onSelectCockpitDeal = useCallback((row: LedgerRevenueRow, month?: string) => {
+    const targetMonth = month ?? selectedMonth
+    void loadDealDetail(row, targetMonth)
+    const amount = rowMonthAmount(row, targetMonth)
+    const confirmed = rowMonthConfirmed(row, targetMonth)
+    const high = rowMonthHighConfidence(row, targetMonth)
     const tone: DraftConfidence =
       amount <= 0 ? "expected" : confirmed >= amount - 1 ? "confirmed" : high > 0 ? "high-confidence" : "expected"
     setDraftForm((current) => ({
@@ -2954,19 +2982,7 @@ export default function SalesLedgerWorkbench({
     }))
   }, [loadDealDetail, selectedMonth])
 
-  // M11: 모바일(lg 미만)에서 콕핏은 리스트가 위·편집기가 아래라 딜을 눌러도 화면이 그대로라 반응이
-  // 없어 보인다. 좁은 화면에서만 편집기 컨테이너로 스크롤한다(lg 이상은 2-pane라 이미 나란히 보임).
-  // onSelectCockpitDeal(배치 A)의 loadDealDetail·확도 시드는 그대로 두고 스크롤만 얹는다.
-  const cockpitEditorRef = useRef<HTMLDivElement | null>(null)
-  const handleCockpitSelectDeal = useCallback((row: LedgerRevenueRow) => {
-    onSelectCockpitDeal(row)
-    if (typeof window === "undefined") return
-    if (window.matchMedia("(min-width: 1024px)").matches) return
-    // 편집기 내용이 렌더된 다음 프레임에 스크롤한다(선택 직후 draftForm 반영 전 스크롤 방지).
-    window.requestAnimationFrame(() => {
-      cockpitEditorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-    })
-  }, [onSelectCockpitDeal])
+  // 콕핏 편집기는 이제 줄 바로 아래에 열린다(이번 주 확인 · 다른 달 고치기) — 예전 2-pane 의 모바일 스크롤 보정은 필요 없다.
 
   const onRefresh = useCallback(async () => {
     setSyncError(null)
@@ -3637,6 +3653,206 @@ export default function SalesLedgerWorkbench({
     (draft: LedgerDraft) => (scopedManager ? branchManagerMatches(draft.manager, scopedManager) : team === "ALL" || draft.team === team),
     [scopedManager, team],
   )
+
+  // ── 콕핏 · 보드(2026-12-04, Cockpit1 · Cockpit2 시안) ──────────────────────────────────────────────────
+  // "무조건 매출시트가 우선": 콕핏의 확정 · 다음 주로 · 금액 고치기는 기존 칸 저장(onCommitCell)과 편집기 저장(saveDraft)으로만
+  // 체크 큐 초안을 만든다 — 시트 값 · 장부 항목 병합 규칙(buildLedgerOverlay)은 건드리지 않는다. 보드는 보기 전용이다.
+  // 그 칸(행 · 달 · 주차)에 걸린 대기 초안의 그 주차 값 — 응답 전 저장까지 본다(displayPendingByCell).
+  const cockpitPendingCell = useCallback(
+    (rowId: string, month: string, week: number) => {
+      const row = rowById.get(rowId)
+      return pendingWeekCell(lookupMatrixPending(displayPendingByCell, { rowId, month, week }, row ? rowCommitKind(row) : undefined), week)
+    },
+    [displayPendingByCell, rowById],
+  )
+  // 칸을 고칠 수 없는 까닭 — 매트릭스 칸 잠금(matrixCellLockKind)과 같은 판정이다.
+  const cockpitLockReason = useCallback(
+    (row: LedgerRevenueRow, month: string): string | null => {
+      const kind = matrixCellLockKind(row, month, editRowOverrideMonths.get(row.id))
+      if (kind === "corrected") return "장부 정정이 이 달을 대체했다 — 체크 큐에서 고친다"
+      if (kind === "refund") return "환불 — 시트 값이라 장부에서 고치지 않는다"
+      if (kind === "ledger") return "장부에서 넣은 행 — 체크 큐에서 고친다"
+      if (kind === "confirmed") return "확정으로 잠긴 달 — 시트에서 고친다"
+      return null
+    },
+    [editRowOverrideMonths],
+  )
+  const cockpitWeekTodo = useMemo(
+    () =>
+      lens === "cockpit" || lens === "board"
+        ? buildCockpitWeekTodo({ rows: filteredRows, today: businessToday, pendingCell: cockpitPendingCell, lockReason: cockpitLockReason })
+        : { month: businessMonth, week: 0, items: [] as CockpitWeekItem[] },
+    [lens, filteredRows, businessToday, businessMonth, cockpitPendingCell, cockpitLockReason],
+  )
+  // 보드 카드 메모 · 위 띠 "지난 주에서 넘어옴" — 콕핏 이번 주 확인과 같은 목록에서 아직 처리 안 된 넘어온 것.
+  const boardCarriedKeys = useMemo(
+    () => new Set(cockpitWeekTodo.items.filter((item) => item.carried && !item.queued).map((item) => item.key)),
+    [cockpitWeekTodo.items],
+  )
+  // 내 기록 범위 — 장부 결재 바 · 체크 큐 일괄과 같은 판정(draftInLedgerScope: 담당 1명이면 그 사람, 아니면 팀). 작성자(created_by)가
+  // 아니라 담당 범위로 고른다: 화면이 아는 것은 로그인 계정의 담당자 이름뿐이고 작성자 표기는 서버 계정 이름이라 맞출 수 없다.
+  const cockpitInScope = useCallback(
+    (item: { manager: string; team: string }) => (scopedManager ? branchManagerMatches(item.manager, scopedManager) : team === "ALL" || item.team === team),
+    [scopedManager, team],
+  )
+  const cockpitLogItems = useMemo(
+    () => (lens === "cockpit" ? buildCockpitLog({ drafts, entries: ledgerEntries, reversedDraftIds, inScope: cockpitInScope }) : []),
+    [lens, drafts, ledgerEntries, reversedDraftIds, cockpitInScope],
+  )
+  // 보드 카드 팝오버의 그 딜 · 그 달 흐름 — 이 화면이 가진 초안 · 장부 항목에서만(새 조회 없음).
+  const dealMonthHistory = useCallback(
+    (row: LedgerRevenueRow, month: string) => buildDealMonthHistory({ row, month, drafts, entries: ledgerEntries, reversedDraftIds }),
+    [drafts, ledgerEntries, reversedDraftIds],
+  )
+  // 처리 전 칸 모습(되돌리기용). hadPending: 그 (행, 달)에 이미 대기 초안이 있었다 — 이번 저장은 그 초안에 합쳐진다.
+  const cockpitTouched = useCallback(
+    (rowId: string, cells: Array<{ month: string; week: number; confidence?: DraftConfidence }>): CockpitTouchedCell[] => {
+      const row = rowById.get(rowId)
+      const kind = row ? rowCommitKind(row) : undefined
+      return cells.map(({ month, week, confidence }) => ({
+        month,
+        week,
+        prevAmount: matrixCellValue({ rowId, month, week }),
+        prevConfidence: confidence ?? matrixCellConfidence({ rowId, month, week }),
+        hadPending: lookupMatrixPending(displayPendingByCell, { rowId, month }, kind) != null,
+      }))
+    },
+    [displayPendingByCell, matrixCellConfidence, matrixCellValue, rowById],
+  )
+  // 칸 저장 여러 번 — 같은 틱에 모두 부른다. 같은 (행, 달)은 onCommitCell 이 응답 전 저장에 이어 붙여(F-05) 초안 한 건이 된다.
+  // 로컬 임시 저장("local")도 저장으로 센다(그 까닭은 onCommitCell 토스트가 말한다).
+  const commitCockpitCells = useCallback(
+    async (rowId: string, commits: CockpitCellCommit[]) => {
+      const results = await Promise.all(
+        commits.map((commit) =>
+          onCommitCell(rowId, commit.month, commit.amount, commit.confidence, commit.week, { confidenceTouched: commit.confidenceTouched }),
+        ),
+      )
+      return results.every((result) => result !== false)
+    },
+    [onCommitCell],
+  )
+  // [들어옴 · 확정] — 지금 칸 값 그대로, 확도만 확정(기존 칸 저장 경로 · 대기 초안과 병합).
+  const cockpitConfirm = useCallback(
+    async (item: CockpitWeekItem): Promise<CockpitActionRecord | null> => {
+      const amount = matrixCellValue({ rowId: item.rowId, month: item.month, week: item.week })
+      if (!(amount > 0)) return null
+      const touched = cockpitTouched(item.rowId, [{ month: item.month, week: item.week, confidence: item.pending?.confidence ?? item.confidence }])
+      const ok = await commitCockpitCells(item.rowId, [planConfirmCommit(item, amount)])
+      if (!ok) return null
+      return { id: `confirm-${item.key}-${Date.now()}`, kind: "confirm", item, label: "확정", touched, undoable: true, sheetRow: item.sheetRow }
+    },
+    [cockpitTouched, commitCockpitCells, matrixCellValue],
+  )
+  // [다음 주로] — 오늘 기준 다음 주차로 옮긴다(planDeferCommits). 받는 칸이 잠겼으면(정정 · 환불 · 장부 행 · 값 있는 확정 칸) 옮기지 않는다.
+  const cockpitDefer = useCallback(
+    async (item: CockpitWeekItem): Promise<CockpitActionRecord | null> => {
+      const row = rowById.get(item.rowId)
+      if (!row) return null
+      const target = cockpitDeferTarget(businessToday)
+      const amount = matrixCellValue({ rowId: item.rowId, month: item.month, week: item.week })
+      const targetCoord = { rowId: item.rowId, month: target.month, week: target.week }
+      const targetExisting = matrixCellValue(targetCoord)
+      const targetLock = matrixCellLockKind(row, target.month, editRowOverrideMonths.get(row.id))
+      if (targetLock && !(targetLock === "confirmed" && targetExisting <= 0)) {
+        pushMatrixToast({ kind: "error", text: `${cockpitWeekLabel(target.month, target.week)} 칸이 잠겨 있어 옮길 수 없습니다 — [금액 고치기]로 처리하세요.` })
+        return null
+      }
+      const movedConfidence = item.pending?.confidence ?? item.confidence
+      const targetConfidence = targetExisting > 0 ? matrixCellConfidence(targetCoord) : null
+      const plan = planDeferCommits({ month: item.month, week: item.week, amount, confidence: movedConfidence, target, targetExisting, targetConfidence })
+      if (plan.commits.length === 0) return null
+      const touched = cockpitTouched(item.rowId, [
+        { month: target.month, week: target.week, confidence: targetConfidence ?? movedConfidence },
+        { month: item.month, week: item.week, confidence: movedConfidence },
+      ])
+      const ok = await commitCockpitCells(item.rowId, plan.commits)
+      if (!ok) {
+        pushMatrixToast({ kind: "error", text: "다음 주로 옮기기가 다 저장되지 않았습니다 — 체크 큐에서 그 딜 초안을 확인하세요." })
+        return null
+      }
+      return {
+        id: `defer-${item.key}-${Date.now()}`,
+        kind: "defer",
+        item,
+        label: `${cockpitWeekLabel(target.month, target.week)}로 옮김${plan.crossMonth ? " · 초안 2건" : ""}`,
+        touched,
+        undoable: true,
+        sheetRow: item.sheetRow,
+      }
+    },
+    [businessToday, cockpitTouched, commitCockpitCells, editRowOverrideMonths, matrixCellConfidence, matrixCellValue, pushMatrixToast, rowById],
+  )
+  // 되돌리기 — 새로 만든 초안은 취소(기존 칸 '실행 취소'와 같은 cancelDraft 경로), 있던 초안에 합쳐졌으면 처리 전 값을 다시 쓴다.
+  const cockpitUndo = useCallback(
+    async (record: CockpitActionRecord): Promise<boolean> => {
+      const rowId = record.item.rowId
+      const row = rowById.get(rowId)
+      const kind = row ? rowCommitKind(row) : undefined
+      const plan = planCockpitUndo(record.touched)
+      const cancels = plan.cancelMonths.map((month) => {
+        const pending = lookupMatrixPending(pendingByCell, { rowId, month }, kind)
+        return pending ? cancelDraftRef.current(pending.id) : Promise.resolve(false)
+      })
+      const [cancelResults, recommitOk] = await Promise.all([
+        Promise.all(cancels),
+        plan.recommits.length > 0 ? commitCockpitCells(rowId, plan.recommits) : Promise.resolve(true),
+      ])
+      const ok = cancelResults.every(Boolean) && recommitOk
+      pushMatrixToast(
+        ok
+          ? { kind: "info", text: "되돌렸습니다 — 그 칸은 처리 전 값으로 돌아갑니다." }
+          : { kind: "error", text: "되돌리기가 다 반영되지 않았습니다 — 체크 큐에서 그 초안 상태를 확인하세요." },
+      )
+      return ok
+    },
+    [commitCockpitCells, pendingByCell, pushMatrixToast, rowById],
+  )
+  // 편집기 저장 결과를 콕핏에 알린다(처리 기록 · 확인 링크) — 저장 자체는 saveDraft · saveEditedDraft 그대로.
+  const [cockpitLastSave, setCockpitLastSave] = useState<CockpitLastSave | null>(null)
+  const cockpitSaveDraft = useCallback(
+    async (kind: DraftKind): Promise<DraftSaveResult> => {
+      const rowId = kind === "edit-row" ? selectedRow?.id ?? null : null
+      const sheetRow = kind === "edit-row" ? selectedRow?.sheetRow ?? null : null
+      const month = draftForm.month
+      const result = await saveDraft(kind)
+      setCockpitLastSave({ nonce: Date.now(), rowId, month, sheetRow, persisted: result.persisted, deduped: Boolean(result.deduped) })
+      return result
+    },
+    [draftForm.month, saveDraft, selectedRow],
+  )
+  const cockpitSaveEditedDraft = useCallback(async (): Promise<DraftSaveResult> => {
+    const rowId = selectedRow?.id ?? null
+    const sheetRow = editingDraft?.sourceSheetRow ?? selectedRow?.sheetRow ?? null
+    const month = draftForm.month
+    const result = await saveEditedDraft()
+    // 이미 있던 초안을 고친 것이라 되돌리기 대상이 아니다(deduped: true).
+    setCockpitLastSave({ nonce: Date.now(), rowId, month, sheetRow, persisted: result.persisted, deduped: true })
+    return result
+  }, [draftForm.month, editingDraft, saveEditedDraft, selectedRow])
+  // 보드 "콕핏에서 처리 →" — 콕핏으로 가서 그 딜 · 그 달 편집기를 연다. 범위는 바꾸지 않는다(selectLens("cockpit")은 내 담당으로
+  // 되돌린다) — 보드에서 고른 다른 담당자 딜도 콕핏 목록에 그대로 남는다. 포커스 상태(cockpitFocus)는 렌즈 상태 옆에 있다.
+  const openCockpitForDeal = useCallback(
+    (row: LedgerRevenueRow, month: string) => {
+      setLens("cockpit")
+      setEditingDraftId(null)
+      onSelectCockpitDeal(row, month)
+      setCockpitFocus({ nonce: Date.now(), rowId: row.id, month })
+      if (typeof window === "undefined") return
+      window.requestAnimationFrame(() => {
+        lensPanelRef.current?.scrollIntoView({
+          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+          block: "start",
+        })
+      })
+    },
+    [onSelectCockpitDeal],
+  )
+  const boardScopeLabel = scopedManager
+    ? scopedManager === defaultManager
+      ? "내"
+      : branchManagerLabel(scopedManager)
+    : branchTeamLabel(team)
   // 기관별·매니저별 표와, 건별 시트의 접힌 요약(요약 띠·칩)이 같은 값을 쓴다.
   const ledgerSimpleProps = {
     notices: ledgerNotices,
@@ -3710,7 +3926,8 @@ export default function SalesLedgerWorkbench({
         sheetLock={lockView.sheetLock}
         snapshotReread={lockView.snapshotReread ? { ...lockView.snapshotReread, onClick: () => void onSnapshotReread(), busy: rereading } : null}
         hw={hwChip}
-        onNewEntry={lens !== "cockpit" ? () => selectRailView("input") : null}
+        // 보드는 보기 전용 — 새 입력 버튼을 두지 않는다(고치는 일은 콕핏 · 장부에서).
+        onNewEntry={lens !== "cockpit" && lens !== "board" ? () => selectRailView("input") : null}
         scope={{
           mine: Boolean(defaultManager) && scopedManager === defaultManager,
           all: managerFilter.size === 0,
@@ -3851,7 +4068,7 @@ export default function SalesLedgerWorkbench({
       {/* Desktop: table and sticky detail/input pane share a grid. Smaller screens keep
           the existing floating panel; cockpit has its own editor, except when the queue opens. */}
       <main
-        className={`grid grid-cols-1 gap-x-6${sheetActive ? " min-h-0 flex-1 grid-rows-[minmax(0,1fr)]" : " items-start px-4 pt-5 sm:px-6 lg:px-9"}${!sidePanelCollapsed && (lens !== "cockpit" || railView === "queue") ? " xl:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
+        className={`grid grid-cols-1 gap-x-6${sheetActive ? " min-h-0 flex-1 grid-rows-[minmax(0,1fr)]" : " items-start px-4 pt-5 sm:px-6 lg:px-9"}${!sidePanelCollapsed && lens !== "board" && (lens !== "cockpit" || railView === "queue") ? " xl:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
       >
         <div className={sheetActive ? "flex min-h-0 min-w-0 flex-col" : "min-w-0 space-y-5"}>
         <aside className={lens === "ledger" ? "hidden" : "flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"}>
@@ -4009,36 +4226,7 @@ export default function SalesLedgerWorkbench({
                 ))}
               </div>
             </div>
-          ) : lens === "cockpit" ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[rgba(0,0,0,0.08)] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.02)]" aria-label="선택 월 매출 확도 요약">
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                <span className="text-[12.5px] font-bold text-[#111110]">
-                  {formatMonthLabel(selectedMonth)} 현황
-                  {managerFilter.size > 0 && (
-                    <span className="ml-1.5 font-semibold text-[#084734]">
-                      ({Array.from(managerFilter).map(branchManagerLabel).join(", ")})
-                    </span>
-                  )}
-                </span>
-                <span className="h-3.5 w-px bg-[rgba(0,0,0,0.08)]" aria-hidden />
-                <div className="flex items-center gap-1.5 text-[12px]">
-                  <span className={`font-semibold ${CONFIDENCE_TOKENS.confirmed.textClass}`}>확정</span>
-                  <span className="font-bold tabular-nums text-[#111110]">{sheetRowsPending ? "–" : formatMoney(revMonthConfirmed)}</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-[12px]">
-                  <span className="font-semibold text-[#2563EB]">고확도</span>
-                  <span className="font-bold tabular-nums text-[#111110]">{sheetRowsPending ? "–" : formatMoney(revMonthHighConfidence)}</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-[12px]">
-                  <span className="font-semibold text-[#A8741A]">예정</span>
-                  <span className="font-bold tabular-nums text-[#111110]">{sheetRowsPending ? "–" : formatMoney(revMonthPlanned)}</span>
-                </div>
-              </div>
-              <div className="text-[12px] text-[#615D59]">
-                딜 <span className="font-bold tabular-nums text-[#111110]">{filteredRows.length.toLocaleString("ko-KR")}건</span> · 월 합계 <span className="font-bold tabular-nums text-[#111110]">{sheetRowsPending ? "–" : formatMoney(revMonthTotal)}</span>
-              </div>
-            </div>
-          ) : (
+          ) : lens === "cockpit" || lens === "board" ? null : (
           <div className={`grid gap-3 ${showLedgerInputTiles ? "sm:grid-cols-2 xl:grid-cols-5" : "sm:grid-cols-3"}`}>
             <MetricTile
               label="목표"
@@ -4999,84 +5187,106 @@ export default function SalesLedgerWorkbench({
               </section>
             )}
 
-            {/* 주차 Forecast 보드(Board-1b 이식) — REV와 같은 filteredRows 모집단(검색·담당자·지역·
-                상품 필터 반영)을 주차 칸반으로 재배열. 카드 클릭은 기존 빠른 작업 레일(행 상세)로
-                연결된다 — 보드 전용 편집 경로를 만들지 않는다. */}
+            {/* 보드(2026-12-04, Cockpit2 시안) — 보기 전용 진행 상황. REV와 같은 filteredRows 모집단(검색·담당자·지역·
+                상품 필터 반영)을 주차 칸으로 재배열한다. 카드를 누르면 읽기 전용 흐름 팝오버만 열린다 — 편집기 · 입력 레일 ·
+                초안 만들기 경로는 없다("보드는 수정 안 됨"). 고치는 일은 "콕핏에서 처리 →"로 콕핏에 넘긴다. */}
             {lens === "board" && (
               <ForecastBoard
                 rows={filteredRows}
                 selectedMonth={selectedMonth}
-                monthOptions={monthOptions}
-                onSelectMonth={setSelectedMonth}
-                onOpenRow={(row) => void loadDealDetail(row)}
-                selectedRowId={selectedRow?.id ?? null}
-                monthlyGoals={monthOptions.map((option) => ({
-                  month: option.value,
-                  goal: revGoalComparable ? monthlySeriesRows.find((row) => row.month === option.value)?.goal ?? null : null,
-                }))}
-                todayMonth={businessMonth}
                 today={businessToday}
+                goal={revComparableGoal}
+                scopeLabel={boardScopeLabel}
                 goalNote={revGoalComparable
                   ? "승인 DSH 목표 · 시트+적용 장부 기준. 미적용 초안은 제외합니다."
                   : "검색·담당자 등 필터 중에는 팀 목표와 모집단이 달라 목표 비교를 생략합니다."}
-                chartLoading={pipeline.loading || summary.loading}
-                chartError={pipeline.error}
+                showOwners={managerFilter.size !== 1}
+                queueCount={openDrafts.filter(draftInLedgerScope).length}
+                carriedKeys={boardCarriedKeys}
+                history={dealMonthHistory}
+                revSheetBaseUrl={revSheetBaseUrl}
+                onOpenCockpit={openCockpitForDeal}
+                selectedRowId={selectedRow?.id ?? null}
+                loading={sheetRowsPending}
               />
             )}
 
-            {/* 콕핏 입력(Cockpit-1c 이식) — 화면을 꽉 채우는 인라인 2-pane. 좌: 내 딜 마스터 리스트,
-                우: 편집기(기존 InputRailSection을 그대로 인라인 배치 — 로직/저장 계약 재사용). 딜 선택은
-                REV·보드와 동일한 loadDealDetail로 draftForm을 채운다(새 편집 경로 없음). 콕핏에서는 우측
-                플로팅 레일·FAB를 렌더하지 않는다(아래 조건에서 lens !== "cockpit"). */}
+            {/* 콕핏(2026-12-04, Cockpit1 시안) — 이번 주 확인 · 다른 달 고치기 · 내 기록 + 오른쪽 요약. 확정 · 다음 주로는 기존 칸
+                저장(onCommitCell → 체크 큐 초안), 금액 고치기 · 새 딜은 기존 콕핏 편집기(CockpitEditor → saveDraft)를 그대로 쓴다 —
+                편집기는 줄 바로 아래에 열린다. 콕핏에서는 우측 플로팅 레일·FAB를 렌더하지 않는다(체크 큐만 예외). */}
             {lens === "cockpit" && (
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-[380px_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)] lg:items-start">
-                <CockpitDealList
-                  rows={filteredRows}
-                  selectedMonth={selectedMonth}
-                  monthOptions={monthOptions}
-                  onSelectMonth={setSelectedMonth}
-                  openDraftCount={openDrafts.length}
-                  onOpenQueue={() => selectRailView("queue")}
-                  selectedRowId={selectedRow?.id ?? null}
-                  onSelectDeal={handleCockpitSelectDeal}
-                  onNewDeal={() => {
-                    setEditingDraftId(null)
-                    setSelectedRow(null)
-                    setDraftForm(defaultDraftForm)
-                  }}
-                />
-                <div ref={cockpitEditorRef} className="min-w-0 scroll-mt-4">
-                <CockpitEditor
-                  editingDraft={editingDraft}
-                  dealContext={
-                    selectedRow
-                      ? {
-                          status: selectedRow.status,
-                          dealType: selectedRow.dealType,
-                          region: selectedRow.region,
-                          productVersion: selectedRow.productVersion,
-                          firstPayment: selectedRow.firstPayment,
-                          contractTarget: selectedRow.contractTarget,
-                        }
-                      : null
-                  }
-                  draftForm={draftForm}
-                  setDraftForm={setDraftForm}
-                  monthOptions={monthOptions}
-                  managerOptions={managerOptions}
-                  draftFormInvalid={draftFormInvalid}
-                  draftSaving={draftSaving}
-                  canCreateEditDraft={canCreateEditDraft}
-                  targetCellLocked={targetCellLocked}
-                  lockedWeeks={weeklyLockMask}
-                  currentMonthAmount={selectedRowMonthTotal}
-                  saveEditedDraft={saveEditedDraft}
-                  cancelDraftEdit={cancelDraftEdit}
-                  saveDraft={saveDraft}
-                  onSwitchToRev={() => selectLens("rev")}
-                />
-                </div>
-              </div>
+              <CockpitWorkspace
+                today={businessToday}
+                rows={filteredRows}
+                monthOptions={monthOptions}
+                weekTodo={cockpitWeekTodo}
+                logItems={cockpitLogItems}
+                openDraftCount={openDrafts.length}
+                revSheetBaseUrl={revSheetBaseUrl}
+                aside={{
+                  monthLabel: formatMonthLabel(selectedMonth),
+                  goal: revComparableGoal,
+                  goalNote: revGoalMutedByFilter ? "필터 중에는 목표와 모집단이 달라 목표 비교를 생략합니다." : null,
+                  confirmed: revMonthConfirmed,
+                  high: revMonthHighConfidence,
+                  expected: revMonthPlanned,
+                  total: revMonthTotal,
+                  loading: sheetRowsPending,
+                }}
+                editor={
+                  <CockpitEditor
+                    editingDraft={editingDraft}
+                    dealContext={
+                      selectedRow
+                        ? {
+                            status: selectedRow.status,
+                            dealType: selectedRow.dealType,
+                            region: selectedRow.region,
+                            productVersion: selectedRow.productVersion,
+                            firstPayment: selectedRow.firstPayment,
+                            contractTarget: selectedRow.contractTarget,
+                          }
+                        : null
+                    }
+                    draftForm={draftForm}
+                    setDraftForm={setDraftForm}
+                    monthOptions={monthOptions}
+                    managerOptions={managerOptions}
+                    draftFormInvalid={draftFormInvalid}
+                    draftSaving={draftSaving}
+                    canCreateEditDraft={canCreateEditDraft}
+                    targetCellLocked={targetCellLocked}
+                    lockedWeeks={weeklyLockMask}
+                    currentMonthAmount={selectedRowMonthTotal}
+                    saveEditedDraft={cockpitSaveEditedDraft}
+                    cancelDraftEdit={cancelDraftEdit}
+                    saveDraft={cockpitSaveDraft}
+                    onSwitchToRev={() => selectLens("rev")}
+                  />
+                }
+                lastSave={cockpitLastSave}
+                focus={cockpitFocus}
+                onOpenEditor={(row, month) => {
+                  setEditingDraftId(null)
+                  onSelectCockpitDeal(row, month)
+                }}
+                onNewDeal={() => {
+                  setEditingDraftId(null)
+                  setSelectedRow(null)
+                  setDraftForm(defaultDraftForm)
+                }}
+                onConfirm={cockpitConfirm}
+                onDefer={cockpitDefer}
+                onUndo={cockpitUndo}
+                onOpenQueue={() => selectRailView("queue")}
+                onShowInLedger={(customer, month) => {
+                  setQuery(customer)
+                  setSelectedMonth(month)
+                  selectLens("ledger")
+                }}
+                onOpenBoard={() => selectLens("board")}
+                narrow={!sidePanelCollapsed && railView === "queue"}
+              />
             )}
             {/* KPI 렌즈는 KR Team 파이프라인 탭으로 흡수됐다(2026-07-16 역할 재배분) — LENSES에서
                 제거됐고 ?lens=kpi는 마운트 시 /admin/branch?tab=pipeline로 리다이렉트된다. */}
@@ -5155,7 +5365,8 @@ export default function SalesLedgerWorkbench({
           </div>
         )}
 
-        {sidePanelCollapsed && lens !== "cockpit" && (
+        {/* 보드는 보기 전용이라 빠른 작업(상세 · 입력) 버튼을 두지 않는다 — 체크 큐는 콕핏 · 장부에서 연다. */}
+        {sidePanelCollapsed && lens !== "cockpit" && lens !== "board" && (
           <button
             type="button"
             onClick={() => setSidePanelCollapsed(false)}
@@ -5183,7 +5394,8 @@ export default function SalesLedgerWorkbench({
             예외로 이 패널을 허용한다 — 큐 진입은 헤더 버튼으로 일원화하고 FAB(위)는 계속 콕핏에서 숨긴다. */}
         {/* 큐 보기는 레일을 flex 열로 둔다 — 레일 높이 안에서 큐 패널이 줄고 큐 목록 혼자 스크롤한다(머리 · 상태 탭 ·
             일괄 띠는 고정, DraftQueue 주석). 상세 · 입력 보기는 예전처럼 레일 전체가 스크롤한다. */}
-        {!sidePanelCollapsed && (lens !== "cockpit" || railView === "queue") && (
+        {/* 보드는 보기 전용 — 상세 · 입력 · 체크 큐 레일을 모두 두지 않는다(큐의 적용 · 수정도 편집이다). */}
+        {!sidePanelCollapsed && lens !== "board" && (lens !== "cockpit" || railView === "queue") && (
         <aside className={`${railView === "queue" ? "flex flex-col " : ""}fixed inset-x-3 bottom-3 top-auto z-50 max-h-[86dvh] overflow-y-auto rounded-xl border border-[rgba(0,0,0,0.08)] bg-[#FAFAF8] p-2 shadow-[0_24px_70px_rgba(17,17,16,0.22)] sm:inset-x-auto sm:bottom-4 sm:right-4 sm:top-4 sm:w-[min(440px,calc(100vw-2rem))] sm:max-h-[calc(100dvh-2rem)] xl:sticky xl:inset-auto xl:z-10 xl:col-start-2 xl:row-start-1 xl:w-full ${sheetActive ? "xl:top-0 xl:max-h-full xl:self-stretch" : "xl:top-6 xl:max-h-[calc(100dvh-3rem)]"} xl:rounded-none xl:border-0 xl:border-l xl:bg-white xl:p-2.5 xl:shadow-none`} aria-label="선택 매출 작업면">
           <>
           <div className="rounded-lg border border-[rgba(0,0,0,0.08)] bg-white p-1.5">

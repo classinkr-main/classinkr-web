@@ -11,6 +11,7 @@ import { BRANCH_READ_ADMIN_API_ROLES, hasAdminApiRole } from "@/lib/admin-auth"
 import { fiscalYearOfYm, resolvePeriodDate } from "@/lib/branch/fiscal"
 import { ledgerDefaultManager } from "@/lib/branch/personal-scope"
 import { readBranchPipelineRows } from "@/lib/branch/pipeline-rows"
+import { revSheetTabUrl } from "@/lib/branch/rev-sheet-link"
 import { getBusinessDateParts } from "@/lib/business-time"
 
 export const dynamic = "force-dynamic"
@@ -60,6 +61,9 @@ async function PersonalSalesLedger() {
   // 오늘(KST 영업일)을 서버에서 한 번 정해 워크벤치 첫 상태(이번 달 · 회계연도)로 넘긴다 — 서버 렌더와 첫 클라이언트 렌더가 같은 달을
   // 그려 달 경계에서 하이드레이션이 깨지지 않는다(F-45). 그 뒤로는 워크벤치가 1분 틱 · 탭 복귀로 다시 읽는다(F-11).
   const initialBusinessDate = getBusinessDateParts().date
+  // 매출시트 '2. 매출' 탭 링크(콕핏 · 보드의 "시트에서 확인 ↗") — 시트 ID 로 URL 만 만들어 넘긴다. env 가 없거나 모양이 틀리면 null
+  // (화면은 시트 링크를 숨긴다). 다른 env 값은 넘기지 않는다. 시트 편집 권한은 구글 계정이 따로 정한다.
+  const revSheetBaseUrl = revSheetTabUrl(process.env.GOOGLE_BRANCH_DASHBOARD_SHEET_ID)
   const initialPipeline: LedgerPipelinePrefetch = {
     url: ledgerPipelineUrl({
       team: INITIAL_TEAM,
@@ -93,7 +97,12 @@ async function PersonalSalesLedger() {
         <SyncHealthBannerServer sources={["sheets"]} className="shrink-0 bg-[#FAFAF8] px-4 pt-3" />
       </Suspense>
       <Suspense fallback={<AdminRouteLoading />}>
-        <SalesLedgerWorkbench initialPipeline={initialPipeline} defaultManager={defaultManager} initialBusinessDate={initialBusinessDate} />
+        <SalesLedgerWorkbench
+          initialPipeline={initialPipeline}
+          defaultManager={defaultManager}
+          initialBusinessDate={initialBusinessDate}
+          revSheetBaseUrl={revSheetBaseUrl}
+        />
       </Suspense>
     </div>
   )
