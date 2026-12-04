@@ -48,9 +48,9 @@ async function openSyncDetail(props: Partial<RailProps> = {}): Promise<string> {
 }
 
 describe("F-47 — 일정 문구는 크론 상수에서", () => {
-  it("고정 전: '매일 09:00~22:45(KST) 15분마다 자동 동기화, 2일 연속 실패 시 운영방 알림'", () => {
+  it("고정 전: '매일 09:00~22:45(KST) 15분마다 자동 동기화 · 권한·탭 구조 오류는 첫 실패에, 그 밖은 2일 연속 실패 시 운영방 알림'", () => {
     expect(formatBranchSyncSchedule()).toBe("매일 09:00~22:45(KST) 15분마다")
-    expect(ledgerSyncScheduleCopy()).toBe("매일 09:00~22:45(KST) 15분마다 자동 동기화, 2일 연속 실패 시 운영방 알림")
+    expect(ledgerSyncScheduleCopy()).toBe("매일 09:00~22:45(KST) 15분마다 자동 동기화 · 권한·탭 구조 오류는 첫 실패에, 그 밖은 2일 연속 실패 시 운영방 알림")
     expect(ledgerSyncScheduleCopy(null)).toBe(ledgerSyncScheduleCopy())
     expect(ledgerSyncScheduleCopy("  ")).toBe(ledgerSyncScheduleCopy())
     expect(ledgerSyncScheduleCopy()).not.toContain("17:38")
@@ -72,7 +72,7 @@ describe("LedgerStatusRail — 동기화 칸 상세", () => {
   it("revLockedDayLabel 이 없으면 지금 그대로(일정만 실제 시각으로)", async () => {
     const text = await openSyncDetail()
     expect(text).toContain("매출 시트가 정상적으로 동기화되고 있습니다.")
-    expect(text).toContain("마지막 시도 3분 전 · 매일 09:00~22:45(KST) 15분마다 자동 동기화, 2일 연속 실패 시 운영방 알림")
+    expect(text).toContain("마지막 시도 3분 전 · 매일 09:00~22:45(KST) 15분마다 자동 동기화 · 권한·탭 구조 오류는 첫 실패에, 그 밖은 2일 연속 실패 시 운영방 알림")
     expect(text).not.toContain("17:38")
     expect(text).not.toContain("기준 고정")
   })

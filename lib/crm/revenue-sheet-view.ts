@@ -160,8 +160,9 @@ export function buildRevenueSheetCsvRows(rows: ReadonlyArray<AdminCrmRevenueShee
   return [header, ...body]
 }
 
-// 크론은 하루 3번(KST 09·13·17시, vercel.json /api/cron/sync-branch)이다. 마지막 크론(17시)과 다음 날 첫 크론(09시)
-// 사이가 16시간이라, 여유를 둔 26시간을 넘기면 "하루치 크론이 모두 실패했다"는 뜻 — 기준 시각을 경고 톤으로 보인다.
+// 크론은 매일 KST 09:00~22:45 15분마다(하루 56번, lib/branch/sync/schedule.ts · vercel.json /api/cron/sync-branch)다. 바뀐 시트만
+// 읽고, 그대로인 런도 실행 기록에는 남는다. 마지막 크론(22:45)과 다음 날 첫 크론(09:00) 사이가 약 10시간이라 26시간을 넘기면
+// "하루치 크론이 모두 실패했다"는 뜻 — 기준 시각을 경고 톤으로 보인다.
 export const REVENUE_SHEET_STALE_AFTER_MS = 26 * 60 * 60 * 1000
 
 /**

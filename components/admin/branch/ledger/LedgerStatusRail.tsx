@@ -17,14 +17,15 @@ import type { BranchSyncHealth } from "../types"
 
 /**
  * 동기화 칸 맨 아래 일정 한 줄. 시각은 크론 일정 상수(lib/branch/sync/schedule.ts — vercel.json 과 테스트로 대조)에서 만든다
- * (F-47: 예전 글자 "매일 17:38(KST)"는 실제 일정 09·13·17시와 달랐다). 시트 고정 뒤(revLockedDayLabel = "12월 1일")에는
+ * (F-47: 예전 글자 "매일 17:38(KST)"는 그때 실제 일정 09·13·17시와 달랐다 — 지금은 15분마다). 시트 고정 뒤(revLockedDayLabel = "12월 1일")에는
  * REV 를 다시 읽지 않는다는 사실을 앞에 둔다.
  */
 export function ledgerSyncScheduleCopy(revLockedDayLabel?: string | null): string {
   const schedule = formatBranchSyncSchedule()
   const day = revLockedDayLabel?.trim()
   if (day) return `REV는 ${day} 기준 고정 · DSH·KPI·하드웨어는 ${schedule} 자동 동기화`
-  return `${schedule} 자동 동기화, 2일 연속 실패 시 운영방 알림`
+  // 알림 규칙(lib/branch/sync/failure-alert.ts): 시트 권한 끊김 · 탭 구조 변경은 첫 실패에 바로, 그 밖(네트워크 · 5xx · 0행 가드)은 2일 연속.
+  return `${schedule} 자동 동기화 · 권한·탭 구조 오류는 첫 실패에, 그 밖은 2일 연속 실패 시 운영방 알림`
 }
 
 /** 동기화 칸이 정상일 때의 한 줄 — 시트 고정 뒤에는 이 칸이 DSH·KPI 읽기만 본다(sync-health 의 "KR Team 시트(DSH·KPI)"). */
