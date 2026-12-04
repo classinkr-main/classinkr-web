@@ -39,8 +39,8 @@ import {
   UNSAFE_IMAGE_URL_ERROR,
 } from "@/lib/admin/public-content-validation"
 import { reviewSelectionInDocument } from "@/lib/admin/blog-review-selection"
+import { MAX_SOURCE_IMAGE_BYTES, uploadAdminImage } from "@/lib/admin/upload-image"
 import type { ReviewSelection } from "@/lib/blog-draft-review"
-import { getAdminToken } from "@/lib/admin-client"
 
 // 공개 렌더러 전용 인라인 문법({{green:…}}, ==…==)을 편집기의 진짜 서식(마크)으로 읽고 쓴다.
 // 예전엔 글자 그대로 들고 표식만 숨겨서, 커서가 들어가면 "{{green:" "}}" 가 드러났고 굵게와 겹치면 숨김이 깨졌다.
@@ -467,31 +467,13 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
         .run()
     }
 
-    const uploadFile = async (file: File) => {
-      if (!imageUploadEndpoint) throw new Error("업로드 경로가 설정되지 않았습니다.")
-      const formData = new FormData()
-      formData.append("file", file)
-      const response = await fetch(imageUploadEndpoint, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${getAdminToken()}` },
-        body: formData,
-      })
-      if (!response.ok) {
-        const data = (await response.json().catch(() => null)) as { error?: string } | null
-        throw new Error(data?.error || `${file.name} 업로드에 실패했습니다.`)
-      }
-      const data = (await response.json()) as { url?: string }
-      if (!data.url) throw new Error(`${file.name} 업로드 URL을 받지 못했습니다.`)
-      return data.url
-    }
-
     const handleFiles = async (
       files: FileList | File[],
       selection: SavedSelection | null,
       fromDialog = false
     ) => {
-      if (!editor || editor.isDestroyed) return
-      const result = normalizeLocalImageFiles(files)
+      if (!editor || editor.isDestroyed || !imageUploadEndpoint) return
+      const result = normalizeLocalImageFiles(files, MAX_SOURCE_IMAGE_BYTES)
       if (!result.ok) {
         setImageError(result.message)
         return
@@ -511,7 +493,7 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
       const uploaded: ImageInsertItem[] = []
       try {
         for (const file of result.files) {
-          const src = await uploadFile(file)
+          const src = await uploadAdminImage(file, imageUploadEndpoint)
           const filename = file.name || `clipboard-image-${uploaded.length + 1}`
           uploaded.push({
             src,
@@ -541,12 +523,16 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
       if (images.length === 0) return false
 
       const files = images.map((image, index) =>
-        localImageFileFromDataUrl(image.getAttribute("src") ?? "", image.alt.trim() || `clipboard-image-${index + 1}`)
+        localImageFileFromDataUrl(
+          image.getAttribute("src") ?? "",
+          image.alt.trim() || `clipboard-image-${index + 1}`,
+          MAX_SOURCE_IMAGE_BYTES
+        )
       )
       if (files.every((file): file is File => file !== null)) {
         void handleFiles(files, selection)
       } else {
-        setImageError("클립보드 이미지를 읽을 수 없습니다. 5MB 이하 이미지 파일을 올려주세요.")
+        setImageError("클립보드 이미지를 읽을 수 없습니다. 20MB 이하 이미지 파일을 올려주세요.")
       }
       return true
     }
@@ -1000,7 +986,7 @@ const RichMarkdownEditor = forwardRef<RichMarkdownEditorHandle, RichMarkdownEdit
                       {uploadingImages ? "업로드 중..." : "파일 업로드해서 삽입"}
                     </button>
                     <p className="mt-1.5 text-center text-[11px] text-[#1a1a1a]/35">
-                      JPG, PNG, WebP, GIF · 파일당 최대 5MB
+                      JPG·PNG·WebP 최대 20MB · 움직이는 이미지 최대 4.3MB
                     </p>
                   </div>
                 )}

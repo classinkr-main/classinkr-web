@@ -66,7 +66,8 @@ import { splitBlogAiDraft } from "@/lib/blog-ai-prompts"
 import { leadMagnetOptions } from "@/lib/lead-magnets"
 import { getLeadMagnetGateLabel, getLeadMagnetStatusLabel } from "@/lib/lead-magnets-helpers"
 import { sanitizePublicImageUrl } from "@/lib/safe-public-url"
-import { adminFetch, getAdminToken } from "@/lib/admin-client"
+import { adminFetch } from "@/lib/admin-client"
+import { uploadAdminImage } from "@/lib/admin/upload-image"
 
 interface BlogPostEditorProps {
   mode: "create" | "edit"
@@ -256,7 +257,6 @@ const HISTORY_LIMIT = 50
 const AI_REFERENCE_PLACEHOLDER = "고객 인터뷰 메모, 기능 설명, 원문 링크·발췌, 꼭 넣을 핵심 메시지를 붙여넣으세요. 근거가 없으면 [확인 필요]로 표시됩니다."
 const LOCAL_DRAFT_NOTICE = "작성 중인 내용은 이 브라우저에 임시 보관돼 있습니다."
 const SAVE_CONFLICT_NOTICE = "저장 충돌이 발생했습니다. 현재 편집 내용은 이 탭에 남아 있습니다. 새 탭에서 최신 글을 열어 필요한 변경을 옮겨 주세요."
-const MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024
 const SOFT_INPUT_CLASS =
   "shadow-[0_1px_2px_rgba(17,17,16,0.04)] transition-all duration-150 hover:border-[#D8D8D2] hover:shadow-[0_3px_10px_rgba(17,17,16,0.05)] focus:border-[#084734] focus:ring-2 focus:ring-[#084734]/10 focus:shadow-[0_0_0_3px_rgba(8,71,52,0.05)]"
 const SOFT_TEXTAREA_CLASS =
@@ -1016,30 +1016,14 @@ export default function BlogPostEditor({
   }
 
   const handleImageUpload = async (field: "imageUrl" | "heroImageUrl", file: File) => {
-    if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
-      setNotice("이미지 파일은 5MB 이하만 업로드할 수 있습니다.")
-      return
-    }
     setUploadingField(field)
     try {
-      const formData = new FormData()
-      formData.append("file", file)
-      const res = await fetch("/api/admin/upload", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${getAdminToken()}` },
-        body: formData,
-      })
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}))
-        setNotice(err.error ?? "업로드에 실패했습니다.")
-        return
-      }
-      const { url } = await res.json() as { url: string }
+      const url = await uploadAdminImage(file, "/api/admin/upload")
       updateForm(field, url)
       if (field === "imageUrl" && !form.heroImageUrl) updateForm("heroImageUrl", url)
       if (field === "heroImageUrl" && !form.imageUrl) updateForm("imageUrl", url)
-    } catch {
-      setNotice("업로드 중 오류가 발생했습니다.")
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "업로드 중 오류가 발생했습니다.")
     } finally {
       setUploadingField(null)
     }
@@ -2413,7 +2397,7 @@ export default function BlogPostEditor({
                 >
                   {uploadingField ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageIcon className="h-4 w-4" />}
                   <span className="font-medium">대표 이미지 추가</span>
-                  <span className="text-[12px]">상세 16:10 · 추천 4:3 · 목록 16:11로 자동 크롭 · JPG·PNG·WebP·GIF 최대 5MB</span>
+                  <span className="text-[12px]">상세 16:10 · 추천 4:3 · 목록 16:11로 자동 크롭 · JPG·PNG·WebP 20MB · 움직이는 이미지 4.3MB</span>
                   <input
                     id="blog-cover-upload"
                     type="file"

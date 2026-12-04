@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
   hasAttachmentImageReference,
@@ -6,6 +6,7 @@ import {
   MAX_LOCAL_IMAGE_BYTES,
   normalizeLocalImageFiles,
 } from "@/lib/admin/local-image-upload"
+import { MAX_MULTIPART_IMAGE_BYTES, prepareAdminImageUpload, uploadAdminImage } from "@/lib/admin/upload-image"
 
 function fileLike(name: string, type: string, size: number) {
   return { name, type, size }
@@ -65,5 +66,39 @@ describe("admin docs local image uploads", () => {
     expect(localImageFileFromDataUrl("data:image/png;base64,%%%", "invalid")).toBeNull()
     const oversized = "A".repeat(Math.ceil(MAX_LOCAL_IMAGE_BYTES / 3) * 4 + 4)
     expect(localImageFileFromDataUrl(`data:image/png;base64,${oversized}`, "oversized")).toBeNull()
+  })
+})
+
+describe("admin multipart image upload", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("passes through an image that already fits the multipart request", async () => {
+    const file = new File([new Uint8Array(32)], "image.png", { type: "image/png" })
+    await expect(prepareAdminImageUpload(file)).resolves.toBe(file)
+  })
+
+  it("re-encodes an oversized PNG to an image within the multipart limit", async () => {
+    const bitmap = { width: 6000, height: 3000, close: vi.fn() }
+    const drawImage = vi.fn()
+    const output = new Blob([new Uint8Array(32)], { type: "image/webp" })
+    const toBlob = vi.fn((callback: BlobCallback) => callback(output))
+    vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(bitmap))
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ drawImage }), toBlob }) })
+
+    const file = new File([new Uint8Array(MAX_MULTIPART_IMAGE_BYTES + 1)], "screenshot.png", { type: "image/png" })
+    await expect(prepareAdminImageUpload(file)).resolves.toMatchObject({ name: "screenshot.webp", type: "image/webp", size: 32 })
+    expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 4096, 2048)
+    expect(bitmap.close).toHaveBeenCalledOnce()
+  })
+
+  it("keeps oversized animated images out of the request instead of removing animation", async () => {
+    const file = new File([new Uint8Array(MAX_MULTIPART_IMAGE_BYTES + 1)], "image.gif", { type: "image/gif" })
+    await expect(prepareAdminImageUpload(file)).rejects.toThrow("4.3MB")
+  })
+
+  it("reports a size error even when the platform's 413 response is plain text", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("FUNCTION_PAYLOAD_TOO_LARGE", { status: 413 })))
+    const file = new File([new Uint8Array(32)], "image.png", { type: "image/png" })
+    await expect(uploadAdminImage(file, "/api/admin/upload")).rejects.toThrow("용량 제한")
   })
 })

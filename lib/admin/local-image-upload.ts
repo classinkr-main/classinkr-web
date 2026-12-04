@@ -23,7 +23,8 @@ export type LocalImageFilesResult<T extends LocalImageFileLike> =
   | { ok: false; message: string }
 
 export function normalizeLocalImageFiles<T extends LocalImageFileLike>(
-  files: Iterable<T>
+  files: Iterable<T>,
+  maxBytes = MAX_LOCAL_IMAGE_BYTES
 ): LocalImageFilesResult<T> {
   const imageFiles = Array.from(files)
   const badFile = imageFiles.find(
@@ -36,11 +37,11 @@ export function normalizeLocalImageFiles<T extends LocalImageFileLike>(
     }
   }
 
-  const oversized = imageFiles.find((file) => file.size > MAX_LOCAL_IMAGE_BYTES)
+  const oversized = imageFiles.find((file) => file.size > maxBytes)
   if (oversized) {
     return {
       ok: false,
-      message: `${oversized.name}은 5MB 이하로 올려주세요.`,
+      message: `${oversized.name}은 ${maxBytes / (1024 * 1024)}MB 이하로 올려주세요.`,
     }
   }
 
@@ -51,12 +52,12 @@ export function hasAttachmentImageReference(value: string) {
   return ATTACHMENT_IMAGE_REFERENCE_PATTERN.test(value)
 }
 
-export function localImageFileFromDataUrl(value: string, name: string): File | null {
+export function localImageFileFromDataUrl(value: string, name: string, maxBytes = MAX_LOCAL_IMAGE_BYTES): File | null {
   const header = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(value)
   if (!header) return null
 
   const encoded = value.slice(header[0].length)
-  if (encoded.length > Math.ceil(MAX_LOCAL_IMAGE_BYTES / 3) * 4) return null
+  if (encoded.length > Math.ceil(maxBytes / 3) * 4) return null
 
   try {
     const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0))
