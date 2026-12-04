@@ -20,7 +20,7 @@ const INVALID_CREDENTIALS_MESSAGE = "이메일 또는 비밀번호가 올바르�
 const UNAUTHORIZED_MESSAGE = "관리자 권한이 있는 계정만 로그인할 수 있습니다."
 const isDemoLogin = process.env.NEXT_PUBLIC_CLASSIN_DEMO === "1"
 
-function adminReturnHref(role: string) {
+function demoAdminAuthorizeHref() {
   const params = new URLSearchParams(window.location.search)
   if (params.get("return") === "demo-admin" && window.location.origin === PROD_ORIGIN) {
     const challenges = params.getAll("challenge")
@@ -28,6 +28,11 @@ function adminReturnHref(role: string) {
       return DEMO_AUTH_AUTHORIZE_PATH + "?" + new URLSearchParams({ challenge: challenges[0] })
     }
   }
+  return null
+}
+
+function adminReturnHref(role: string) {
+  const params = new URLSearchParams(window.location.search)
   const slug = params.get("slug")
   if (params.get("return") === "manager-blog" && slug && /^[\p{L}\p{N}\p{M}_-]+$/u.test(slug)) {
     return getManagerBlogReaderPath(slug)
@@ -168,12 +173,12 @@ export default function AdminLoginPage() {
       sessionStorage.removeItem("admin_branch")
 
       const navPreset = (profile as { nav_preset?: string | null }).nav_preset ?? null
-      const returnHref = adminReturnHref(profile.role)
-      if (returnHref?.startsWith(DEMO_AUTH_AUTHORIZE_PATH + "?")) {
-        window.location.assign(returnHref)
+      const authorizeHref = demoAdminAuthorizeHref()
+      if (authorizeHref) {
+        window.location.assign(authorizeHref)
         return
       }
-      router.replace(returnHref ?? resolveAdminLandingHref({ role: profile.role, preset: navPreset }))
+      router.replace(adminReturnHref(profile.role) ?? resolveAdminLandingHref({ role: profile.role, preset: navPreset }))
       router.refresh()
     } catch (err) {
       console.error("[AdminLogin] 오류:", err)
