@@ -156,6 +156,9 @@ describe("평면 행 — 시트처럼 건별 한 줄", () => {
     const b = views.find((view) => view.row.id === "b")!
     expect(b.contract).toBe("갱신")
     expect(b.later.total).toBe(10)
+    // 이후 월 묶음을 펼치면 달마다 — 합이 묶음과 같다.
+    expect(b.laterByMonth).toHaveLength(3)
+    expect(b.laterByMonth.reduce((sum, bucket) => sum + bucket.total, 0)).toBe(10)
   })
 
   it("주차 칸은 값과 그 칸의 확도를 갖고, 월합계만 있는 달은 W5 에 얹는다", () => {
@@ -602,6 +605,7 @@ describe("합계 행·칸 이동 순서", () => {
     expect(all.blocks[1].bucket.total).toBe(90)
     expect(all.blocks[1].weeks).toEqual([0, 0, 50, 0, 40])
     expect(all.later.total).toBe(10)
+    expect(all.laterByMonth.reduce((sum, bucket) => sum + bucket.total, 0)).toBe(10)
     expect(all.annual.total).toBe(770)
     const filtered = sumSheetRows(filterSheetRows(views, { "m0.w2": ["confirmed"] }), columns)
     expect(filtered.blocks[0].bucket.total).toBe(100)

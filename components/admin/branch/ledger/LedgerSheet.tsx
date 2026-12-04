@@ -23,7 +23,7 @@
 //  - 2월 W5 는 시트에 없다 — 머리에 필터 메뉴가 없고 칸을 고칠 수 없다. 장부 정정 행의 # 은 "342*".
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { createPortal } from "react-dom"
-import { AlertTriangle, Filter, Lock, Pencil, X } from "lucide-react"
+import { AlertTriangle, ChevronLeft, ChevronRight, Filter, Lock, Pencil, X } from "lucide-react"
 
 import { isZeroLedgerBucket } from "@/lib/branch/computations/revenue-core"
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
@@ -146,6 +146,7 @@ const SheetRow = memo(function SheetRow({
   pendingByCell,
   savingCells = null,
   showRowNumber,
+  laterOpen,
 }: {
   view: SheetRowView
   columns: SheetColumns
@@ -164,6 +165,8 @@ const SheetRow = memo(function SheetRow({
   savingCells?: ReadonlySet<string> | null
   /** `#` 시트 행 번호 열을 그리나(기본 숨김 — 시트 머리 왼쪽 위 토글). */
   showRowNumber: boolean
+  /** 이후 월 묶음을 달마다 펼쳤나(머리 칸 호버 버튼으로 토글). */
+  laterOpen: boolean
 }) {
   const { row } = view
   const draftRow = row.ledgerOrigin === "draft"
@@ -253,11 +256,17 @@ const SheetRow = memo(function SheetRow({
           weekBands={[1, 2, 3, 4, 5].map((week) => hasFilter(filters, `m${block.slot}.w${week}`))}
         />
       ))}
-      {columns.laterMonths.length > 0 ? (
+      {columns.laterMonths.length === 0 ? null : laterOpen ? (
+        view.laterByMonth.map((bucket, monthIndex) => (
+          <td key={columns.laterMonths[monthIndex]} className={`${AMOUNT_CELL} border-l ${monthIndex === 0 ? "border-l-[#E8E8E4]" : "border-l-[#F0F0EC]"} text-right tabular-nums ${bucketTextClass(bucket)}`} title={bucketTitle(monthKo(columns.laterMonths[monthIndex]), bucket)}>
+            <Amount value={bucket.total} width={textW(W.later)} />
+          </td>
+        ))
+      ) : (
         <td className={`${AMOUNT_CELL} border-l border-l-[#E8E8E4] text-right tabular-nums ${bucketTextClass(view.later)}`} title={bucketTitle(columns.laterLabel ?? "", view.later)}>
           <Amount value={view.later.total} width={textW(W.later)} />
         </td>
-      ) : null}
+      )}
       <td className={`${AMOUNT_CELL} border-l border-l-[#A39E98] bg-[#F0F0EC] text-right font-bold tabular-nums text-[#111110]`} title={bucketTitle("FY 합계", view.annual)}>
         <Amount value={view.annual.total} width={textW(W.fy)} />
       </td>
@@ -676,7 +685,9 @@ export default function LedgerSheet({
   initialShowRowNumbers = false,
 }: LedgerSheetProps) {
   const pastCols = columns.pastMonths.length === 0 ? 0 : columns.pastPinned ? 1 : columns.pastMonths.length
-  const laterCols = columns.laterMonths.length > 0 ? 1 : 0
+  // 이후 월 묶음(예: 2–3월)은 기본 한 열 — 머리 칸에 마우스를 올리면 나오는 버튼으로 달마다 펼치고 접는다.
+  const [laterOpen, setLaterOpen] = useState(false)
+  const laterCols = columns.laterMonths.length === 0 ? 0 : laterOpen ? columns.laterMonths.length : 1
   // `#` 시트 행 번호 열은 기본으로 숨긴다 — 시트 머리 왼쪽 위 버튼으로 켠다. 끄면 고객 열이 맨 왼쪽에 붙는다.
   const [showRowNumbers, setShowRowNumbers] = useState(initialShowRowNumbers)
   const numW = showRowNumbers ? W.num : 0
@@ -754,6 +765,29 @@ export default function LedgerSheet({
   const plainHead = (key: string, text: string, className = "", title?: string) => (
     <th key={key} scope="col" title={title} className={`${HEAD} border-l border-l-[#E8E8E4] bg-[#F6F5F4] font-semibold text-[#31302E] ${className}`}>{text}</th>
   )
+  // 이후 월 머리 — 칸에 마우스를 올리거나 포커스하면 펼치기·접기 화살표가 보이고, 누르면 토글한다.
+  const laterHead = (key: string, text: string, showToggle: boolean) => (
+    <th key={key} scope="col" className={`${HEAD} group/later border-l border-l-[#E8E8E4] bg-[#F6F5F4] text-right font-semibold text-[#31302E]`}>
+      {showToggle ? (
+        <button
+          type="button"
+          aria-expanded={laterOpen}
+          onClick={() => setLaterOpen((open) => !open)}
+          title={laterOpen ? "이후 달 접기 — 한 열로 묶기" : `${columns.laterLabel ?? "이후 달"} 펼치기 — 달마다 한 열`}
+          className="flex h-full w-full items-center justify-end gap-0.5 hover:text-[#084734] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#084734]"
+        >
+          {laterOpen ? (
+            <ChevronLeft aria-hidden className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/later:opacity-70 group-focus-within/later:opacity-70" />
+          ) : (
+            <ChevronRight aria-hidden className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/later:opacity-70 group-focus-within/later:opacity-70" />
+          )}
+          <span className="truncate">{text}</span>
+        </button>
+      ) : (
+        <span className="block truncate">{text}</span>
+      )}
+    </th>
+  )
   // 그 달에 없는 주차(2월 W5, F-31) — 필터 메뉴 없이 흐린 머리. 칸도 고칠 수 없다(sheetEditableCells).
   const absentWeekHead = (key: string, month: string, week: number) => {
     const note = `${monthKo(month)}은 시트에 W${sheetMonthWeekCount(month)}까지만 있습니다`
@@ -802,7 +836,7 @@ export default function LedgerSheet({
             <col key={`${block.month}-total`} style={{ width: W.total }} />,
             ...[0, 1, 2, 3, 4].map((week) => <col key={`${block.month}-w${week}`} style={{ width: SHEET_WEEK_W }} />),
           ])}
-          {laterCols ? <col style={{ width: W.later }} /> : null}
+          {Array.from({ length: laterCols }, (_, index) => <col key={`later-${index}`} style={{ width: W.later }} />)}
           <col style={{ width: W.fy }} />
           <col />
         </colgroup>
@@ -861,7 +895,11 @@ export default function LedgerSheet({
                   : filterHead(`m${block.slot}.w${week}`, `W${week}`, false),
               ),
             ])}
-            {laterCols ? plainHead("later", columns.laterLabel ?? "", "text-right", "이후 월 묶음") : null}
+            {columns.laterMonths.length === 0
+              ? null
+              : laterOpen
+                ? columns.laterMonths.map((month, index) => laterHead(`later-${month}`, monthKo(month), index === 0))
+                : laterHead("later", columns.laterLabel ?? "", true)}
             <th scope="col" className={`${HEAD} border-l border-l-[#A39E98] bg-[#E8E8E4] text-right font-bold text-[#111110]`}>FY 합계</th>
             {plainHead("note", "비고", "text-left")}
           </tr>
@@ -899,11 +937,17 @@ export default function LedgerSheet({
                 </td>
               )),
             ])}
-            {laterCols ? (
+            {columns.laterMonths.length === 0 ? null : laterOpen ? (
+              totals.laterByMonth.map((bucket, index) => (
+                <td key={columns.laterMonths[index]} className={`${SUM} border-l ${index === 0 ? "border-l-[#E8E8E4]" : "border-l-[#F0F0EC]"} text-right`} title={sumTitle(monthKo(columns.laterMonths[index]), bucket)}>
+                  {sumAmount(bucket.total, textW(W.later))}
+                </td>
+              ))
+            ) : (
               <td className={`${SUM} border-l border-l-[#E8E8E4] text-right`} title={sumTitle(columns.laterLabel ?? "", totals.later)}>
                 {sumAmount(totals.later.total, textW(W.later))}
               </td>
-            ) : null}
+            )}
             <td className={`${SUM_TOTAL} border-l border-l-[#A39E98] text-right`} title={sumTitle("FY 합계", totals.annual)}>
               {sumAmount(totals.annual.total, textW(W.fy))}
             </td>
@@ -954,6 +998,7 @@ export default function LedgerSheet({
                   pendingByCell={pendingByCell}
                   savingCells={savingCells?.get(rowId) ?? null}
                   showRowNumber={showRowNumbers}
+                  laterOpen={laterOpen}
                 />
               )
             })

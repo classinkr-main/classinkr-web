@@ -507,6 +507,8 @@ export interface SheetRowView {
   pastByMonth: RevMonthlyBucket[]
   blocks: SheetBlockView[]
   later: RevMonthlyBucket
+  /** 이후 월 묶음을 펼쳤을 때 달마다 한 열(columns.laterMonths 순). */
+  laterByMonth: RevMonthlyBucket[]
   /** FY 합계 — 모든 달을 부호 그대로 더한다(환불 달 포함, 시트 1행 =Sum() 과 같은 뜻). */
   annual: RevMonthlyBucket
   /** 금액이 있는 달(합계 > 0)이 전부 확정이고 잠겼다 — 고객명 옆 자물쇠. */
@@ -676,7 +678,11 @@ export function buildSheetRowView(
       refundMonth,
     }
   })
-  for (const month of columns.laterMonths) addMonthlyBucket(later, visit(month))
+  const laterByMonth = columns.laterMonths.map((month) => {
+    const bucket = visit(month)
+    addMonthlyBucket(later, bucket)
+    return bucket
+  })
   const category = rowProductCategory(row)
   return {
     row,
@@ -687,6 +693,7 @@ export function buildSheetRowView(
     pastByMonth,
     blocks,
     later,
+    laterByMonth,
     annual,
     lockedConfirmed: valuedMonths > 0 && lockedConfirmedMonths === valuedMonths,
     mismatchMonths,
@@ -915,6 +922,7 @@ export interface SheetTotals {
   pastByMonth: RevMonthlyBucket[]
   blocks: Array<{ slot: 0 | 1; month: string; bucket: RevMonthlyBucket; weeks: number[] }>
   later: RevMonthlyBucket
+  laterByMonth: RevMonthlyBucket[]
   annual: RevMonthlyBucket
 }
 
@@ -928,6 +936,7 @@ export function sumSheetRows(views: SheetRowView[], columns: SheetColumns): Shee
     pastByMonth: columns.pastMonths.map(() => emptyMonthlyBucket()),
     blocks: columns.blocks.map((block) => ({ slot: block.slot, month: block.month, bucket: emptyMonthlyBucket(), weeks: [0, 0, 0, 0, 0] })),
     later: emptyMonthlyBucket(),
+    laterByMonth: columns.laterMonths.map(() => emptyMonthlyBucket()),
     annual: emptyMonthlyBucket(),
   }
   for (const view of views) {
@@ -944,6 +953,9 @@ export function sumSheetRows(views: SheetRowView[], columns: SheetColumns): Shee
       })
     })
     addMonthlyBucket(totals.later, view.later)
+    view.laterByMonth.forEach((bucket, index) => {
+      if (totals.laterByMonth[index]) addMonthlyBucket(totals.laterByMonth[index], bucket)
+    })
     addMonthlyBucket(totals.annual, view.annual)
   }
   return totals
