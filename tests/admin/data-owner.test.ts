@@ -24,7 +24,11 @@ describe("검증한 접속자의 개인 기본값", () => {
     expect(first.keys).not.toContain("Somang")
     expect(second.keys).toEqual(expect.arrayContaining(["b", "진소망", "Somang"]))
     expect(second.keys).not.toContain("Junhyuk")
-    expect(await resolvePersonalBranchManager(admin("a"))).toBe("Junhyuk")
+    // 매니저(BRANCH) 계정은 자기 담당(문준혁 → Junhyuk), 관리자는 전체("")가 기본이다.
+    expect(await resolvePersonalBranchManager({ ...admin("a"), role: "BRANCH" })).toBe("Junhyuk")
+    expect(await resolvePersonalBranchManager(admin("a"))).toBe("")
+    expect(await resolvePersonalBranchManager({ source: "bypass", role: "SUPER_ADMIN", name: "Dev", capabilities: [] })).toBe("")
+    expect(await resolvePersonalBranchManager({ source: "legacy", role: "BRANCH", name: "미연결", capabilities: [] })).toBe("__unmapped_current_user__")
   })
   it("기본 요청과 __me는 인증 계정으로 해석하고, 명시적 전체만 범위를 해제한다", async () => {
     const base = "https://example.test/api"

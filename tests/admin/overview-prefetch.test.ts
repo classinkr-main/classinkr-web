@@ -180,7 +180,7 @@ describe("prefetchOverviewInitialData — 스트리밍 계약(레인 반환, awa
 
     expect(buildBranchSummaryPayload).toHaveBeenCalledWith({
       team: "ALL",
-      manager: "Somang",
+      manager: "", // 관리자의 "내 담당" 기본값은 전체
       period: "Y",
       periodDate: NOW,
       includeBreakdown: false,
