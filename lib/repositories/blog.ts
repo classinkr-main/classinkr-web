@@ -1,9 +1,7 @@
 /**
  * Blog Repository — Supabase 전용
  *
- * 2026-06 듀얼 모드(JSON 폴백) 제거: data/blog-posts.json 은 읽기 전용 백업,
- * lib/blog-data.ts 는 레거시 참조용으로만 남아 있다.
- * 기존 lib/blog-data.ts 의 함수 시그니처를 유지
+ * data/blog-posts.json은 시드·백업용이다.
  */
 
 import "server-only";
@@ -11,6 +9,7 @@ import "server-only";
 import { cache } from "react";
 
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { createSupabasePublicReadClient } from "@/lib/supabase/public-read";
 import type { BlogPost as SupaBlogPost, BlogPostInsert, BlogPostUpdate } from "@/lib/supabase/database.types";
 import { sanitizePublicUrl } from "@/lib/safe-public-url";
 import { formatBlogDisplayDate, resolveDisplayDateSource } from "@/lib/blog-display";
@@ -74,6 +73,8 @@ function supabaseToLegacy(row: SupaBlogPost): BlogPost & { _uuid: string } {
     pageLayout: (row.page_layout ?? "standard") as "standard" | "minimal",
     status: dbStatusToLegacy(row.status),
     deletedAt: row.deleted_at ?? undefined,
+    visibility: row.visibility ?? "public",
+    ...(row.visibility === "unlisted" && row.share_token ? { shareToken: row.share_token } : {}),
     cta: {
       eyebrow: "도입 문의",
       title: row.cta_text ?? "우리 학원에 맞는 플랜이 궁금하다면?",
@@ -103,6 +104,7 @@ function legacyToSupabaseInsert(data: Partial<BlogPostInput>): BlogPostInsert {
     hero_image_url: data.heroImageUrl ?? null,
     featured: data.featured ?? false,
     status: legacyStatusToDb(data.status),
+    ...(data.visibility === undefined ? {} : { visibility: data.visibility }),
     seo_title: data.seoTitle ?? null,
     seo_description: data.seoDescription ?? null,
     benefit_items: data.benefitItems ?? [],
@@ -133,17 +135,33 @@ const LIST_COLUMNS = [
   "deleted_at",
 ].join(",")
 
-export async function getAllPosts(): Promise<BlogPost[]> {
-
+// 구 스키마에서 열이 없을 때만 재조회한다. 롤아웃 도중 스키마가 바뀌어도
+// 두 번째 조회의 실제 행으로 권한을 판단한다.
+async function readAdminBlogRows(
+  view: "list" | "trash" | "overview",
+  includeRestricted: boolean,
+): Promise<SupaBlogPost[]> {
   const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
-    .from("blog_posts")
-    .select(LIST_COLUMNS)
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false });
-
+  const columns = view === "overview" ? OVERVIEW_COLUMNS : LIST_COLUMNS;
+  function query(selection: string, scopeFilter: boolean) {
+    let rows = supabase.from(includeRestricted ? "blog_post_records" : "blog_posts").select(selection);
+    if (scopeFilter) rows = rows.eq("visibility", "public");
+    if (view === "trash") return rows.not("deleted_at", "is", null).order("deleted_at", { ascending: false });
+    rows = rows.is("deleted_at", null);
+    return view === "overview" ? rows : rows.order("created_at", { ascending: false });
+  }
+  const selection = includeRestricted && view !== "overview" ? "visibility,share_token" : "visibility";
+  let { data, error } = await query(`${columns},${selection}`, !includeRestricted);
+  if (error?.code === "42703" && /\b(visibility|share_token)\b/.test(error.message)) {
+    ({ data, error } = await query("*", false));
+  }
   if (error) throw new Error(`[blog] 조회 실패: ${error.message}`);
-  return (data as unknown as SupaBlogPost[]).map(supabaseToLegacy);
+  const rows = (data ?? []) as unknown as SupaBlogPost[];
+  return rows.filter(row => includeRestricted || (row.visibility ?? "public") === "public");
+}
+
+export async function getAllPosts(includeRestricted = false): Promise<BlogPost[]> {
+  return (await readAdminBlogRows("list", includeRestricted)).map(row => supabaseToLegacy({ ...row, content_markdown: null }));
 }
 
 const OVERVIEW_COLUMNS = [
@@ -160,26 +178,9 @@ const OVERVIEW_COLUMNS = [
 
 /** Admin Overview가 실제로 렌더하는 집계와 최근 4건만 반환한다. */
 export async function getAdminBlogOverviewSummary(): Promise<AdminBlogOverviewSummary> {
-  const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
-    .from("blog_posts")
-    .select(OVERVIEW_COLUMNS)
-    .is("deleted_at", null);
-
-  if (error) throw new Error(`[blog] Overview 조회 실패: ${error.message}`);
-
+  const rows = await readAdminBlogRows("overview", false);
   return buildAdminBlogOverviewSummary(
-    ((data ?? []) as unknown as Array<{
-      id: string;
-      title: string;
-      category: string | null;
-      author_name: string | null;
-      status: string | null;
-      cta_text: string | null;
-      cta_url: string | null;
-      published_at: string | null;
-      updated_at: string | null;
-    }>).map(
+    rows.map(
       (row): AdminBlogOverviewSourceRow => ({
         id: row.id,
         title: row.title,
@@ -223,7 +224,7 @@ export async function getRecentPublishedPosts(limit = 3): Promise<BlogPost[]> {
 }
 
 async function queryPublishedPosts(limit?: number): Promise<BlogPost[]> {
-  const supabase = await createSupabaseBlogReadClient();
+  const supabase = createSupabasePublicReadClient();
   for (let attempt = 1; attempt <= PUBLIC_BLOG_QUERY_ATTEMPTS; attempt += 1) {
     const timeout = createBlogQueryTimeout();
     try {
@@ -258,19 +259,6 @@ async function queryPublishedPosts(limit?: number): Promise<BlogPost[]> {
   throw new Error("[blog] 공개 글 조회 재시도 한도를 초과했습니다.");
 }
 
-export async function getPostBySlug(slug: string): Promise<BlogPost | null> {
-
-  const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
-    .from("blog_posts")
-    .select("*")
-    .eq("slug", slug)
-    .single();
-
-  if (error || !data) return null;
-  return supabaseToLegacy(data as SupaBlogPost);
-}
-
 // 조회 실패(timeout·5xx)와 "글이 없음"을 구분해서 던진다. 둘 다 null로 접으면
 // 순간 장애가 notFound()로 렌더되고, revalidate 주기 동안 정상 글이 404로 캐시된다(soft-404 증폭).
 // null은 진짜 미존재일 때만 반환하고, 실패는 throw해서 error 경계가 받게 한다.
@@ -278,13 +266,29 @@ export async function getPostBySlug(slug: string): Promise<BlogPost | null> {
 export const getPublishedPostBySlug = cache(async function getPublishedPostBySlug(
   slug: string,
 ): Promise<BlogPost | null> {
-  const supabase = await createSupabaseBlogReadClient();
+  return readPublishedPost({ visibility: "public", key: slug });
+});
+
+export function getUnlistedBlogPostByToken(token: string): Promise<BlogPost | null> {
+  if (!isUuidLike(token)) return Promise.resolve(null);
+  return readPublishedPost({ visibility: "unlisted", key: token });
+}
+
+/** 호출자가 ACTIVE 매니저 권한을 먼저 검증한다. */
+export function getManagerBlogPostBySlug(slug: string): Promise<BlogPost | null> {
+  return readPublishedPost({ visibility: "managers", key: slug });
+}
+
+async function readPublishedPost({
+  visibility, key,
+}: { visibility: NonNullable<BlogPost["visibility"]>; key: string }): Promise<BlogPost | null> {
+  const client = visibility === "public" ? createSupabasePublicReadClient() : createSupabaseAdminClient();
   const timeout = createBlogQueryTimeout();
   try {
-    const { data, error } = await supabase
-      .from("blog_posts")
-      .select("*")
-      .eq("slug", slug)
+    let query = client.from(visibility === "public" ? "blog_posts" : "blog_post_records").select("*");
+    if (visibility !== "public") query = query.eq("visibility", visibility);
+    const { data, error } = await query
+      .eq(visibility === "unlisted" ? "share_token" : "slug", key)
       .in("status", PUBLISHED_STATUS_VALUES)
       .is("deleted_at", null)
       .or(publishedAtVisibleFilter())
@@ -293,20 +297,21 @@ export const getPublishedPostBySlug = cache(async function getPublishedPostBySlu
 
     if (error && isAbortError(error)) {
       throw new Error(
-        `[blog] 공개 글 상세 조회 timeout after ${PUBLIC_BLOG_QUERY_TIMEOUT_MS}ms (${slug})`,
+        `[blog] 공개 글 상세 조회 timeout after ${PUBLIC_BLOG_QUERY_TIMEOUT_MS}ms`,
       );
     }
-    if (error) throw new Error(`[blog] 공개 글 상세 조회 실패(${slug}): ${error.message}`);
+    if (error) throw new Error(`[blog] 공개 글 상세 조회 실패 (${error.code || "unknown"})`);
     if (!data) return null;
     const row = data as SupaBlogPost;
+    if ((row.visibility ?? "public") !== visibility) return null;
     // createdAt 은 JSON-LD datePublished 폴백(published_at 없는 레거시 글)용 — 화면 날짜와 같은 규칙.
     return { ...supabaseToLegacy(row), createdAt: row.created_at ?? undefined };
   } finally {
     timeout.clear();
   }
-});
+}
 
-export async function getPostById(id: number | string): Promise<BlogPost | null> {
+export async function getPostById(id: number | string, includeRestricted = false): Promise<BlogPost | null> {
 
   // Supabase에서는 UUID로 검색해야 하므로 uuid 목록만 받아 hash 매칭
   // (legacy number id = hashUuidToNumber(uuid) 호환 유지)
@@ -318,12 +323,12 @@ export async function getPostById(id: number | string): Promise<BlogPost | null>
   if (!uuid) return null;
 
   const { data, error } = await supabase
-    .from("blog_posts")
+    .from(includeRestricted ? "blog_post_records" : "blog_posts")
     .select("*")
     .eq("id", uuid)
     .single();
 
-  if (error || !data) return null;
+  if (error || !data || (!includeRestricted && (data.visibility ?? "public") !== "public")) return null;
   return supabaseToLegacy(data as SupaBlogPost);
 }
 
@@ -337,7 +342,7 @@ export async function createPost(data: Partial<BlogPostInput>): Promise<BlogPost
   await assertBlogSlugAvailable(supabase, insert.slug);
 
   const { data: row, error } = await supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .insert(insert)
     .select()
     .single();
@@ -353,7 +358,9 @@ export async function createPost(data: Partial<BlogPostInput>): Promise<BlogPost
 export async function updatePost(
   id: number,
   data: Partial<BlogPostInput>,
-  uuid?: string
+  uuid?: string,
+  includeRestricted = false,
+  expectedUpdatedAt?: string,
 ): Promise<BlogPost | null> {
 
   // Supabase에서는 UUID 사용
@@ -362,6 +369,7 @@ export async function updatePost(
   if (!targetUuid) return null;
 
   const update: BlogPostUpdate = {};
+  if (data.visibility !== undefined) update.visibility = data.visibility;
   if (data.title !== undefined) update.title = data.title;
   if (data.slug !== undefined) update.slug = resolveBlogSlug(data.slug, data.title);
   if (data.excerpt !== undefined) update.excerpt = data.excerpt;
@@ -403,101 +411,75 @@ export async function updatePost(
     await assertBlogSlugAvailable(supabase, update.slug, targetUuid);
   }
 
-  const { data: row, error } = await supabase
-    .from("blog_posts")
+  let query = supabase
+    .from("blog_post_records")
     .update(update)
-    .eq("id", targetUuid)
-    .select()
-    .single();
+    .match(includeRestricted ? { id: targetUuid } : { id: targetUuid, visibility: "public" });
+  if (expectedUpdatedAt !== undefined) {
+    query = query.eq("updated_at", expectedUpdatedAt).is("deleted_at", null);
+  }
+  const { data: row, error } = await query.select().maybeSingle();
 
   if (error && isUniqueViolation(error)) throw new Error(BLOG_SLUG_CONFLICT_MESSAGE);
-  if (error || !row) return null;
+  if (error) throw new Error(`[blog] 수정 실패: ${error.message}`);
+  if (!row) return null;
   return supabaseToLegacy(row as SupaBlogPost);
 }
 
 /* ─── DELETE (소프트 삭제) ─── */
 
-export async function trashPost(id: number, uuid?: string): Promise<boolean> {
+export async function trashPost(id: number, uuid?: string, includeRestricted = false): Promise<boolean> {
 
   const supabase = createSupabaseAdminClient();
   const targetUuid = uuid ?? (await findUuidByLegacyId(id, supabase));
   if (!targetUuid) return false;
 
-  const { error } = await supabase
-    .from("blog_posts")
+  const { data: row, error } = await supabase
+    .from("blog_post_records")
     .update({ deleted_at: new Date().toISOString() })
-    .eq("id", targetUuid);
+    .match(includeRestricted ? { id: targetUuid } : { id: targetUuid, visibility: "public" })
+    .select("id").maybeSingle();
 
-  return !error;
+  if (error) throw new Error(`[blog] 휴지통 이동 실패: ${error.message}`);
+  return Boolean(row);
 }
 
-export async function restorePost(id: number, uuid?: string): Promise<BlogPost | null> {
+export async function restorePost(id: number, uuid?: string, includeRestricted = false): Promise<BlogPost | null> {
 
   const supabase = createSupabaseAdminClient();
   const targetUuid = uuid ?? (await findUuidByLegacyId(id, supabase));
   if (!targetUuid) return null;
 
   const { data: row, error } = await supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .update({ deleted_at: null })
-    .eq("id", targetUuid)
+    .match(includeRestricted ? { id: targetUuid } : { id: targetUuid, visibility: "public" })
     .select()
-    .single();
+    .maybeSingle();
 
-  if (error || !row) return null;
+  if (error) throw new Error(`[blog] 복원 실패: ${error.message}`);
+  if (!row) return null;
   return supabaseToLegacy(row as SupaBlogPost);
 }
 
-export async function getTrashedPosts(): Promise<BlogPost[]> {
-
-  const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
-    .from("blog_posts")
-    .select(LIST_COLUMNS)
-    .not("deleted_at", "is", null)
-    .order("deleted_at", { ascending: false });
-
-  if (error) throw new Error(`[blog] 휴지통 조회 실패: ${error.message}`);
-  return (data as unknown as SupaBlogPost[]).map(supabaseToLegacy);
+export async function getTrashedPosts(includeRestricted = false): Promise<BlogPost[]> {
+  return (await readAdminBlogRows("trash", includeRestricted)).map(row => supabaseToLegacy({ ...row, content_markdown: null }));
 }
 
-export async function permanentDeletePost(id: number, uuid?: string): Promise<boolean> {
+export async function permanentDeletePost(id: number, uuid?: string, includeRestricted = false): Promise<boolean> {
 
   const supabase = createSupabaseAdminClient();
   const targetUuid = uuid ?? (await findUuidByLegacyId(id, supabase));
   if (!targetUuid) return false;
 
-  const { error } = await supabase
-    .from("blog_posts")
+  const { data: row, error } = await supabase
+    .from("blog_post_records")
     .delete()
-    .eq("id", targetUuid);
+    .match(includeRestricted ? { id: targetUuid } : { id: targetUuid, visibility: "public" })
+    .select("id").maybeSingle();
 
-  return !error;
-}
-
-/**
- * generateStaticParams 전용: cookies() 없이 admin client로 published slug 목록 반환
- * 일반 서버 컴포넌트는 getPublishedPosts() 사용
- */
-export async function getPublishedSlugsForStaticParams(): Promise<{ slug: string }[]> {
-  try {
-    const supabase = createSupabaseAdminClient();
-    const timeout = createBlogQueryTimeout();
-    try {
-      const { data } = await supabase
-        .from("blog_posts")
-        .select("slug")
-        .in("status", PUBLISHED_STATUS_VALUES)
-        .is("deleted_at", null)
-        .or(publishedAtVisibleFilter())
-        .abortSignal(timeout.signal);
-      return (data ?? []).map((row) => ({ slug: row.slug as string }));
-    } finally {
-      timeout.clear();
-    }
-  } catch {
-    return [];
-  }
+  if (error) throw new Error(`[blog] 영구 삭제 실패: ${error.message}`);
+  return Boolean(row);
 }
 
 // 사이트맵·RSS 전용 컬럼 — 공개 날짜 신호(lastmod·lastBuildDate)의 원천인 content_updated_at 을 더 읽는다.
@@ -536,7 +518,7 @@ async function querySitemapRows(supabase: BlogSupabaseClient, columns: string) {
 
 export async function getPublishedPostsForStaticSitemap(): Promise<BlogPost[]> {
 
-  const supabase = createSupabaseAdminClient();
+  const supabase = createSupabasePublicReadClient();
   let { data, error } = await querySitemapRows(supabase, SITEMAP_COLUMNS);
 
   if (error && isMissingContentUpdatedAtColumn(error)) {
@@ -602,7 +584,7 @@ async function resolveRelatedUuids(
 ): Promise<string[]> {
   if (!legacyIds || legacyIds.length === 0) return [];
   const { data, error } = await supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .select("id")
     .is("deleted_at", null);
   if (error || !data) return [];
@@ -665,7 +647,7 @@ async function assertBlogSlugAvailable(
   slug: string,
   exceptId?: string
 ): Promise<void> {
-  let query = supabase.from("blog_posts").select("id").eq("slug", slug).limit(1);
+  let query = supabase.from("blog_post_records").select("id").eq("slug", slug).limit(1);
   if (exceptId) query = query.neq("id", exceptId);
 
   const { data, error } = await query;
@@ -684,7 +666,7 @@ async function findUuidByLegacyId(
   if (!Number.isFinite(legacyId)) return null;
   // legacy number id = hashUuidToNumber(uuid) — id 컬럼만 받아 해시 매칭 (전체 글 로드 불필요)
   const { data, error } = await supabase
-    .from("blog_posts")
+    .from("blog_post_records")
     .select("id")
     .is("deleted_at", null);
   if (error || !data) return null;
@@ -693,8 +675,4 @@ async function findUuidByLegacyId(
     (data as { id: string }[]).find((row) => hashUuidToNumber(row.id) === legacyId)?.id ??
     null
   );
-}
-
-async function createSupabaseBlogReadClient() {
-  return createSupabaseAdminClient();
 }

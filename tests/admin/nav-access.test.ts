@@ -839,7 +839,7 @@ describe("(c) 착지 경로는 그 계정에게 숨김이 아니다", () => {
     expect(login).not.toContain('"/admin/overview"')
     expect(login).not.toContain('"/admin/branch/ledger"')
     expect([...login.matchAll(/resolveAdminLandingHref\(/g)]).toHaveLength(2)
-    expect(login).toContain("adminRequestReturnHref(profile.role) ?? resolveAdminLandingHref")
+    expect(login).toContain("adminReturnHref(profile.role) ?? resolveAdminLandingHref")
     // Supabase 경로는 nav_preset 을 읽어 넘기고(지정 계정 → Overview), 컬럼이 없으면 3컬럼으로 폴백한다.
     expect(login).toContain('.select("display_name, role, status, nav_preset")')
     expect(login).toContain('.select("display_name, role, status")')

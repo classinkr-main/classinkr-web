@@ -225,6 +225,8 @@ export const SCHEMA_CONTRACT_MIGRATIONS = [
   // 한국팀·본사 담당자 표(2026-11-26) — 갈매봇·위컴 1:1 담당자 안내. RLS deny-all. 미적용이면 안내는 빈 표로 돌고
   // 카드에 "담당자 표를 읽지 못했습니다"가 붙는다(warning).
   "supabase/migrations/20261126_internal_team_contacts.sql",
+  "supabase/migrations/20261203101555_blog_post_visibility.sql",
+  "supabase/migrations/20261203101556_blog_draft_reviews.sql",
 ] as const
 
 export const SCHEMA_PROBES: SchemaProbe[] = [
@@ -297,6 +299,38 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
     forbidden: { operator: "neq", column: "status", value: "PUBLISHED" },
     migration: "supabase/migrations/20260818_rls_blog_posts_patch_notes.sql",
     impact: "발행 전 초안·휴지통 글이 anon 키로 읽히고 쓰기까지 열려 있다.",
+  },
+  {
+    kind: "table",
+    table: "blog_post_records",
+    label: "블로그 공개 범위와 링크 토큰",
+    columns: ["id", "visibility", "share_token"],
+    migration: "supabase/migrations/20261203101555_blog_post_visibility.sql",
+    impact: "일부 공개 글 저장·열람에 필요한 열이 없습니다.",
+  },
+  {
+    kind: "anon",
+    table: "blog_post_records",
+    label: "링크·매니저 전용 글의 익명 테이블 열람 차단",
+    forbidden: { operator: "neq", column: "visibility", value: "public" },
+    migration: "supabase/migrations/20261203101555_blog_post_visibility.sql",
+    impact: "일부 공개 글이 공개 API에 노출될 수 있습니다.",
+  },
+  {
+    kind: "table",
+    table: "blog_draft_reviews",
+    label: "블로그 초안 첨삭",
+    columns: ["id", "post_id", "author_name", "author_user_id", "comment", "suggestion", "quote",
+      "from_pos", "to_pos", "source_hash", "created_at", "resolved_at", "resolved_by"],
+    migration: "supabase/migrations/20261203101556_blog_draft_reviews.sql",
+    impact: "초안의 첨삭을 조회·저장할 수 없습니다.",
+  },
+  {
+    kind: "anon",
+    table: "blog_draft_reviews",
+    label: "초안 첨삭 익명 열람 차단",
+    migration: "supabase/migrations/20261203101556_blog_draft_reviews.sql",
+    impact: "내부 검토 의견이 공개 API에 노출될 수 있습니다.",
   },
   {
     kind: "anon",

@@ -76,6 +76,8 @@ export interface BlogPost {
   hero_image_url: string | null;
   featured: boolean;
   status: BlogPostStatus;
+  visibility: import("@/lib/blog-types").BlogPostVisibility;
+  share_token: string | null;
   seo_title: string | null;
   seo_description: string | null;
   benefit_items: string[];
@@ -757,8 +759,9 @@ export type AdminProfileInsert = Omit<
 
 export type BlogPostInsert = Omit<
   BlogPost,
-  "id" | "created_at" | "updated_at" | "content_updated_at"
+  "id" | "created_at" | "updated_at" | "content_updated_at" | "visibility" | "share_token"
 > & {
+  visibility?: BlogPost["visibility"];
   id?: string;
   created_at?: string;
   updated_at?: string;
@@ -799,7 +802,7 @@ export type AdminProfileUpdate = Partial<
   Omit<AdminProfile, "user_id" | "created_at">
 >;
 export type BlogPostUpdate = Partial<
-  Omit<BlogPost, "id" | "created_at">
+  Omit<BlogPost, "id" | "created_at" | "share_token">
 >;
 export type LeadUpdate = Partial<Omit<Lead, "id" | "created_at">>;
 export type UserProfileUpdate = Partial<Omit<UserProfile, "id" | "created_at">>;
@@ -864,13 +867,20 @@ export type NewsletterSubscriberUpdate = Partial<
 
 export interface Database {
   public: {
+    Views: {
+      blog_posts: {
+        Row: BlogPost;
+        Insert: BlogPostInsert;
+        Update: BlogPostUpdate;
+      };
+    };
     Tables: {
       admin_profiles: {
         Row: AdminProfile;
         Insert: AdminProfileInsert;
         Update: AdminProfileUpdate;
       };
-      blog_posts: {
+      blog_post_records: {
         Row: BlogPost;
         Insert: BlogPostInsert;
         Update: BlogPostUpdate;

@@ -4,6 +4,10 @@
   ],
   "crons": [
     {
+      "path": "/api/cron/weekly-crm-alert",
+      "schedule": "0 8 * * 5"
+    },
+    {
       "path": "/api/cron/automation",
       "schedule": "0 9 * * *"
     },

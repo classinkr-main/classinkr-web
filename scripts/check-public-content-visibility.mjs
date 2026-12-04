@@ -37,6 +37,10 @@ const supabase = createClient(supabaseUrl, supabaseKey, {
   },
 })
 
+const publicBlogClient = createClient(supabaseUrl, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, {
+  auth: { autoRefreshToken: false, persistSession: false },
+})
+
 const [latestBlog, latestUpdateDoc] = await Promise.all([
   fetchLatestPublishedBlogPost(),
   fetchLatestPublicUpdateDoc(),
@@ -81,7 +85,7 @@ function assertIncludes(haystack, needle, label) {
 
 async function fetchLatestPublishedBlogPost() {
   const now = new Date().toISOString()
-  const { data, error } = await supabase
+  const { data, error } = await publicBlogClient
     .from("blog_posts")
     .select("slug,title,published_at,created_at")
     .in("status", ["PUBLISHED", "published"])

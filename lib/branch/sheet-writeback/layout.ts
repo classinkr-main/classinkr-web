@@ -41,6 +41,7 @@ export function isRevLayoutError(v: RevLayout | RevLayoutError): v is RevLayoutE
 export function resolveRevLayout(
   headerRow: Array<string | number | null>,
   refFy: number,
+  purpose: "write" | "reconcile" = "write",
 ): RevLayout | RevLayoutError {
   const fail = (detail: string): RevLayoutError => ({ error: "layout_changed", detail })
 
@@ -75,11 +76,16 @@ export function resolveRevLayout(
       continue
     }
 
+    // The live sheet pairs week amounts with a confirmation checkbox. Only the
+    // read-only reconciliation accepts this layout and keeps the original indices.
+    if (purpose === "reconcile" && text === "✓" && WEEK_HEADER_RE.test(headerText(headerRow[col - 1]))) continue
+
     if (WEEK_HEADER_RE.test(text)) {
       const current = monthBlocks[monthBlocks.length - 1]
       if (!current) return fail(`월 머리 앞에 주차 머리가 있습니다(${colToA1(col)})`)
       const lastCol = current.weekCols.length > 0 ? current.weekCols[current.weekCols.length - 1] : current.totalCol
-      if (col !== lastCol + 1) return fail(`${current.ym} 주차 칸이 떨어져 있습니다(${colToA1(col)})`)
+      const followsCheckbox = purpose === "reconcile" && col === lastCol + 2 && headerText(headerRow[col - 1]) === "✓"
+      if (col !== lastCol + 1 && !followsCheckbox) return fail(`${current.ym} 주차 칸이 떨어져 있습니다(${colToA1(col)})`)
       if (current.weekCols.length >= 5) return fail(`${current.ym} 주차 칸이 5개를 넘습니다`)
       current.weekCols.push(col)
       continue

@@ -61,7 +61,7 @@ export function isTrackingExcludedPath(pathname: string | null | undefined): boo
  * 헤더·푸터·챗봇·플로팅 CTA·채널톡·동의 배너를 걷어내는 경로 — 결제·신청 터널과 내부 화면.
  * 예전 AppChrome 가드(`startsWith`)와 같은 느슨한 접두 매칭을 유지한다.
  */
-const CHROME_HIDDEN_PREFIXES = ["/admin", "/checkout", "/receipt"] as const
+const CHROME_HIDDEN_PREFIXES = ["/admin", "/checkout", "/receipt", "/share/blog/"] as const
 
 export function hidesPublicChrome(pathname: string | null | undefined): boolean {
   if (!pathname) return false

@@ -17,7 +17,7 @@ import BlogPostTable from "@/components/admin/BlogPostTable"
 import ShowMore, { useVisibleCount } from "@/components/admin/ui/ShowMore"
 import DeleteConfirmDialog from "@/components/admin/DeleteConfirmDialog"
 import ContentHub, { ContentHubSegmented } from "@/components/admin/blog/ContentHub"
-import { adminFetch, adminFetchJsonCached } from "@/lib/admin-client"
+import { adminFetch, adminFetchJson } from "@/lib/admin-client"
 import { CONTENT_HUB_PERIODS, isContentHubPeriod, type ContentHubPeriod } from "@/lib/admin/content-hub"
 import type { BlogPost } from "@/lib/blog-types"
 import { useUrlState } from "@/lib/use-url-state"
@@ -54,20 +54,22 @@ export default function AdminBlogPage() {
     const [actionError, setActionError] = useState<string | null>(null)
     const [listError, setListError] = useState<string | null>(null)
 
-    const fetchPosts = useCallback(async (force = false) => {
+    const fetchPosts = useCallback(async () => {
         setLoading(true)
         try {
             const [data, trashData] = await Promise.all([
-                adminFetchJsonCached<{ posts: BlogPost[] }>("/api/admin/blog", undefined, { ttlMs: 60_000, force }),
-                adminFetchJsonCached<{ posts: BlogPost[] }>("/api/admin/blog?trash=1", undefined, { ttlMs: 60_000, force }),
+                adminFetchJson<{ posts: BlogPost[] }>("/api/admin/blog?includeRestricted=1", { cache: "no-store" }),
+                adminFetchJson<{ posts: BlogPost[] }>("/api/admin/blog?trash=1&includeRestricted=1", { cache: "no-store" }),
             ])
             setPosts(data.posts)
             setTrashedPosts(trashData.posts)
             setListError(null)
         } catch {
+            setPosts([])
+            setTrashedPosts([])
             // 무음 실패는 빈 목록("등록된 글이 없습니다")으로 위장된다 — 실패를 배너로 구분한다
             // (2026-08-18, 실패≠빈상태).
-            setListError("글 목록을 불러오지 못했습니다. 표시된 목록이 최신이 아닐 수 있습니다.")
+            setListError("글 목록을 불러오지 못했습니다. 다시 시도해 주세요.")
         } finally {
             setLoading(false)
         }
@@ -79,7 +81,7 @@ export default function AdminBlogPage() {
 
     const handleRefresh = () => {
         setRefresh((prev) => ({ token: prev.token + 1, at: Date.now() }))
-        void fetchPosts(true)
+        void fetchPosts()
     }
 
     const openManage = (nextTab: BlogTab) => {
@@ -185,6 +187,9 @@ export default function AdminBlogPage() {
                 method: "POST",
                 body: JSON.stringify({
                     ...post,
+                    shareToken: undefined,
+                    _uuid: undefined,
+                    id: undefined,
                     title: `${post.title} (복사)`,
                     slug: "",
                     status: "draft",
@@ -220,8 +225,8 @@ export default function AdminBlogPage() {
     const privateCount = posts.length - publishedCount
     const TABS: { key: BlogTab; label: string; count: number }[] = [
         { key: "all", label: "전체", count: posts.length },
-        { key: "published", label: "공개", count: publishedCount },
-        { key: "private", label: "비공개", count: privateCount },
+        { key: "published", label: "발행", count: publishedCount },
+        { key: "private", label: "미발행", count: privateCount },
         { key: "trash", label: "휴지통", count: trashedPosts.length },
     ]
 

@@ -6,6 +6,7 @@
  *     (CRM 홈 10분)을 절반에서 잘라먹던 문제.
  *  2) 지속 계층이 sessionStorage뿐이라 새 탭·브라우저 재시작이면 무조건 콜드였던 문제.
  */
+import { getBlogTemplateStore, readBlogDraft, storeBlogDraft } from "@/lib/admin/blog-editor-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 // 브라우저 Storage 흉내 — 항목은 own 프로퍼티, 메서드는 프로토타입에 둬야
@@ -165,6 +166,20 @@ describe("무효화", () => {
 
     expect(client.getCachedAdminJson("/api/admin/crm/customers/unified?q=가나", { cacheKey: scoped, allowExpired: true })).toBeNull()
     expect(client.getCachedAdminJson("/api/admin/crm/customers/unified?q=다라", { cacheKey: "picker:q=다라", allowExpired: true })).toEqual({ v: 2 })
+  })
+
+  it("제한 글 임시본과 템플릿은 탭에만 두고 로그아웃하면 지운다", () => {
+    const key = "admin-blog-editor-new"
+    storeBlogDraft(key, "공개 초안", false)
+    storeBlogDraft(key, "링크 전용 초안", true)
+    const templates = getBlogTemplateStore("templates", true)
+    templates.storage.setItem(templates.key, "첨삭 중인 내용")
+    expect(localStore.getItem(key)).toBeNull()
+    expect(readBlogDraft(key, true)).toBe("링크 전용 초안")
+    expect(readBlogDraft(key, false)).toBeNull()
+    client.clearAdminSessionStorage()
+    expect(readBlogDraft(key, true)).toBeNull()
+    expect(templates.storage.getItem(templates.key)).toBeNull()
   })
 
   it("로그아웃 정리가 두 계층을 모두 비운다", () => {

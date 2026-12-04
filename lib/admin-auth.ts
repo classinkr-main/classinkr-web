@@ -13,6 +13,7 @@ import type { AdminProfile, Database } from "@/lib/supabase/database.types"
 // 토큰 검증 규칙(getClaims 우선 + getUser 폴백)은 프록시와 API 가드가 공유한다.
 // 정본은 lib/supabase/middleware.ts에 있고, 이 모듈은 그 규칙을 그대로 쓴다.
 import { verifySupabaseAuthUser } from "@/lib/supabase/middleware"
+import { createSupabaseServerClient } from "@/lib/supabase/server"
 import {
   getSupabaseBrowserEnv,
   hasSupabaseBrowserEnv,
@@ -665,6 +666,29 @@ export async function getVerifiedAdminContext(
   if (supabase) return supabase
 
   return getLegacyAdminContext(req)
+}
+
+/** Read the current staff profile for restricted content on every request. */
+export async function getActiveAdminPageRole(): Promise<AdminApiRole | "anonymous" | "forbidden"> {
+  if (!hasSupabaseBrowserEnv()) return "anonymous"
+  const supabase = await createSupabaseServerClient()
+  const user = await verifySupabaseAuthUser(supabase.auth)
+  if (!user) return "anonymous"
+
+  const { data: profile, error } = await supabase
+    .from("admin_profiles")
+    .select("role, status")
+    .eq("user_id", user.id)
+    .maybeSingle()
+  if (error) throw new Error("관리자 계정의 권한을 확인하지 못했습니다.", { cause: error })
+  if (profile?.status !== "ACTIVE") return "forbidden"
+  return normalizeAdminApiRole(profile.role) ?? "forbidden"
+}
+
+export async function getActiveAdminPageAccess() {
+  const role = await getActiveAdminPageRole()
+  if (role === "anonymous") return "anonymous"
+  return hasAdminApiRole(role, STAFF_ADMIN_API_ROLES) ? "allowed" : "forbidden"
 }
 
 export function hasAdminCapability(

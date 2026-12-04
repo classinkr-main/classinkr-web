@@ -2,9 +2,7 @@
 
 import { useState } from "react"
 import { Pause, Play } from "lucide-react"
-import { HOME_COPY } from "./home-copy"
-
-const { academies } = HOME_COPY
+import { HOME_ACADEMIES_COPY as academies } from "./home-copy"
 
 // 같은 목록 두 벌을 이어 붙이고 트랙을 -50% 옮긴다(globals.css @keyframes marquee). 벌마다 끝에 간격(pr-14)을 넣어
 // 두 벌 폭이 정확히 같아야 이음매가 튀지 않는다. 동작 줄이기에서는 흐름을 끄고 한 벌을 여러 줄로 펼친다

@@ -32,7 +32,7 @@ describe("배너 위치와 알림(C5)", () => {
     const chrome = read("components/AppChrome.tsx")
     const skip = chrome.indexOf("본문 바로가기")
     const banner = chrome.indexOf("<ConsentBanner />")
-    const header = chrome.indexOf("<ConditionalHeader />")
+    const header = chrome.indexOf("<Header />")
     expect(skip).toBeGreaterThan(0)
     expect(banner).toBeGreaterThan(skip)
     expect(header).toBeGreaterThan(banner)

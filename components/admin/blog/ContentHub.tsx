@@ -29,7 +29,7 @@ import {
   type ContentHubPeriod,
   type ContentHubSort,
 } from "@/lib/admin/content-hub"
-import { getBlogPostPath } from "@/lib/blog-slug-route"
+import { getBlogReaderPath } from "@/lib/blog-reader-link"
 import { DEFAULT_BLOG_CTA, type BlogPost } from "@/lib/blog-types"
 
 const NUMBER = new Intl.NumberFormat("ko-KR")
@@ -590,6 +590,7 @@ function ContentPreview({
 
   const post = item.post
   const media = item.media
+  const readerPath = post && getBlogReaderPath(post)
   const metrics: Array<[string, string]> = post
     ? [
         ["기간 조회", item.views === null ? "-" : `${NUMBER.format(item.views)}회`],
@@ -702,15 +703,15 @@ function ContentPreview({
             >
               에디터에서 열기
             </button>
-            <a
-              href={getBlogPostPath(post.slug)}
+            {readerPath && <a
+              href={readerPath}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex h-10 min-w-[140px] flex-1 items-center justify-center gap-1.5 rounded-md bg-[rgba(0,0,0,0.05)] text-[14px] font-semibold text-[#111110] transition-colors hover:bg-[rgba(0,0,0,0.08)]"
             >
-              공개 페이지
+              글 열기
               <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
-            </a>
+            </a>}
           </div>
         </>
       ) : media?.permalink ? (

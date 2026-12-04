@@ -48,6 +48,13 @@ npm run check:db --  --strict
 
 ## 배포 순서 규칙
 
+### 블로그 열람 범위와 초안 첨삭
+
+[열람 범위·호환 뷰](../../supabase/migrations/20261203101555_blog_post_visibility.sql), [초안 첨삭 테이블](../../supabase/migrations/20261203101556_blog_draft_reviews.sql) 순서로 서울 프로젝트에 적용한다. 각각 짧은 트랜잭션이며 락 대기가 4초를 넘으면 롤백된다. 잠금 경합이 해소된 뒤 해당 파일부터 재실행한다. `npm run check:db`로 두 계약을 확인한다.
+
+기존 글은 `blog_post_records` 테이블로 이름만 바뀌고 기본 열람 범위는 전체 공개다. 기존 배포와 공개 화면이 접근하는 `blog_posts` 호환 뷰에는 전체 공개 범위의 행만 있다. 이전 배포의 서비스 역할도 이 뷰를 통해 제한 글을 읽거나 바꿀 수 없다. 익명·일반 인증 계정에는 원본 테이블의 RLS가 추가로 적용되며, 발행 상태·예약 시각·휴지통을 확인한다. 새 배포의 관리자 글쓰기와 첨삭은 원본 테이블에 접근한다. 공개로 이미 전달됐던 본문·이미지와 과거 캐시는 별도로 다루며 기존 배포 주소의 Vercel 접근 보호를 유지한다.
+
+
 ### 견적 팀 템플릿
 
 [20261021_quote_team_templates.sql](../../supabase/migrations/20261021_quote_team_templates.sql)은

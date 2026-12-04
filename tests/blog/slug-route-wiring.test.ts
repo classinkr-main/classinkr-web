@@ -29,7 +29,11 @@ describe("blog slug route wiring", () => {
     "%s revalidates the path the ISR cache actually lives on",
     (file) => {
       const source = read(file)
-      expect(source).toContain("revalidatePath(getBlogPostRevalidatePath(slug))")
+      expect(source).toContain('from "@/lib/server/revalidate-blog"')
+      expect(source).toMatch(/\brevalidatePublicBlogSurfaces\(/)
+      const shared = read("lib/server/revalidate-blog.ts")
+      expect(shared).toContain("revalidatePath(getBlogPostRevalidatePath(slug))")
+      expect(shared).toContain('revalidatePath("/blog/[slug]", "page")')
       expect(source).not.toContain("revalidatePath(`/blog/${slug}`)")
     }
   )

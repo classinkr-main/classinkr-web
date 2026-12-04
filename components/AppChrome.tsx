@@ -9,11 +9,11 @@ import { useConsent } from "@/lib/consent/useConsent"
 import { cn } from "@/lib/utils"
 import { hidesPublicChrome, isTrackingExcludedPath } from "@/lib/tracking-paths"
 
-const ConditionalHeader = dynamic(() =>
-  import("@/components/sections/ConditionalHeader").then((mod) => mod.ConditionalHeader)
+const Header = dynamic(() =>
+  import("@/components/sections/Header").then((mod) => mod.Header)
 )
-const ConditionalFooter = dynamic(() =>
-  import("@/components/sections/ConditionalFooter").then((mod) => mod.ConditionalFooter)
+const Footer = dynamic(() =>
+  import("@/components/sections/Footer").then((mod) => mod.Footer)
 )
 const ConsentBanner = dynamic(
   () => import("@/components/consent/ConsentBanner").then((mod) => mod.ConsentBanner),
@@ -139,7 +139,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
       {/* 쿠키 배너는 화면 아래에 고정되지만 DOM 은 스킵 링크 바로 뒤에 둔다 — 키보드·화면 읽기 사용자가
           첫 방문에 Tab 두 번 안에 배너에 닿는다(쿠키 점검 C5). 포커스를 배너에 가두지는 않는다 */}
       {showPublicChrome ? <ConsentBanner /> : null}
-      {showPublicChrome ? <ConditionalHeader /> : null}
+      {showPublicChrome ? <Header /> : null}
       {/* 공개만 스킵 링크 목적지, selection 유틸은 어드민만(공개는 site-base) */}
       <main
         id={showPublicChrome ? "main" : undefined}
@@ -155,7 +155,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           children
         )}
       </main>
-      {showPublicChrome ? <ConditionalFooter /> : null}
+      {showPublicChrome ? <Footer /> : null}
       {showGoogleTag ? <GoogleAdsScript analytics={consentChoice.analytics} /> : null}
       {showAnalytics ? (
         <>

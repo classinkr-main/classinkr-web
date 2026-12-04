@@ -73,14 +73,25 @@ export function toFormattedCell(cell: SheetsApiCell): FormattedCell {
   return out
 }
 
-export async function readRangeWithFormat(spreadsheetId: string, range: string): Promise<FormattedCell[][]> {
+export async function readRangeWithFormat(spreadsheetId: string, range: string, expectedSheetId?: number): Promise<FormattedCell[][]> {
   return withRetry(async () => {
+    let resolved = range
+    if (expectedSheetId != null) {
+      const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets(properties(sheetId,title))" })
+      const tab = metadata.data.sheets?.find(s => s.properties?.sheetId === expectedSheetId)?.properties
+      const separator = range.lastIndexOf("!")
+      if (!tab?.title || separator < 0) throw new Error("매출 원본 탭을 확인할 수 없습니다")
+      resolved = "'" + tab.title.replaceAll("'", "''") + "'" + range.slice(separator)
+    }
     const res = await sheets.spreadsheets.get({
       spreadsheetId,
-      ranges: [range],
+      ranges: [resolved],
       includeGridData: true,
-      fields: FORMATTED_CELL_FIELDS,
+      fields: expectedSheetId == null ? FORMATTED_CELL_FIELDS : "sheets.properties.sheetId," + FORMATTED_CELL_FIELDS,
     })
+    if (expectedSheetId != null && res.data.sheets?.[0]?.properties?.sheetId !== expectedSheetId) {
+      throw new Error("조회 중 매출 원본 탭이 변경됐습니다")
+    }
     const data = res.data.sheets?.[0]?.data?.[0]?.rowData ?? []
     return data.map((row) => (row.values ?? []).map((cell) => toFormattedCell(cell as SheetsApiCell)))
   }, range)

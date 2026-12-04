@@ -3,6 +3,7 @@
 import { Copy, Pencil, Trash2, Star, Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { BlogThumb } from "@/components/blog/BlogThumb"
+import { BLOG_AUDIENCES, getBlogReaderPath } from "@/lib/blog-reader-link"
 import type { BlogPost, BlogPostStatus } from "@/lib/blog-types"
 
 interface BlogPostTableProps {
@@ -18,7 +19,7 @@ interface BlogPostTableProps {
 }
 
 const STATUS_LABEL: Record<BlogPostStatus, string> = {
-    published: "공개",
+    published: "발행",
     draft: "초안",
     review: "검토 중",
     archived: "보관",
@@ -58,6 +59,7 @@ export default function BlogPostTable({
                 <tbody>
                     {posts.map((post) => {
                         const isPublished = post.status === "published"
+                        const readerPath = getBlogReaderPath(post)
                         const labels = post.tags.filter(Boolean).slice(0, 3)
                         return (
                             <tr
@@ -81,6 +83,8 @@ export default function BlogPostTable({
                                         <span className={`font-medium line-clamp-1 ${isPublished ? "text-[#111110]" : "text-[#1a1a1a]/45"}`}>
                                             {post.title}
                                         </span>
+                                        {isPublished && <span className="shrink-0 text-xs text-[#615D59]">{BLOG_AUDIENCES[post.visibility ?? "public"].label}</span>}
+                                        {readerPath && <a href={readerPath} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className="shrink-0 text-xs text-[#084734] underline">글 열기</a>}
                                         {post.featured && (
                                             <span className="shrink-0 rounded border border-[#A8741A]/40 px-1.5 py-px text-[10px] font-semibold text-[#A8741A]">주요</span>
                                         )}
@@ -119,7 +123,7 @@ export default function BlogPostTable({
                                             variant="ghost"
                                             size="icon"
                                             onClick={(e) => { e.stopPropagation(); onTogglePublished(post) }}
-                                            title={isPublished ? "비공개로 전환" : "공개로 전환"}
+                                            title={isPublished ? "초안으로 전환" : "설정한 열람 범위로 발행"}
                                             className="active:scale-90 transition-transform duration-75"
                                         >
                                             {isPublished

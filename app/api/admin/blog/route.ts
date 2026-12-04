@@ -1,5 +1,6 @@
 ﻿import { NextRequest, NextResponse } from "next/server"
-import { revalidatePath } from "next/cache"
+import { revalidatePublicBlogSurfaces } from "@/lib/server/revalidate-blog"
+import { isBlogPostVisibility } from "@/lib/blog-types"
 import {
   createPost,
   getAdminBlogOverviewSummary,
@@ -7,24 +8,13 @@ import {
   getTrashedPosts,
   isBlogSlugConflictError,
 } from "@/lib/repositories/blog"
-import { verifyAdmin } from "@/lib/admin-auth"
+import { getActiveAdminPageAccess, hasAdminApiRole, requireVerifiedAdminContext } from "@/lib/admin-auth"
 import { adminCachedJson } from "@/lib/admin-api-response"
 import { validatePublicMarkdownContent } from "@/lib/admin/public-content-validation"
-import { getBlogPostRevalidatePath } from "@/lib/blog-slug-route"
-
-function revalidatePublicBlogSurfaces(slug?: string) {
-  revalidatePath("/blog")
-  revalidatePath("/blog/rss.xml")
-  revalidatePath("/sitemap.xml")
-  revalidatePath("/updates")
-  revalidatePath("/about")
-  // 한글 슬러그 글의 ISR 캐시는 proxy 가 rewrite 한 토큰 경로에 붙는다(lib/blog-slug-route.ts).
-  if (slug) revalidatePath(getBlogPostRevalidatePath(slug))
-}
 
 export async function GET(req: NextRequest) {
-  const authError = await verifyAdmin(req)
-  if (authError) return authError
+  const admin = await requireVerifiedAdminContext(req)
+  if (admin instanceof NextResponse) return admin
 
   try {
     const trash = req.nextUrl.searchParams.get("trash") === "1"
@@ -32,7 +22,13 @@ export async function GET(req: NextRequest) {
     if (!trash && scope === "overview") {
       return adminCachedJson({ overview: await getAdminBlogOverviewSummary() })
     }
-    const posts = trash ? await getTrashedPosts() : await getAllPosts()
+    const includeRestricted = req.nextUrl.searchParams.get("includeRestricted") === "1"
+      && admin.source === "supabase" && hasAdminApiRole(admin.role)
+      && await getActiveAdminPageAccess() === "allowed"
+    const posts = trash ? await getTrashedPosts(includeRestricted) : await getAllPosts(includeRestricted)
+    if (includeRestricted) {
+      return NextResponse.json({ posts }, { headers: { "Cache-Control": "private, no-store" } })
+    }
     return adminCachedJson({ posts })
   } catch {
     return NextResponse.json({ error: "Failed to read posts" }, { status: 500 })
@@ -40,11 +36,19 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const authError = await verifyAdmin(req)
-  if (authError) return authError
+  const admin = await requireVerifiedAdminContext(req)
+  if (admin instanceof NextResponse) return admin
 
   try {
     const body = await req.json()
+    if (body.visibility !== undefined && !isBlogPostVisibility(body.visibility)) {
+      return NextResponse.json({ error: "공개 범위가 올바르지 않습니다." }, { status: 400 })
+    }
+
+    if (body.visibility && body.visibility !== "public" &&
+        (admin.source !== "supabase" || await getActiveAdminPageAccess() !== "allowed")) {
+      return NextResponse.json({ error: "관리자 계정으로 로그인해 주세요." }, { status: 403 })
+    }
 
     if (!body.title || !body.excerpt || !body.category) {
       return NextResponse.json(
