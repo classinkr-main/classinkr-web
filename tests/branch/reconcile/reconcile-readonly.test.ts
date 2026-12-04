@@ -80,9 +80,7 @@ describe("대조 도구 — 읽기 전용 가드", () => {
       [
         "@/lib/branch/fiscal:fiscalYearMonths",
         "@/lib/branch/google-sheets:envSheetId",
-        "@/lib/branch/google-sheets:readRangeWithFormat",
-        "@/lib/branch/parsers/rev:REV_RANGE",
-        "@/lib/branch/sheet-writeback/config:REV_WRITE_TARGET",
+        "@/lib/branch/google-sheets:readBranchTab",
         "@/lib/repositories/branch-deals:listBranchRevDealsFresh",
         "@/lib/repositories/branch-sales-ledger-drafts:listBranchSalesLedgerDrafts",
         "@/lib/repositories/branch-sales-ledger-drafts:listBranchSalesLedgerEntries",

@@ -7,14 +7,16 @@ import { fiscalYearOfYm } from "@/lib/branch/fiscal"
 import { isUnparsedSheetAmount, sheetCellAmount } from "@/lib/branch/sheet-number"
 import type { RevMonthWeekMismatch, RevPendingCell } from "@/lib/branch/computations/rev-confirmed"
 import { getBusinessDateParts } from "@/lib/business-time"
+import { nominalBranchRange } from "@/lib/branch/sheet-tabs"
 
 // 예정 칸(raw.pendingCells)·월≠주 합(raw.monthWeekMismatch)의 모양은 캐논(rev-confirmed.ts)이 정한다 — 파서는 싣기만 한다.
 export type { RevMonthWeekMismatch, RevPendingCell }
 
-// 84열(A~CF) 뒤 숨김 "Row ID" 열(CG)까지 읽도록 CZ 로 넓혔다(ADR-011 — 장부 반영 때 시트 쓰기).
-// 월 블록은 머리 글자로 찾으므로 오른쪽 여유 열은 금액에 섞이지 않는다. 행 상한(1000)은 그대로다.
-export const REV_RANGE = "'2. REV'!A1:CZ1000"
-// 실제 '2. REV' 시트 좌측 메타 열 위치 — 원본 raw.row(84칸)로 실측 확정(2026-07-03).
+// 문구·상한 계산용 범위('2. 매출'!A1:DF1000). 실제 읽기는 탭을 gid 로 찾는다(lib/branch/sheet-tabs.ts · readBranchTab).
+// v2 머리는 CY 에서 끝나고(12월부터 주차마다 '✓' 열) 그 뒤 숨김 "Row ID" 열이 와도 들어가게 DF 까지 읽는다(ADR-011).
+// 월 블록은 머리 글자로 찾으므로 오른쪽 여유 열·'✓' 열은 금액에 섞이지 않는다. 행 상한(1000)은 그대로다.
+export const REV_RANGE = nominalBranchRange("rev")
+// 실제 REV('2. 매출', 옛 '2. REV') 시트 좌측 메타 열 위치 — 원본 raw.row(84칸)로 실측 확정(2026-07-03).
 // City/Scale/Porta 열이 왼쪽에 끼면서 예전 매핑이 우측으로 밀려 team=City, manager=Scale,
 // productVersion=Status로 잘못 읽히고 Product(HW/SW 신호) 열은 아예 안 읽히던 버그를 교정.
 // 월/주차 금액은 헤더 텍스트(monthBlocks)로 찾으므로 이 좌측 메타 교정과 독립적이다.
@@ -194,7 +196,7 @@ export function ledgerCellStart(ym: string, week: number): string {
 // 시작일이 오늘(KST, YYYY-MM-DD) 뒤인 칸의 빨간 금액은 결제가 아니라 예정이다. 시작일 당일부터 확정.
 export const isFutureLedgerCell = (ym: string, week: number, today: string) => ledgerCellStart(ym, week) > today
 
-/** '2. REV' 월 블록 — 월 합계 칸 하나와 그 뒤 주차 칸들(w1~w5, '5w' 같은 표기 포함). */
+/** REV('2. 매출') 월 블록 — 월 합계 칸 하나와 그 뒤 주차 칸들(w1~w5, '5w' 같은 표기 포함). */
 export interface RevMonthBlock {
   ym: string
   totalIdx: number

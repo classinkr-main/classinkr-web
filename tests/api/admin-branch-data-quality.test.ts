@@ -5,7 +5,15 @@ import { snapshot } from "../compass/kr-team.fixture"
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), compass: vi.fn(), quality: vi.fn(), sheet: vi.fn(), catalog: vi.fn(), deals: vi.fn() }))
 vi.mock("@/lib/admin-auth", () => ({ verifyAdmin: mocks.auth }))
 vi.mock("@/lib/compass/kr-team", () => ({ readCompassKrTeam: mocks.compass }))
-vi.mock("@/lib/branch/google-sheets", () => ({ envSheetId: () => "sheet", readRangeWithFormat: mocks.sheet }))
+vi.mock("@/lib/branch/google-sheets", async () => {
+  // 탭 gid 읽기(readBranchTab)도 같은 목으로 — 지금 이름의 범위로 바꿔 넘긴다(시트 호출 없음).
+  const { nominalBranchRange } = await import("@/lib/branch/sheet-tabs")
+  return {
+    envSheetId: () => "sheet",
+    readRangeWithFormat: mocks.sheet,
+    readBranchTab: async (id: string, key: "rev" | "dsh" | "kpi") => ({ grid: await mocks.sheet(id, nominalBranchRange(key)) }),
+  }
+})
 vi.mock("next/cache", () => ({ unstable_cache: (fn: unknown) => fn }))
 vi.mock("@/lib/repositories/branch-deals", () => ({ listBranchRevDealsFresh: mocks.deals }))
 vi.mock("@/lib/repositories/branch-hw", () => ({ listHwInbound: async () => [], listHwOutbound: async () => [], listHwStock: async () => [] }))
@@ -42,7 +50,7 @@ describe("시트 QC의 현재 Compass 명부 대조", () => {
     expect(body.currentRosterState).toBe("ready")
     expect(body.snapshot).toBeUndefined()
     expect(body.roster).toBeUndefined()
-    expect(body.checkSources).toEqual({ hardwareCatalog: 'ready', revColors: 'ready' })
+    expect(body.checkSources).toEqual({ hardwareCatalog: 'ready', revColors: 'ready', seg: 'ready' })
     expect(mocks.quality).toHaveBeenCalledWith(expect.objectContaining({ hardwareCatalog: [{ name: 'STD1', source_aliases: [] }], revColorSource: [] }))
   })
 
@@ -56,15 +64,40 @@ describe("시트 QC의 현재 Compass 명부 대조", () => {
     mocks.compass.mockResolvedValue({ state: 'not_configured', snapshot: null })
     mocks.catalog.mockRejectedValue(new Error('private-provider-error'))
     mocks.sheet.mockImplementation(async (_id, range: string) => {
-      if (range.startsWith("'2. REV'")) throw new Error('private-provider-error')
+      if (range.startsWith("'2. 매출'")) throw new Error('private-provider-error')
       return []
     })
     const response = await GET(req())
     expect(response.status).toBe(200)
     const body = await response.json()
-    expect(body.checkSources).toEqual({ hardwareCatalog: 'unavailable', revColors: 'unavailable' })
+    expect(body.checkSources).toEqual({ hardwareCatalog: 'unavailable', revColors: 'unavailable', seg: 'ready' })
     expect(JSON.stringify(body)).not.toContain('private-provider-error')
     expect(mocks.quality).toHaveBeenCalledWith(expect.objectContaining({ hardwareCatalog: null, revColorSource: null }))
+  })
+
+  // v2 시트에는 '4. 지역 매출' 탭이 없다 — 빈 지역 데이터를 정상 0행처럼 보이지 않고 "원천 없음"으로 밝힌다.
+  it("'4. 지역 매출' 탭이 없으면 seg=missing · 경고 · segRows 칸 없음", async () => {
+    mocks.compass.mockResolvedValue({ state: 'not_configured', snapshot: null })
+    mocks.sheet.mockImplementation(async (_id, range: string) => {
+      if (range.startsWith("'4. 지역 매출'")) throw new Error("[branch/sheets] '4. 지역 매출'!A1:AM100 failed after retries: Error: Unable to parse range: '4. 지역 매출'!A1:AM100")
+      return []
+    })
+    const body = await (await GET(req())).json()
+    expect(body.checkSources.seg).toBe('missing')
+    expect(body.warnings).toEqual([expect.stringContaining("'4. 지역 매출' 탭이 없어")])
+    expect(body.sourceCounts.segRows).toBeUndefined()
+    expect(mocks.quality).toHaveBeenCalledWith(expect.objectContaining({ seg: [] }))
+  })
+
+  it("SEG 읽기가 다른 이유로 실패하면 unavailable(원인 원문은 싣지 않음)", async () => {
+    mocks.compass.mockResolvedValue({ state: 'not_configured', snapshot: null })
+    mocks.sheet.mockImplementation(async (_id, range: string) => {
+      if (range.startsWith("'4. 지역 매출'")) throw new Error('private-provider-error')
+      return []
+    })
+    const body = await (await GET(req())).json()
+    expect(body.checkSources.seg).toBe('unavailable')
+    expect(JSON.stringify(body)).not.toContain('private-provider-error')
   })
 
   it("기존 미러가 있는데 원본이 비었으면 색상 대조 미완료로 보고한다", async () => {
