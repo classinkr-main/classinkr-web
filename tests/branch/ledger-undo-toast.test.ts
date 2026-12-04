@@ -121,7 +121,8 @@ describe("토스트 렌더 — action 버튼(라운드 4 P1-6)", () => {
   const body = () => sliceBetween(
     workbenchSource(),
     "{matrixToasts.length > 0 && (",
-    '{sidePanelCollapsed && lens !== "cockpit" && (',
+    // 2026-12-04 — 보드도 보기 전용이라 빠른 작업 버튼(FAB)을 두지 않는다(콕핏과 같은 조건에 board 가 더해졌다).
+    '{sidePanelCollapsed && lens !== "cockpit" && lens !== "board" && (',
   )
 
   it("toast.action이 있을 때만 문구 오른쪽에 버튼을 렌더한다", () => {

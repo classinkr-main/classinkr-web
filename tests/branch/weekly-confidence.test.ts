@@ -25,7 +25,8 @@ const workbenchPath = join(process.cwd(), "components/admin/branch/SalesLedgerWo
 const railPath = join(process.cwd(), "components/admin/branch/ledger/InputRailSection.tsx")
 // M9-1 공용화: 주차 확도 seg를 포함한 그리드 본체는 WeeklyAmountGrid로 이동(레일·콕핏 공용).
 const gridPath = join(process.cwd(), "components/admin/branch/ledger/WeeklyAmountGrid.tsx")
-const boardPath = join(process.cwd(), "components/admin/branch/ledger/ForecastBoard.tsx")
+// 보드 모델은 2026-12-04 forecast-board-model.ts(순수 함수)로 옮겼다 — ForecastBoard.tsx 는 같은 이름으로 다시 내보낸다.
+const boardPath = join(process.cwd(), "components/admin/branch/ledger/forecast-board-model.ts")
 const queuePath = join(process.cwd(), "components/admin/branch/ledger/DraftQueue.tsx")
 
 // CRLF 정규화: autocrlf 체크아웃(Windows)에서도 여러 줄 "\n" 스캔 패턴·경계 slice가 일치하도록

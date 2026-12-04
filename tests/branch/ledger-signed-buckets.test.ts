@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest"
 
 import { buildForecastBoardModel } from "@/components/admin/branch/ledger/ForecastBoard"
-import { rowConfidenceTone } from "@/components/admin/branch/ledger/CockpitDealList"
+import { rowConfidenceTone } from "@/components/admin/branch/ledger/cockpit-logic"
 import {
   numberCell,
   rowMonthConfirmed,
