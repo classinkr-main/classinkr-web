@@ -1,4 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server"
+import { checkNeoSnapshotConnection } from "@/lib/external-crm/xiaoshouyi-sync"
 import { checkCronAuth } from "@/lib/server/cron-auth"
 
 import { expireExternalCrmSyncCaches } from "@/lib/external-crm/sync-cache"
@@ -18,6 +19,14 @@ export async function GET(req: NextRequest) {
   const authResult = checkCronAuth(req)
   if (authResult !== "ok") {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 })
+  }
+
+  if (req.nextUrl.searchParams.get("checkConnection") === "1") {
+    try {
+      return NextResponse.json(await checkNeoSnapshotConnection(), { headers: { "Cache-Control": "no-store" } })
+    } catch {
+      return NextResponse.json({ error: "neo_read_unavailable" }, { status: 503 })
+    }
   }
 
   const startedAt = Date.now()
