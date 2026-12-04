@@ -78,6 +78,14 @@ describe("홈페이지 주간 대조", () => {
     expect(weeklyCard("2026-12-04", [{ label: "매출", counts: {} }])).toBeNull()
     expect(weeklyCard("2026-12-04", [{ label: "매출", counts: {}, unavailable: true }])?.template_card.sub_title_text).toContain("확인 불가")
   })
+  it("확인 불가를 불일치 강조 숫자에 더하지 않는다", () => {
+    const checks: Parameters<typeof weeklyCard>[1] = [{ label: "2026-12 매출", counts: { "총매출": 3, "확정 매출": 3 } },
+      { label: "2026-12 컴퍼스 평가표", counts: {}, unavailable: true }]
+    const card = weeklyCard("2026-12-04", checks)?.template_card
+    expect(card?.emphasis_content.title).toBe("1")
+    expect(card?.sub_title_text).toContain("12월 컴퍼스 평가표  ·  원천 확인 불가")
+    expect(weeklyCard("2026-12-04", [checks[1]])?.template_card.source.desc_color).toBe(1)
+  })
   it("권한과 요일을 검사하고 미리보기는 발송하지 않는다", async () => {
     expect((await POST(req("", "wrong"))).status).toBe(401)
     vi.setSystemTime(new Date("2026-12-03T08:00Z"))
@@ -97,8 +105,13 @@ describe("홈페이지 주간 대조", () => {
     expect(send).toHaveBeenCalledTimes(1)
     const card = JSON.parse(send.mock.calls[0][1].body).template_card
     expect(card.source.desc).toContain("예시 데이터")
-    expect(card.sub_title_text).toContain("요청자 · 예시학원")
-    expect(card.sub_title_text).toContain("요청자 · 콘텐츠 발행 수 (실적)")
+    expect(card.source.desc_color).toBe(2)
+    expect(card.emphasis_content.title).toBe("2")
+    expect(card.horizontal_content_list).toEqual([
+      { keyname: "매출", value: "요청자 · 예시학원" },
+      { keyname: "영업 KPI", value: "요청자 · 콘텐츠 발행 수 (실적)" },
+    ])
+    expect(card.sub_title_text).toContain("확정 매출 1건")
   })
   it("테스트와 실발송을 독립적으로 한 번만 보낸다", async () => {
     await Promise.all([POST(req()), POST(req()), GET(req()), GET(req())])
