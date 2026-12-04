@@ -10,6 +10,8 @@ import { decideSheetChange, partReadState, PART_SHEET, type ChangeDecisionReason
 import { planSyncParts, syncRunSourceFor, type BranchSyncPart, type BranchSyncRequestSource } from "./sync-parts"
 import { checkSyncWriteAllowed } from "./write-guard"
 import { recaptureActiveRevImport, type RevImportRecaptureResult } from "@/lib/repositories/sales-ledger-rev-import"
+import { currentSheetWriteMode } from "@/lib/branch/sheet-writeback/config"
+import { fillMissingRevRowIds, type FillMissingRevRowIdsResult } from "@/lib/branch/sheet-writeback/row-id-fill-service"
 
 export { syncRunSourceFor } from "./sync-parts"
 export type { BranchSyncPart } from "./sync-parts"
@@ -24,6 +26,9 @@ export interface RunAllResult {
   revImport?: RevImportRecaptureResult
   // 재캡처를 시도했지만 실패한 경우의 원인. warnings에도 같은 내용이 사람이 읽는 문장으로 실린다.
   revImportError?: string
+  // REV 읽기 성공 뒤 빈 Row ID 칸 채우기(P1-2) 결과. 시트 쓰기 모드가 켜져 있을 때만 시도한다(꺼져 있으면 undefined).
+  // 실패해도 동기화 실패로 치지 않는다 — 채운 행 · 건너뜀 · 실패는 warnings 에도 사람이 읽는 문장으로 싣는다.
+  rowIdFill?: FillMissingRevRowIdsResult
   // 실제로 돌린 부분(시작한 런에만). 시트 고정 중이면 요청의 rev 가 dsh 로 바뀌어 있다 — 완료 처리(complete.ts)가
   // 요청 원천 대신 이 값으로 캐시 만료·링크 유지보수를 고른다.
   ranSources?: BranchSyncPart[]
@@ -80,6 +85,31 @@ function stripLeadingWarning(joined: string | undefined, item: string): string |
 }
 function stripTrailingWarning(joined: string, item: string): string {
   return joined.endsWith(WARNING_SEPARATOR + item) ? joined.slice(0, joined.length - item.length - WARNING_SEPARATOR.length) : joined
+}
+
+const ROW_ID_FILL_SKIP_TEXT: Record<Extract<FillMissingRevRowIdsResult, { status: "skipped" }>["reason"], string> = {
+  no_row_id_column: "시트에 Row ID 열이 없어 건너뜁니다(머리 줄에 Row ID 열을 먼저 넣어야 합니다)",
+  layout_changed: "시트 머리 줄 구조가 예상과 달라 건너뜁니다",
+  not_allowed: "쓰기 대상 시트가 허용 목록과 달라 건너뜁니다",
+}
+
+/** 빈 Row ID 채우기 결과 → 실행 경고 한 줄. 채울 행이 없거나(none) 꺼져 있으면(disabled) 경고 없음. */
+export function rowIdFillWarning(result: FillMissingRevRowIdsResult): string | null {
+  switch (result.status) {
+    case "disabled":
+    case "none":
+      return null
+    case "filled": {
+      const parts = [`매출 시트 빈 Row ID ${result.filled}행을 채웠습니다(시트 행 ${result.sheetRows.slice(0, 5).join(", ")}${result.sheetRows.length > 5 ? " …" : ""})`]
+      if (result.deferred > 0) parts.push(`${result.deferred}행은 다음 동기화에서 이어서 채웁니다`)
+      if (result.mismatchedRows.length > 0) parts.push(`되읽기 불일치 ${result.mismatchedRows.length}행(시트 행 ${result.mismatchedRows.slice(0, 5).join(", ")}) — 사람이 확인해 주세요`)
+      return `Row ID 채우기: ${parts.join(" · ")}`
+    }
+    case "skipped":
+      return `Row ID 채우기: ${ROW_ID_FILL_SKIP_TEXT[result.reason]}`
+    case "failed":
+      return `Row ID 채우기 실패(${result.stage === "read" ? "읽기" : "쓰기"} · ${result.code}) — 동기화는 성공이고 다음 동기화에서 다시 시도합니다`
+  }
 }
 
 // 변경 감지 기준을 찾을 최근 런 수 — 업무 시간에는 6시간마다 실제로 읽으므로(MAX_SKIP_AGE) 기준 런은 보통 앞쪽 30행 안이다.
@@ -189,6 +219,7 @@ export async function runAll(opts: {
     let revOk: boolean | undefined
     let revImport: RevImportRecaptureResult | undefined
     let revImportError: string | undefined
+    let rowIdFill: FillMissingRevRowIdsResult | undefined
     let dshRows = 0
     let dshOk: boolean | undefined
     let hw: { inbound: number; outbound: number; stock: number; sales: number } | undefined
@@ -246,6 +277,19 @@ export async function runAll(opts: {
           warnings.push(`REV 장부 임포트 재캡처 실패 — 화면은 이전 캡처를 보여줍니다: ${revImportError}`)
         }
       }
+      // 빈 Row ID 칸 채우기(P1-2) — REV 를 읽은 뒤, 시트 쓰기 모드가 켜져 있을 때만. 시트에서 새 고객 행을 추가해도 다음
+      // 동기화부터 장부에서 고칠 수 있게 한다. fillMissingRevRowIds 는 던지지 않지만(결과로 돌려준다) 만일을 위해 감싼다.
+      // 채운 ID 는 다음 동기화부터 미러 raw.rowId 에 실린다 — 이 쓰기가 시트 modifiedTime 을 바꾸므로 다음 변경 감지가 읽는다.
+      if (revOk && currentSheetWriteMode() === "on") {
+        try {
+          rowIdFill = await fillMissingRevRowIds()
+        } catch (e) {
+          rowIdFill = { status: "failed", stage: "write", code: "sheet_error" }
+          console.error("[branch-sync] Row ID 채우기 예외", describeError(e))
+        }
+        const warning = rowIdFillWarning(rowIdFill)
+        if (warning) warnings.push(warning)
+      }
     }
     if (parts.includes("dsh")) {
       // 오류 접두사를 일부러 "rev:" 로 둔다 — 연속 실패 판정(failure-streak.ts)의 원천 키는 스프레드시트 단위라
@@ -265,6 +309,7 @@ export async function runAll(opts: {
       ...(revOk !== undefined ? { revOk } : {}),
       ...(revImport ? { revImport } : {}),
       ...(revImportError ? { revImportError } : {}),
+      ...(rowIdFill ? { rowIdFill } : {}),
       ...(dshOk !== undefined ? { dsh: dshRows, dshOk } : {}),
       ranSources: parts,
       ...changeFields,
