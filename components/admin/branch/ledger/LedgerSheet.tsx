@@ -709,7 +709,7 @@ export default function LedgerSheet({
     numW + W.customer + W.manager + W.product + W.region + W.contract + W.channel + W.item +
     pastCols * W.past + columns.blocks.length * (W.total + SHEET_WEEK_W * 5) + laterCols * W.later + W.fy + W.note
 
-  // 이번 주 열(D-3) — 기준 달이 오늘(업무일 KST)이 든 달일 때만. 시트 쓰기와 같은 주차 규칙(1·8·15·22·29일).
+  // 이번 주 열(D-3) — 기준 달이 오늘(업무일 KST)이 든 달일 때만. 시트 쓰기와 같은 주차 규칙(월~일 주, lib/branch/sheet-weeks.ts).
   const currentWeekKey = useMemo(() => sheetCurrentWeekKey(columns, today ?? getBusinessDateParts().date), [columns, today])
   const filtering = useMemo(() => sheetFiltersApply(filters, columns), [filters, columns])
   const partial = Boolean(partialNotice) && !loading
