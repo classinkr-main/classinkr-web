@@ -86,6 +86,20 @@ describe("홈페이지 주간 대조", () => {
     expect(send).not.toHaveBeenCalled()
     expect(h.receipt.size).toBe(0)
   })
+  it("지정한 고객사와 콘텐츠 지표를 같은 예시 카드에 넣는다", async () => {
+    const makeRequest = (labels: object) => new NextRequest("https://example.org/cron", {
+      method: "POST", headers: { Authorization: "Bearer cron", "Content-Type": "application/json" },
+      body: JSON.stringify(labels),
+    })
+    const sample = { manager: "요청자", customer: "예시학원", metric: "콘텐츠 발행 수" }
+    expect((await POST(makeRequest({ ...sample, metric: "" }))).status).toBe(400)
+    expect((await POST(makeRequest(sample))).status).toBe(200)
+    expect(send).toHaveBeenCalledTimes(1)
+    const card = JSON.parse(send.mock.calls[0][1].body).template_card
+    expect(card.source.desc).toContain("예시 데이터")
+    expect(card.sub_title_text).toContain("요청자 · 예시학원")
+    expect(card.sub_title_text).toContain("요청자 · 콘텐츠 발행 수 (실적)")
+  })
   it("테스트와 실발송을 독립적으로 한 번만 보낸다", async () => {
     await Promise.all([POST(req()), POST(req()), GET(req()), GET(req())])
     expect(send).toHaveBeenCalledTimes(2)
