@@ -79,8 +79,8 @@ describe("홈페이지 주간 대조", () => {
     expect(weeklyCard("2026-12-04", [{ label: "매출", counts: {}, unavailable: true }])?.template_card.sub_title_text).toContain("확인 불가")
   })
   it("확인 불가를 불일치 강조 숫자에 더하지 않는다", () => {
-    const checks = [{ label: "2026-12 매출", counts: { "총매출": 3, "확정 매출": 3 } },
-      { label: "2026-12 컴퍼스 평가표", counts: {}, unavailable: true }] satisfies Parameters<typeof weeklyCard>[1]
+    const checks: Parameters<typeof weeklyCard>[1] = [{ label: "2026-12 매출", counts: { "총매출": 3, "확정 매출": 3 } },
+      { label: "2026-12 컴퍼스 평가표", counts: {}, unavailable: true }]
     const card = weeklyCard("2026-12-04", checks)?.template_card
     expect(card?.emphasis_content.title).toBe("1")
     expect(card?.sub_title_text).toContain("12월 컴퍼스 평가표  ·  원천 확인 불가")
