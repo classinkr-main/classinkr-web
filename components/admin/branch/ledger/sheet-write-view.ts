@@ -233,6 +233,20 @@ export function sheetBaselineForRow(
   )
 }
 
+/**
+ * 속성 칸 바로 저장(rail-attributes)의 baseline — 서버가 고객 이름 대신 Row ID 로 행을 정확히 찾게 한다
+ * (apply-service locateRowForAttributes: sheetBaseline.rowId → 없으면 고객 + sourceSheetRow). 오버레이 전 미러 행이
+ * 있으면 그것으로(다른 초안 baseline 과 같은 출처), 없으면 화면 행으로 만든다. 둘 다 없으면 null.
+ */
+export function attributeEditBaseline(
+  mirrorRow: SheetRowLike | null | undefined,
+  row: SheetRowLike | null | undefined,
+  month: string,
+  capturedAt: string,
+): SheetBaselineV1 | null {
+  return sheetBaselineForRow(mirrorRow ?? row, month, capturedAt)
+}
+
 /** baseline 에 그 달 칸이 없을 때(값 없는 달) 힌트가 쓰는 칸 수 — 서버는 live 머리로 정한다. 2월만 4칸. */
 function assumedWeekCount(month: string): number {
   return month.endsWith("-02") ? 4 : 5

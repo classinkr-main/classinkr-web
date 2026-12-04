@@ -95,6 +95,7 @@ import {
   isSheetLockActive,
   revTabTitle,
   sheetBaselineForRow,
+  attributeEditBaseline,
   sheetCellHref,
   sheetWritePageProblem,
 } from "./ledger/sheet-write-view"
@@ -3473,17 +3474,21 @@ export default function SalesLedgerWorkbench({
     if (!row) return { ok: false, message: "행을 먼저 고르세요" }
     const month = selectedMonth
     const monthAmount = rowMonthAmount(row, month)
+    const capturedAt = new Date().toISOString()
+    // 서버가 고객 이름이 아니라 Row ID(raw.rowId)로 행을 정확히 찾게 baseline 을 싣는다(같은 이름 행 · 이름 변경에도 안전).
+    const sheetBaseline = attributeEditBaseline(sheetRowById.get(row.sourceDealId ?? row.id), row, month, capturedAt)
     const input: LedgerDraftInput = {
       kind: "edit-row",
       sourceDealId: row.sourceDealId ?? row.id,
       sourceSheetRow: row.sheetRow ?? null,
       sourceSnapshot: {
-        capturedAt: new Date().toISOString(),
+        capturedAt,
         origin: "rail-attributes",
         selectedMonth: month,
         row: cellDraftSnapshotRow(row, monthAmount),
         // 고치기 전 값(화면이 본 미러 값) — 서버가 시트를 다시 읽어 비교할 기준.
         attributesBefore: selectedRowAttributes,
+        ...(sheetBaseline ? { sheetBaseline } : {}),
       },
       customer: row.customer.trim(),
       manager: (row.manager ?? "").trim(),
@@ -3505,7 +3510,7 @@ export default function SalesLedgerWorkbench({
     return result.ok
       ? { ok: true, message: `'${sheetTabTitle}' 시트에 저장했습니다.` }
       : { ok: false, message: result.queued ? "시트 쓰기가 꺼져 있어 속성은 시트에서 직접 고쳐 주세요." : result.message }
-  }, [announceDirectResult, saveDirect, selectedMonth, selectedRow, selectedRowAttributes, sheetTabTitle, team])
+  }, [announceDirectResult, saveDirect, selectedMonth, selectedRow, selectedRowAttributes, sheetRowById, sheetTabTitle, team])
   // 시트 쓰기에서 막힌 체크완료(시트 잠김 · 권한, F-07) — 행마다 다시 누를 일이 아니라 화면 한 줄로 한 번만 말한다.
   // 시트 쓰기 꺼짐 · 시트 고정 중이면 null(다시 반영하면 장부에만 기록된다).
   const sheetProblem = sheetWritePageProblem(sheetWrites, drafts, sheetWrite)
