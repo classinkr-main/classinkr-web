@@ -114,6 +114,7 @@ import {
 import { attachDirectLocks, DIRECT_LOCK_MESSAGES, directMonthLock, ledgerEditPolicy } from "./ledger/ledger-direct-locks"
 import { LedgerDirectContext, type LedgerDirectView } from "./ledger/ledger-direct-context"
 import { DirectAttributeEditor, type DirectAttributes } from "./ledger/DirectAttributeEditor"
+import { SHEET_WRITE_MESSAGES } from "@/lib/branch/sheet-writeback/messages"
 // 시트 고정(env BRANCH_REV_SHEET_LOCKED_AT, design-1) — 상태 줄 문구의 날짜.
 import { formatLockDayLabel } from "@/lib/branch/rev-sheet-lock"
 // 장부 오버레이(D1, 시트 행 + 적용 항목 − 상쇄 − 시트 흡수 · 정정 대체)의 정본 — 서버도 같은 함수를 쓴다.
@@ -200,6 +201,7 @@ import {
   cockpitWeekLabel,
   pendingWeekCell,
   planCockpitUndo,
+  groupCockpitCommitsByMonth,
   planConfirmCommit,
   planDeferCommits,
   type CockpitCellCommit,
@@ -3727,20 +3729,43 @@ export default function SalesLedgerWorkbench({
   )
   // 칸 저장 여러 번 — 같은 틱에 모두 부른다. 같은 (행, 달)은 onCommitCell 이 응답 전 저장에 이어 붙여(F-05) 초안 한 건이 된다.
   // 로컬 임시 저장("local")도 저장으로 센다(그 까닭은 onCommitCell 토스트가 말한다).
+  // 바로 저장(T-D1)은 이어 붙이지 않고 요청마다 시트에 쓴다 — 서버가 그 달 주차 칸 전체를 baseline 과 비교하므로 같은 (행, 달)의
+  // 두 요청은 뒤의 것이 conflict 다(같은 달 [다음 주로] · 되돌리기). 그래서 달마다 묶어, 앞 칸들은 병합 기준(cellInFlightRef)에만
+  // 올리고 마지막 칸 저장 한 건이 그 달 주차 칸을 한 번에 쓴다(옮기기 = 받는 칸 쓰기 + 보낸 칸 비우기).
   const commitCockpitCells = useCallback(
     async (rowId: string, commits: CockpitCellCommit[]) => {
-      const results = await Promise.all(
-        commits.map((commit) =>
-          onCommitCell(rowId, commit.month, commit.amount, commit.confidence, commit.week, { confidenceTouched: commit.confidenceTouched }),
-        ),
-      )
+      const send = (commit: CockpitCellCommit) =>
+        onCommitCell(rowId, commit.month, commit.amount, commit.confidence, commit.week, { confidenceTouched: commit.confidenceTouched })
+      const sendMonthGroup = async (group: CockpitCellCommit[]) => {
+        const cleanups: Array<() => void> = []
+        try {
+          for (const commit of group.slice(0, -1)) {
+            const built = buildCellDraftInput(rowId, commit.month, commit.amount, commit.confidence, commit.week, commit.confidenceTouched)
+            if (!built) return false
+            const staged: CellInFlightEntry = { pending: pendingFromDraftInput(built.input, "in-flight"), promise: Promise.resolve(null) }
+            cellInFlightRef.current.set(built.monthKey, staged)
+            cleanups.push(() => {
+              if (cellInFlightRef.current.get(built.monthKey) === staged) cellInFlightRef.current.delete(built.monthKey)
+            })
+          }
+          return await send(group[group.length - 1])
+        } finally {
+          for (const cleanup of cleanups) cleanup()
+        }
+      }
+      const results = await Promise.all(directSave ? groupCockpitCommitsByMonth(commits).map(sendMonthGroup) : commits.map(send))
       return results.every((result) => result !== false)
     },
-    [onCommitCell],
+    [buildCellDraftInput, directSave, onCommitCell],
   )
   // [들어옴 · 확정] — 지금 칸 값 그대로, 확도만 확정(기존 칸 저장 경로 · 대기 초안과 병합).
+  // 바로 저장(T-D1)이면 앱은 확정(빨강)을 쓰지 않는다 — 콕핏은 이 버튼 대신 시트 링크를 보인다. 만일 불려도 시트에 보내지 않는다.
   const cockpitConfirm = useCallback(
     async (item: CockpitWeekItem): Promise<CockpitActionRecord | null> => {
+      if (directSave) {
+        pushMatrixToast({ kind: "error", text: SHEET_WRITE_MESSAGES.confirm_in_sheet })
+        return null
+      }
       const amount = matrixCellValue({ rowId: item.rowId, month: item.month, week: item.week })
       if (!(amount > 0)) return null
       const touched = cockpitTouched(item.rowId, [{ month: item.month, week: item.week, confidence: item.pending?.confidence ?? item.confidence }])
@@ -3748,7 +3773,7 @@ export default function SalesLedgerWorkbench({
       if (!ok) return null
       return { id: `confirm-${item.key}-${Date.now()}`, kind: "confirm", item, label: "확정", touched, undoable: true, sheetRow: item.sheetRow }
     },
-    [cockpitTouched, commitCockpitCells, matrixCellValue],
+    [cockpitTouched, commitCockpitCells, directSave, matrixCellValue, pushMatrixToast],
   )
   // [다음 주로] — 오늘 기준 다음 주차로 옮긴다(planDeferCommits). 받는 칸이 잠겼으면(정정 · 환불 · 장부 행 · 값 있는 확정 칸) 옮기지 않는다.
   const cockpitDefer = useCallback(

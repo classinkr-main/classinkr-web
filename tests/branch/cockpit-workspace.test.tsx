@@ -122,7 +122,7 @@ describe("콕핏 저장 경로 배선(소스 스캔) — 새 매출 계산 · �
 
   it("확정 · 다음 주로 · 되돌리기의 칸 저장은 기존 onCommitCell(확도 고름 표시 포함) 한 길이다", () => {
     expect(workbench).toContain(
-      "onCommitCell(rowId, commit.month, commit.amount, commit.confidence, commit.week, { confidenceTouched: commit.confidenceTouched }),",
+      "onCommitCell(rowId, commit.month, commit.amount, commit.confidence, commit.week, { confidenceTouched: commit.confidenceTouched })",
     )
     expect(workbench).toContain("const ok = await commitCockpitCells(item.rowId, [planConfirmCommit(item, amount)])")
     expect(workbench).toContain("const ok = await commitCockpitCells(item.rowId, plan.commits)")
@@ -150,6 +150,28 @@ describe("콕핏 — 바로 저장(T-D1) 켜짐", () => {
     expect(html).not.toContain("체크 큐를 거쳐 장부에 들어간다")
     expect(html).toContain("시트에서 확인 ↗")
   })
+  it("[들어옴 · 확정] 대신 시트에서 ✓ 확정 링크 — 앱은 빨강을 쓰지 않는다(시트 주소가 없으면 꺼진 버튼)", () => {
+    const html = render([item({})], undefined, true)
+    expect(html).not.toContain("들어옴 · 확정")
+    expect(html).toMatch(/<a href="[^"]*range=A47"[^>]*data-cockpit-confirm-in-sheet=""[^>]*>시트에서 ✓ 확정 ↗<\/a>/)
+    expect(html).toContain("들어왔으면 시트에서 ✓ 확정")
+    const noSheet = render([item({})], null, true)
+    expect(noSheet).toMatch(/<button type="button" disabled=""[^>]*>시트에서 ✓ 확정<\/button>/)
+    // 꺼짐이면 예전 버튼 그대로.
+    expect(render([item({})])).toContain("들어옴 · 확정")
+  })
+
+  it("바로 저장의 콕핏 칸 저장은 달마다 한 요청 — 같은 달 앞 칸은 병합 기준에만 올린다(소스 스캔)", () => {
+    const source = read("components/admin/branch/SalesLedgerWorkbench.tsx")
+    const commit = source.slice(source.indexOf("const commitCockpitCells = useCallback"), source.indexOf("const cockpitConfirm = useCallback"))
+    expect(commit).toContain("directSave ? groupCockpitCommitsByMonth(commits).map(sendMonthGroup) : commits.map(send)")
+    expect(commit).toContain("cellInFlightRef.current.set(built.monthKey, staged)")
+    expect(commit).toContain("return await send(group[group.length - 1])")
+    const confirm = source.slice(source.indexOf("const cockpitConfirm = useCallback"), source.indexOf("const cockpitDefer = useCallback"))
+    expect(confirm).toContain("if (directSave) {")
+    expect(confirm).toContain("SHEET_WRITE_MESSAGES.confirm_in_sheet")
+  })
+
   it("되돌리기는 바로 저장이면 취소할 초안 없이 처리 전 값을 다시 쓴다(소스 스캔)", () => {
     const source = read("components/admin/branch/SalesLedgerWorkbench.tsx")
     expect(source).toContain("hadPending: directSave || lookupMatrixPending(displayPendingByCell, { rowId, month }, kind) != null")

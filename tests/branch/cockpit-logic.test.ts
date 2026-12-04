@@ -15,6 +15,7 @@ import {
   lowerConfidence,
   nextLedgerWeek,
   pendingWeekCell,
+  groupCockpitCommitsByMonth,
   planCockpitUndo,
   planConfirmCommit,
   planDeferCommits,
@@ -193,6 +194,17 @@ describe("칸 저장 계획 — 확정 · 다음 주로", () => {
   it("옮길 금액이 없거나 같은 칸이면 아무것도 하지 않는다", () => {
     expect(planDeferCommits({ month: "2026-12", week: 0, amount: 0, confidence: "expected", target: { month: "2026-12", week: 1 }, targetExisting: 0, targetConfidence: null }).commits).toEqual([])
     expect(planDeferCommits({ month: "2026-12", week: 1, amount: 10, confidence: "expected", target: { month: "2026-12", week: 1 }, targetExisting: 0, targetConfidence: null }).commits).toEqual([])
+  })
+})
+
+describe("groupCockpitCommitsByMonth — 바로 저장은 (행, 달)마다 한 요청", () => {
+  it("같은 달 칸은 넘긴 순서대로 한 묶음, 달 순서는 처음 나온 순서", () => {
+    const target = { month: "2026-12", week: 2, amount: 300, confidence: "expected" as const, confidenceTouched: true }
+    const source = { month: "2026-12", week: 1, amount: 0, confidence: "expected" as const, confidenceTouched: false }
+    const next = { month: "2027-01", week: 0, amount: 300, confidence: "expected" as const, confidenceTouched: true }
+    expect(groupCockpitCommitsByMonth([target, source])).toEqual([[target, source]])
+    expect(groupCockpitCommitsByMonth([next, source])).toEqual([[next], [source]])
+    expect(groupCockpitCommitsByMonth([])).toEqual([])
   })
 })
 

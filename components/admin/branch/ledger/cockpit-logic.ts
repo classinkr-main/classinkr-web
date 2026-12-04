@@ -231,6 +231,21 @@ export function planDeferCommits(input: {
   }
 }
 
+/**
+ * 바로 저장(T-D1)용 — 칸 저장들을 달마다 묶는다(처음 나온 달 순서, 달 안은 넘긴 순서 그대로).
+ * 서버는 그 달 주차 칸 전체를 baseline 과 비교하므로(plan.ts), 같은 (행, 달)을 요청 두 건으로 보내면 뒤의 것이 conflict 다.
+ * 같은 달 묶음은 앞 칸들을 병합 기준에만 올리고 마지막 칸 저장 한 건으로 그 달을 쓴다(SalesLedgerWorkbench commitCockpitCells).
+ */
+export function groupCockpitCommitsByMonth(commits: readonly CockpitCellCommit[]): CockpitCellCommit[][] {
+  const groups = new Map<string, CockpitCellCommit[]>()
+  for (const commit of commits) {
+    const group = groups.get(commit.month)
+    if (group) group.push(commit)
+    else groups.set(commit.month, [commit])
+  }
+  return [...groups.values()]
+}
+
 /** 처리 전 그 칸의 모습 — 되돌리기가 쓴다. hadPending: 그 (행, 달)에 이미 대기 초안이 있었다(새로 만든 초안이 아니다). */
 export interface CockpitTouchedCell {
   month: string

@@ -12,6 +12,7 @@ import { useMemo, useState, type ReactNode } from "react"
 import { Loader2, Plus } from "lucide-react"
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import { revSheetRowUrl } from "@/lib/branch/rev-sheet-link"
+import { SHEET_WRITE_MESSAGES } from "@/lib/branch/sheet-writeback/messages"
 import {
   COCKPIT_LOG_STATUS_LABELS,
   cockpitLogCounts,
@@ -400,7 +401,7 @@ export function CockpitWorkspace({
         {tab === "week" ? (
           <div role="tabpanel" id="cockpit-panel-week" aria-labelledby="cockpit-tab-week" className="flex min-h-0 flex-col">
             <p className="px-5 pt-3 text-[12.5px] text-[#615D59]">
-              {cockpitWeekLabel(weekTodo.month, weekTodo.week)} — 들어왔으면 확정, 아니면 다음 주로. 이것만 끝내면 이번 주 장부는 끝.
+              {cockpitWeekLabel(weekTodo.month, weekTodo.week)} — {directSave ? "들어왔으면 시트에서 ✓ 확정" : "들어왔으면 확정"}, 아니면 다음 주로. 이것만 끝내면 이번 주 장부는 끝.
             </p>
             <ul className="px-3 py-1" aria-label="이번 주 확인할 딜">
               {todo.map((item) => {
@@ -428,15 +429,36 @@ export function CockpitWorkspace({
                       </div>
                       <span className={`min-w-[90px] text-right text-[17px] font-bold tabular-nums ${token.textClass}`}>{formatMoney(shownAmount)}</span>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={Boolean(busyKey) || Boolean(item.lockReason)}
-                          onClick={() => void runAction(item, onConfirm)}
-                          className={PRIMARY_BUTTON}
-                        >
-                          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-                          들어옴 · 확정
-                        </button>
+                        {directSave ? (
+                          // 바로 저장(T-D1)에서는 앱이 확정(빨강)을 쓰지 않는다(사용자 결정 1) — 서버가 confirm_in_sheet 로 거절한다.
+                          // 들어온 돈은 시트에서 ✓ 로 확정하므로 그 행으로 보낸다. 시트 주소가 없으면 까닭을 단 꺼진 버튼.
+                          revSheetBaseUrl ? (
+                            <a
+                              href={revSheetRowUrl(revSheetBaseUrl, item.sheetRow) ?? undefined}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={SHEET_WRITE_MESSAGES.confirm_in_sheet}
+                              data-cockpit-confirm-in-sheet=""
+                              className={PRIMARY_BUTTON}
+                            >
+                              시트에서 ✓ 확정 ↗
+                            </a>
+                          ) : (
+                            <button type="button" disabled title={SHEET_WRITE_MESSAGES.confirm_in_sheet} className={PRIMARY_BUTTON}>
+                              시트에서 ✓ 확정
+                            </button>
+                          )
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(busyKey) || Boolean(item.lockReason)}
+                            onClick={() => void runAction(item, onConfirm)}
+                            className={PRIMARY_BUTTON}
+                          >
+                            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+                            들어옴 · 확정
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={Boolean(busyKey) || Boolean(item.lockReason)}
