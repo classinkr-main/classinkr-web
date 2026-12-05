@@ -1145,7 +1145,7 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
     kind: "table",
     table: "branch_ledger_alert_checks",
     label: "매출 장부 알림 탭 — 매니저 확인(체크) 기록",
-    columns: ["alert_key", "fingerprint", "manager", "checked_by", "checked_by_user_id", "checked_at"],
+    columns: ["alert_key", "status", "fingerprint", "manager", "checked_by", "checked_by_user_id", "checked_at"],
     migration: "supabase/migrations/20261205_branch_ledger_alert_checks.sql",
     severity: "warning",
     impact:

@@ -9,11 +9,13 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { adminFetchJson } from "@/lib/admin-client"
-import { AlertTriangle, BellRing, Check, Loader2 } from "lucide-react"
+import { AlertTriangle, ArrowUpRight, BellRing, Check, Loader2, Minus } from "lucide-react"
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import type { CrmCheckMonthTotal } from "@/lib/branch/parsers/crm-check"
 import { CRM_CHECK_SHEET_TAB_GID, revSheetRowUrl, sheetTabUrlWithGid } from "@/lib/branch/rev-sheet-link"
 import {
+  ALERT_CHECK_STATUS_LABEL,
+  ALERT_CHECK_STATUSES,
   ALERT_GRID_UNKNOWN_MONTH,
   alertCheckedAtLabel,
   alertCheckFingerprint,
@@ -28,7 +30,9 @@ import {
   kstClockLabel,
   managerInitial,
   weekAlertLine,
+  isAlertCheckStatus,
   type AlertCheckState,
+  type AlertCheckStatus,
   type AlertEntry,
   type AlertManagerCount,
   type CrmDiffAlert,
@@ -118,30 +122,123 @@ function crmReason(item: CrmDiffAlert): string {
   return "같은 달 금액이 서로 다릅니다."
 }
 
-/** 줄 하나의 확인(체크) — 상태 · 저장 중 · 누르기. */
+/** 줄 하나의 확인(체크) — 결과 · 저장 중 · 고르기(null = 확인 풀기). */
 interface RowCheck {
   state: AlertCheckState | null
   busy: boolean
-  onToggle: () => void
+  onSet: (status: AlertCheckStatus | null) => void
 }
 
-/** 미니멀 확인 단추 — 빈 원 → 초록 ✓. 누르면 확인 / 다시 누르면 풀기. */
-function CheckButton({ check, title }: { check: RowCheck; title: string }) {
-  const on = check.state != null
+/** 결과별 상자 모양 — 수정함(초록 ✓) · 본사 요청(주황 ↗) · 문제 없음(회색 –). */
+const CHECK_BOX_TONE: Record<AlertCheckStatus, string> = {
+  fixed: "border-[#084734] bg-[#084734] text-white",
+  hq_requested: "border-[#A8741A] bg-[#FBF1E0] text-[#7A520F]",
+  not_issue: "border-[#A39E98] bg-[#F0F0EC] text-[#615D59]",
+}
+const CHECK_TEXT_TONE: Record<AlertCheckStatus, string> = {
+  fixed: "text-[#084734]",
+  hq_requested: "text-[#7A520F]",
+  not_issue: "text-[#615D59]",
+}
+
+function CheckStatusIcon({ status, className }: { status: AlertCheckStatus; className: string }) {
+  if (status === "hq_requested") return <ArrowUpRight className={className} strokeWidth={2.75} aria-hidden />
+  if (status === "not_issue") return <Minus className={className} strokeWidth={3} aria-hidden />
+  return <Check className={className} strokeWidth={3} aria-hidden />
+}
+
+/**
+ * 확인 메뉴 — 네모(살짝 둥근) 상자를 누르면 결과 셋 중 하나를 고른다. 이미 고른 줄은 "확인 풀기"도 보인다.
+ * trigger="text" 는 칸 머리의 "모두 처리"(아직 안 고른 줄 전부에 같은 결과).
+ */
+function CheckMenu({
+  status,
+  busy,
+  label,
+  onSet,
+  trigger = "box",
+}: {
+  status: AlertCheckStatus | null
+  busy: boolean
+  label: string
+  onSet: (status: AlertCheckStatus | null) => void
+  trigger?: "box" | "text"
+}) {
+  const [open, setOpen] = useState(false)
+  const pick = (next: AlertCheckStatus | null) => {
+    setOpen(false)
+    onSet(next)
+  }
   return (
-    <button
-      type="button"
-      aria-pressed={on}
-      aria-label={on ? `${title} 확인 취소` : `${title} 확인`}
-      title={on ? "확인 취소" : "확인"}
-      disabled={check.busy}
-      onClick={check.onToggle}
-      className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734] disabled:opacity-60 ${
-        on ? "border-[#084734] bg-[#084734] text-white" : "border-[#C9C6C0] bg-white text-transparent hover:border-[#084734] hover:text-[#084734]"
-      }`}
+    <div
+      className="relative shrink-0"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false)
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setOpen(false)
+      }}
     >
-      <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
-    </button>
+      {trigger === "box" ? (
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={status ? `${label} — ${ALERT_CHECK_STATUS_LABEL[status]}(바꾸기)` : `${label} 확인`}
+          title={status ? ALERT_CHECK_STATUS_LABEL[status] : "확인"}
+          disabled={busy}
+          onClick={() => setOpen((value) => !value)}
+          className={`mt-0.5 inline-flex h-[18px] w-[18px] items-center justify-center rounded-[4px] border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734] disabled:opacity-60 ${
+            status ? CHECK_BOX_TONE[status] : "border-[#BDB9B2] bg-white hover:border-[#084734]"
+          }`}
+        >
+          {status ? <CheckStatusIcon status={status} className="h-3 w-3" /> : null}
+        </button>
+      ) : (
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          disabled={busy}
+          onClick={() => setOpen((value) => !value)}
+          className="rounded-md px-1.5 py-1 text-[12px] font-semibold text-[#084734] hover:bg-[#ECFDF5] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#084734] disabled:opacity-60"
+        >
+          {label}
+        </button>
+      )}
+      {open ? (
+        <div
+          role="menu"
+          className={`absolute z-20 mt-1 w-[168px] rounded-lg border border-[#E8E8E4] bg-white p-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)] ${trigger === "box" ? "left-0" : "right-0"}`}
+        >
+          {ALERT_CHECK_STATUSES.map((option) => (
+            <button
+              key={option}
+              type="button"
+              role="menuitemradio"
+              aria-checked={status === option}
+              onClick={() => pick(option)}
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] text-[#31302E] hover:bg-[#F6F5F4] focus-visible:bg-[#F6F5F4] focus-visible:outline-none"
+            >
+              <span className={`inline-flex h-4 w-4 items-center justify-center rounded-[4px] border ${CHECK_BOX_TONE[option]}`}>
+                <CheckStatusIcon status={option} className="h-2.5 w-2.5" />
+              </span>
+              {ALERT_CHECK_STATUS_LABEL[option]}
+            </button>
+          ))}
+          {status ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => pick(null)}
+              className="mt-0.5 w-full rounded-md border-t border-[#F0F0EC] px-2 py-1.5 text-left text-[12px] text-[#615D59] hover:bg-[#F6F5F4] focus-visible:bg-[#F6F5F4] focus-visible:outline-none"
+            >
+              확인 풀기
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -170,7 +267,7 @@ function AlertRow({
   return (
     <li className={`border-t border-[#F0F0EC] first:border-t-0 ${dim ? "bg-[#FAFAF8]" : "bg-white"}`}>
       <div className="flex items-start gap-3 px-3.5 py-2.5">
-        {check ? <CheckButton check={check} title={title} /> : <InitialCircle manager={manager} />}
+        {check ? <CheckMenu status={check.state?.status ?? null} busy={check.busy} label={title} onSet={check.onSet} /> : <InitialCircle manager={manager} />}
         <div className="min-w-0 flex-1">
           <p className={`text-[13.5px] leading-snug ${checked ? "text-[#615D59]" : "text-[#111110]"}`}>
             <b className={checked ? "font-semibold" : undefined}>{title}</b>{" "}
@@ -179,7 +276,10 @@ function AlertRow({
           <p className="mt-0.5 text-[12px] text-[#615D59]">
             담당 <b className="text-[#31302E]">{alertManagerName(manager)}</b>
             {check?.state ? (
-              <span className="text-[#084734]"> · 확인 {check.state.checkedBy} {alertCheckedAtLabel(check.state.checkedAt)}</span>
+              <>
+                <span className={`font-semibold ${CHECK_TEXT_TONE[check.state.status]}`}> · {ALERT_CHECK_STATUS_LABEL[check.state.status]}</span>
+                <span> {check.state.checkedBy} {alertCheckedAtLabel(check.state.checkedAt)}</span>
+              </>
             ) : null}
           </p>
           <details className="mt-1 text-[12px] text-[#615D59]">
@@ -329,13 +429,15 @@ const LOCAL_CHECKS_KEY = "ledger.alerts.checks"
 
 interface ChecksResponse {
   available: boolean
-  checks: Array<{ alertKey: string; fingerprint: string; checkedBy: string; checkedAt: string }>
+  checks: Array<{ alertKey: string; status: string; fingerprint: string; checkedBy: string; checkedAt: string }>
 }
 
 function toCheckMap(rows: ChecksResponse["checks"]): Map<string, AlertCheckState> {
   const map = new Map<string, AlertCheckState>()
   for (const row of rows) {
-    if (!map.has(row.alertKey)) map.set(row.alertKey, { fingerprint: row.fingerprint, checkedBy: row.checkedBy, checkedAt: row.checkedAt })
+    if (!map.has(row.alertKey) && isAlertCheckStatus(row.status)) {
+      map.set(row.alertKey, { status: row.status, fingerprint: row.fingerprint, checkedBy: row.checkedBy, checkedAt: row.checkedAt })
+    }
   }
   return map
 }
@@ -344,7 +446,12 @@ function readLocalChecks(): Map<string, AlertCheckState> {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(LOCAL_CHECKS_KEY) ?? "[]") as unknown
     if (!Array.isArray(parsed)) return new Map()
-    return new Map(parsed.filter((entry): entry is [string, AlertCheckState] => Array.isArray(entry) && typeof entry[0] === "string" && !!entry[1]))
+    return new Map(
+      parsed.filter(
+        (entry): entry is [string, AlertCheckState] =>
+          Array.isArray(entry) && typeof entry[0] === "string" && !!entry[1] && isAlertCheckStatus((entry[1] as AlertCheckState).status),
+      ),
+    )
   } catch {
     return new Map()
   }
@@ -385,14 +492,15 @@ function useAlertChecks() {
   }, [])
 
   const toggle = useCallback(
-    async (entries: readonly AlertEntry[], on: boolean) => {
+    async (entries: readonly AlertEntry[], status: AlertCheckStatus | null) => {
+      const on = status != null
       if (entries.length === 0) return
       const keys = entries.map(alertCheckKey)
       const before = checks
       const next = new Map(checks)
       const now = new Date().toISOString()
       for (const entry of entries) {
-        if (on) next.set(alertCheckKey(entry), { fingerprint: alertCheckFingerprint(entry), checkedBy: "나", checkedAt: now })
+        if (on) next.set(alertCheckKey(entry), { status: status ?? "fixed", fingerprint: alertCheckFingerprint(entry), checkedBy: "나", checkedAt: now })
         else next.delete(alertCheckKey(entry))
       }
       setChecks(next)
@@ -404,7 +512,7 @@ function useAlertChecks() {
       setBusy((current) => new Set([...current, ...keys]))
       try {
         const body = on
-          ? { check: entries.map((entry) => ({ alertKey: alertCheckKey(entry), fingerprint: alertCheckFingerprint(entry), manager: entry.item.manager })) }
+          ? { check: entries.map((entry) => ({ alertKey: alertCheckKey(entry), status, fingerprint: alertCheckFingerprint(entry), manager: entry.item.manager })) }
           : { uncheck: keys }
         const data = await adminFetchJson<ChecksResponse>(CHECKS_URL, {
           method: "POST",
@@ -463,14 +571,15 @@ export function AlertsPanel({
   const checkOf = (entry: AlertEntry) => alertCheckOf(entry, alertChecks.checks)
   const rowCheck = (entry: AlertEntry): RowCheck => {
     const state = checkOf(entry)
-    return { state, busy: alertChecks.busy.has(alertCheckKey(entry)), onToggle: () => void alertChecks.toggle([entry], state == null) }
+    return { state, busy: alertChecks.busy.has(alertCheckKey(entry)), onSet: (status) => void alertChecks.toggle([entry], status) }
   }
   // 확인한 줄은 칸 · 목록 맨 아래로, 열린 수에서 뺀다(확인 중/끝난 CRM 메모와 같은 대접).
   const columns = buildManagerColumns(rowsLoading ? [] : weekItems, crmItems).map((column) => {
     const entries = [...column.entries.filter((entry) => !checkOf(entry)), ...column.entries.filter((entry) => checkOf(entry))]
     const checkedCount = column.entries.length - entries.filter((entry) => !checkOf(entry)).length
     const open = entries.filter((entry) => !checkOf(entry) && !(entry.kind === "crm" && entry.item.handled)).length
-    return { ...column, entries, open, checkedCount }
+    const hqCount = entries.filter((entry) => checkOf(entry)?.status === "hq_requested").length
+    return { ...column, entries, open, checkedCount, hqCount }
   })
   const checkedItemKeys = new Set(columns.flatMap((column) => column.entries.filter((entry) => checkOf(entry)).map((entry) => entry.key)))
   const grid = buildAlertGrid(rowsLoading ? [] : weekItems, crmItems)
@@ -588,14 +697,15 @@ export function AlertsPanel({
                 <span className="ml-auto text-[12px] tabular-nums text-[#615D59]">
                   <b className={column.checkedCount === column.entries.length ? "text-[#084734]" : "text-[#111110]"}>{column.checkedCount}</b>/{column.entries.length} 확인
                 </span>
+                {column.hqCount > 0 ? <span className="text-[12px] font-semibold text-[#7A520F]">본사 대기 {column.hqCount}</span> : null}
                 {column.checkedCount < column.entries.length ? (
-                  <button
-                    type="button"
-                    onClick={() => void alertChecks.toggle(column.entries.filter((entry) => !checkOf(entry)), true)}
-                    className="rounded-md px-1.5 py-1 text-[12px] font-semibold text-[#084734] hover:bg-[#ECFDF5] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#084734]"
-                  >
-                    모두 확인
-                  </button>
+                  <CheckMenu
+                    trigger="text"
+                    status={null}
+                    busy={false}
+                    label="모두 처리"
+                    onSet={(status) => void alertChecks.toggle(column.entries.filter((entry) => !checkOf(entry)), status)}
+                  />
                 ) : null}
               </header>
               <ul>

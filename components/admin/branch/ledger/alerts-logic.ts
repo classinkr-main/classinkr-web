@@ -462,7 +462,24 @@ export function buildAlertGrid(
 
 // ── 매니저 확인(체크) — 12/5 "매니저별 체크 및 확인 버튼(미니멀하게)" ──────────────────────────────────────────
 
+/**
+ * 확인 결과 셋(12/5) — 확인했고 시트를 고침 · 확인했고 본사(HQ)에 수정을 요청함 · 문제가 아닌데 알림이 뜸(오탐).
+ * 셋 다 "고칠 것" 수에서 빠진다. 본사 요청은 칸 머리에 "본사 대기 N"으로 따로 센다.
+ */
+export const ALERT_CHECK_STATUSES = ["fixed", "hq_requested", "not_issue"] as const
+export type AlertCheckStatus = (typeof ALERT_CHECK_STATUSES)[number]
+export const ALERT_CHECK_STATUS_LABEL: Record<AlertCheckStatus, string> = {
+  fixed: "수정함",
+  hq_requested: "본사에 수정 요청",
+  not_issue: "문제 없음",
+}
+
+export function isAlertCheckStatus(value: unknown): value is AlertCheckStatus {
+  return typeof value === "string" && (ALERT_CHECK_STATUSES as readonly string[]).includes(value)
+}
+
 export interface AlertCheckState {
+  status: AlertCheckStatus
   fingerprint: string
   checkedBy: string
   checkedAt: string

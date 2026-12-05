@@ -58,7 +58,7 @@ describe("GET /api/admin/branch/alerts/checks", () => {
 describe("POST /api/admin/branch/alerts/checks", () => {
   it("인증이 막으면 그대로 — 저장하지 않는다", async () => {
     auth.requireVerifiedAdminContext.mockResolvedValue(NextResponse.json({ error: "Forbidden" }, { status: 403 }))
-    const res = await POST(post({ check: [{ alertKey: "k", fingerprint: "f" }] }))
+    const res = await POST(post({ check: [{ alertKey: "k", status: "fixed", fingerprint: "f" }] }))
     expect(res.status).toBe(403)
     expect(repo.upsertAlertChecks).not.toHaveBeenCalled()
   })
@@ -66,11 +66,11 @@ describe("POST /api/admin/branch/alerts/checks", () => {
   it("매니저(BRANCH)도 쓰기 역할 — 확인한 사람 이름을 남긴다", async () => {
     auth.requireVerifiedAdminContext.mockResolvedValue({ role: "BRANCH", name: "예시A", userId: "u1", capabilities: [], source: "supabase" })
     repo.listAlertChecks.mockResolvedValue([])
-    const res = await POST(post({ check: [{ alertKey: "week|r1::2026-11::w3", fingerprint: "amount:1500", manager: "예시A" }] }))
+    const res = await POST(post({ check: [{ alertKey: "week|r1::2026-11::w3", status: "hq_requested", fingerprint: "amount:1500", manager: "예시A" }] }))
     expect(res.status).toBe(200)
     expect(auth.requireVerifiedAdminContext.mock.calls[0][1]).toEqual(["SUPER_ADMIN", "ADMIN", "BRANCH"])
     expect(repo.upsertAlertChecks).toHaveBeenCalledWith(
-      [{ alertKey: "week|r1::2026-11::w3", fingerprint: "amount:1500", manager: "예시A" }],
+      [{ alertKey: "week|r1::2026-11::w3", status: "hq_requested", fingerprint: "amount:1500", manager: "예시A" }],
       { name: "예시A", userId: "u1" },
     )
     expect(repo.deleteAlertChecks).toHaveBeenCalledWith([])
@@ -87,7 +87,10 @@ describe("POST /api/admin/branch/alerts/checks", () => {
     auth.requireVerifiedAdminContext.mockResolvedValue({ role: "ADMIN", name: "예시B", capabilities: [], source: "supabase" })
     expect((await POST(post({}))).status).toBe(400)
     expect((await POST(post("{bad"))).status).toBe(400)
-    expect((await POST(post({ check: [{ alertKey: 1, fingerprint: "f" }] }))).status).toBe(400)
+    expect((await POST(post({ check: [{ alertKey: 1, status: "fixed", fingerprint: "f" }] }))).status).toBe(400)
+    // 결과는 셋 중 하나만 — 빠지거나 다른 값이면 400
+    expect((await POST(post({ check: [{ alertKey: "k", fingerprint: "f" }] }))).status).toBe(400)
+    expect((await POST(post({ check: [{ alertKey: "k", status: "done", fingerprint: "f" }] }))).status).toBe(400)
     expect((await POST(post({ uncheck: Array.from({ length: 201 }, (_, i) => `k${i}`) }))).status).toBe(400)
     expect(repo.upsertAlertChecks).not.toHaveBeenCalled()
   })
@@ -95,7 +98,7 @@ describe("POST /api/admin/branch/alerts/checks", () => {
   it("표가 아직 없으면 200 + available:false(화면이 브라우저 저장으로 버틴다)", async () => {
     auth.requireVerifiedAdminContext.mockResolvedValue({ role: "ADMIN", name: "예시B", capabilities: [], source: "supabase" })
     repo.upsertAlertChecks.mockRejectedValue(new AlertChecksNotReadyError())
-    const res = await POST(post({ check: [{ alertKey: "k", fingerprint: "f" }] }))
+    const res = await POST(post({ check: [{ alertKey: "k", status: "fixed", fingerprint: "f" }] }))
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ available: false, checks: [] })
   })

@@ -10,8 +10,11 @@ const TABLE = "branch_ledger_alert_checks"
 const READ_WINDOW_DAYS = 120
 const READ_LIMIT = 5000
 
+export type AlertCheckStatusValue = "fixed" | "hq_requested" | "not_issue"
+
 export interface AlertCheckRecord {
   alertKey: string
+  status: AlertCheckStatusValue
   fingerprint: string
   manager: string | null
   checkedBy: string
@@ -38,19 +41,20 @@ function fail(error: PostgrestErrorLike): never {
   throw new Error(`[alert-checks] ${error.message ?? "DB 오류"}`)
 }
 
-type Row = { alert_key: string; fingerprint: string; manager: string | null; checked_by: string; checked_at: string }
+type Row = { alert_key: string; status: AlertCheckStatusValue; fingerprint: string; manager: string | null; checked_by: string; checked_at: string }
 
 export async function listAlertChecks(): Promise<AlertCheckRecord[]> {
   const since = new Date(Date.now() - READ_WINDOW_DAYS * 86_400_000).toISOString()
   const { data, error } = await createSupabaseAdminClient()
     .from(TABLE)
-    .select("alert_key, fingerprint, manager, checked_by, checked_at")
+    .select("alert_key, status, fingerprint, manager, checked_by, checked_at")
     .gte("checked_at", since)
     .order("checked_at", { ascending: false })
     .limit(READ_LIMIT)
   if (error) fail(error)
   return ((data ?? []) as Row[]).map((row) => ({
     alertKey: row.alert_key,
+    status: row.status,
     fingerprint: row.fingerprint,
     manager: row.manager,
     checkedBy: row.checked_by,
@@ -60,11 +64,12 @@ export async function listAlertChecks(): Promise<AlertCheckRecord[]> {
 
 export interface AlertCheckWrite {
   alertKey: string
+  status: AlertCheckStatusValue
   fingerprint: string
   manager: string | null
 }
 
-/** 확인 — 같은 알림을 다시 확인하면 숫자 · 사람 · 시각을 새로 덮는다. */
+/** 확인 — 같은 알림을 다시 확인하면 결과 · 숫자 · 사람 · 시각을 새로 덮는다. */
 export async function upsertAlertChecks(items: readonly AlertCheckWrite[], actor: { name: string; userId: string | null }): Promise<void> {
   if (items.length === 0) return
   const now = new Date().toISOString()
@@ -73,6 +78,7 @@ export async function upsertAlertChecks(items: readonly AlertCheckWrite[], actor
     .upsert(
       items.map((item) => ({
         alert_key: item.alertKey,
+        status: item.status,
         fingerprint: item.fingerprint,
         manager: item.manager,
         checked_by: actor.name,

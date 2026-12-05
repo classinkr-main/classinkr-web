@@ -16,11 +16,13 @@ import {
 
 // 장부 "알림" 탭의 매니저 확인(체크) — 알림은 시트에서 매번 다시 읽고, 여기는 "누가 언제 봤다"만 남긴다.
 // 표(20261205_branch_ledger_alert_checks.sql)가 아직 없으면 200 + available:false — 화면은 이 브라우저에만 저장한다.
+// 확인 결과는 셋 — fixed(수정함) · hq_requested(본사에 수정 요청) · not_issue(문제 없음).
 // 쓰기는 매니저(BRANCH)도 한다 — 시트 · 장부 금액은 건드리지 않는 확인 표시뿐이다.
 
 const WRITE_ROLES: readonly AdminApiRole[] = ["SUPER_ADMIN", "ADMIN", "BRANCH"]
 const MAX_ITEMS = 200
 const KEY_RE = /^[^\s][\s\S]{0,299}$/
+const STATUSES = new Set(["fixed", "hq_requested", "not_issue"])
 
 function noStore(body: unknown, status = 200) {
   const response = NextResponse.json(body, { status })
@@ -45,11 +47,12 @@ function parseWrites(value: unknown): AlertCheckWrite[] | null {
   const out: AlertCheckWrite[] = []
   for (const raw of value) {
     if (!raw || typeof raw !== "object") return null
-    const { alertKey, fingerprint, manager } = raw as Record<string, unknown>
+    const { alertKey, fingerprint, manager, status } = raw as Record<string, unknown>
     if (typeof alertKey !== "string" || !KEY_RE.test(alertKey)) return null
+    if (typeof status !== "string" || !STATUSES.has(status)) return null
     if (typeof fingerprint !== "string" || fingerprint.length > 200) return null
     if (manager != null && (typeof manager !== "string" || manager.length > 100)) return null
-    out.push({ alertKey, fingerprint, manager: (manager as string | null | undefined) ?? null })
+    out.push({ alertKey, status: status as AlertCheckWrite["status"], fingerprint, manager: (manager as string | null | undefined) ?? null })
   }
   return out
 }

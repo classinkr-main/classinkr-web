@@ -1,6 +1,8 @@
 // 장부 알림 탭 한 줄 문구 — "고객사 · 달 · 문제 [CRM ¥ / 매출시트 ¥]"(2026-12-05 "더 간결하게").
 import { describe, expect, it } from "vitest"
 import {
+  ALERT_CHECK_STATUS_LABEL,
+  ALERT_CHECK_STATUSES,
   ALERT_GRID_UNKNOWN_MONTH,
   alertCheckFingerprint,
   alertCheckKey,
@@ -8,6 +10,7 @@ import {
   buildAlertGrid,
   buildManagerColumns,
   crmAlertLine,
+  isAlertCheckStatus,
   weekAlertLine,
   type AlertEntry,
   type CrmDiffAlert,
@@ -105,8 +108,8 @@ describe("매니저 확인(체크) 열쇠", () => {
 
   it("숫자가 바뀌면 확인이 풀린다", () => {
     const entry = crmEntry()
-    const checks = new Map([[alertCheckKey(entry), { fingerprint: alertCheckFingerprint(entry), checkedBy: "예시A", checkedAt: "2026-12-05T05:00:00Z" }]])
-    expect(alertCheckOf(entry, checks)?.checkedBy).toBe("예시A")
+    const checks = new Map([[alertCheckKey(entry), { status: "not_issue" as const, fingerprint: alertCheckFingerprint(entry), checkedBy: "예시A", checkedAt: "2026-12-05T05:00:00Z" }]])
+    expect(alertCheckOf(entry, checks)).toMatchObject({ checkedBy: "예시A", status: "not_issue" })
     expect(alertCheckOf(crmEntry({ sheet: 9600 }), checks)).toBeNull()
   })
 
@@ -115,5 +118,14 @@ describe("매니저 확인(체크) 열쇠", () => {
     const entry: AlertEntry = { kind: "week", key: item.key, item }
     expect(alertCheckKey(entry)).toBe("week|r1::2026-11::w3")
     expect(alertCheckFingerprint(entry)).toBe("amount:1500")
+  })
+})
+
+describe("확인 결과 셋", () => {
+  it("수정함 · 본사에 수정 요청 · 문제 없음만 받는다", () => {
+    expect(ALERT_CHECK_STATUSES).toEqual(["fixed", "hq_requested", "not_issue"])
+    expect(ALERT_CHECK_STATUSES.map((status) => ALERT_CHECK_STATUS_LABEL[status])).toEqual(["수정함", "본사에 수정 요청", "문제 없음"])
+    expect(isAlertCheckStatus("hq_requested")).toBe(true)
+    expect(isAlertCheckStatus("done")).toBe(false)
   })
 })
