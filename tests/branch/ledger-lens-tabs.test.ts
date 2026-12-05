@@ -16,14 +16,14 @@ import { hasFullAdminNav } from "@/components/admin/admin-nav-access"
 describe("렌즈 탭 — 계정별 노출", () => {
   it("탭 순서는 DSH · 장부 · 보드 · 콕핏 · 알림이다", () => {
     expect(LENS_TAB_ORDER).toEqual(["dsh", "ledger", "board", "cockpit", "alerts"])
-    expect(Array.from(FULL_NAV_ONLY_LENSES).sort()).toEqual(["alerts", "board", "cockpit"])
+    expect(Array.from(FULL_NAV_ONLY_LENSES).sort()).toEqual(["board", "cockpit"])
   })
 
-  it("간소 계정은 DSH · 장부 둘만 본다", () => {
-    expect(visibleLensTabIds({ fullNav: false, activeLens: "ledger" })).toEqual(["dsh", "ledger"])
-    expect(visibleLensTabIds({ fullNav: false, activeLens: "dsh" })).toEqual(["dsh", "ledger"])
+  it("간소 계정은 DSH · 장부 · 알림을 본다(알림은 자기 것만 — 2026-12-05)", () => {
+    expect(visibleLensTabIds({ fullNav: false, activeLens: "ledger" })).toEqual(["dsh", "ledger", "alerts"])
+    expect(visibleLensTabIds({ fullNav: false, activeLens: "dsh" })).toEqual(["dsh", "ledger", "alerts"])
     // 주차 검수(rev)는 장부 탭 안의 보기라 탭이 늘지 않는다.
-    expect(visibleLensTabIds({ fullNav: false, activeLens: "rev" })).toEqual(["dsh", "ledger"])
+    expect(visibleLensTabIds({ fullNav: false, activeLens: "rev" })).toEqual(["dsh", "ledger", "alerts"])
   })
 
   it("전체 사이드바 계정은 다섯을 다 본다", () => {
@@ -31,12 +31,12 @@ describe("렌즈 탭 — 계정별 노출", () => {
   })
 
   it("간소 계정도 ?lens=board · ?lens=cockpit 로 열면 그 탭이 줄에 남는다", () => {
-    expect(visibleLensTabIds({ fullNav: false, activeLens: "board" })).toEqual(["dsh", "ledger", "board"])
-    expect(visibleLensTabIds({ fullNav: false, activeLens: "cockpit" })).toEqual(["dsh", "ledger", "cockpit"])
+    expect(visibleLensTabIds({ fullNav: false, activeLens: "board" })).toEqual(["dsh", "ledger", "board", "alerts"])
+    expect(visibleLensTabIds({ fullNav: false, activeLens: "cockpit" })).toEqual(["dsh", "ledger", "cockpit", "alerts"])
   })
 
-  it("알림 탭 — 간소 계정에는 안 보이고, ?lens=alerts 로 열면 줄에 남는다", () => {
-    expect(visibleLensTabIds({ fullNav: false, activeLens: "ledger" })).not.toContain("alerts")
+  it("알림 탭 — 간소 계정에도 보인다(범위는 alert-visibility 가 자기 것으로 좁힌다)", () => {
+    expect(visibleLensTabIds({ fullNav: false, activeLens: "ledger" })).toContain("alerts")
     expect(visibleLensTabIds({ fullNav: false, activeLens: "alerts" })).toEqual(["dsh", "ledger", "alerts"])
     expect(visibleLensTabIds({ fullNav: true, activeLens: "alerts" }).at(-1)).toBe("alerts")
   })
@@ -44,8 +44,8 @@ describe("렌즈 탭 — 계정별 노출", () => {
   it("판정은 사이드바와 같은 hasFullAdminNav 다 — SUPER_ADMIN 역할 또는 nav_preset super", () => {
     const tabs = (role: string, preset: string | null) =>
       visibleLensTabIds({ fullNav: hasFullAdminNav({ role, preset }), activeLens: "ledger" })
-    expect(tabs("ADMIN", null)).toEqual(["dsh", "ledger"])
-    expect(tabs("ADMIN", "sales")).toEqual(["dsh", "ledger"])
+    expect(tabs("ADMIN", null)).toEqual(["dsh", "ledger", "alerts"])
+    expect(tabs("ADMIN", "sales")).toEqual(["dsh", "ledger", "alerts"])
     expect(tabs("ADMIN", "super")).toHaveLength(5)
     expect(tabs("SUPER_ADMIN", null)).toHaveLength(5)
   })

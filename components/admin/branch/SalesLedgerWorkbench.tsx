@@ -207,6 +207,7 @@ import {
   type WeekConfirmAlert,
 } from "./ledger/alerts-logic"
 import type { BranchAlertsResponse } from "@/lib/branch/parsers/crm-check"
+import { alertVisibilityFor, canSeeAlertManager, type AlertVisibility } from "@/lib/branch/alert-visibility"
 // 콕핏 · 보드 순수 함수(2026-12-04) — 이번 주 확인 고르기 · 옮기기/되돌리기 계획 · 내 기록 · 딜 달 흐름. 화면 컴포넌트는 지연 로드 그대로.
 import {
   buildCockpitLog,
@@ -1171,10 +1172,15 @@ export default function SalesLedgerWorkbench({
   const selectLens = useCallback((nextLens: LedgerLens) => {
     setLens(nextLens)
     setCockpitFocus(null)
-    // 콕핏 · 알림은 들어올 때 내 담당으로(알림 문구 규칙 — "담당 매니저 선택이 전체를 거른다, 기본 = 나").
-    if ((nextLens === "cockpit" || nextLens === "alerts") && lens !== nextLens) {
+    // 콕핏은 들어올 때 내 담당으로. 알림은 볼 수 있는 범위 전체로 — 매니저 = 나, 팀장 = 나 + 팀원, 지사장 · 관리자 = 전체.
+    if (nextLens === "cockpit" && lens !== nextLens) {
       setTeam("ALL")
       setManagerFilter(new Set(defaultManager ? [defaultManager] : []))
+    }
+    if (nextLens === "alerts" && lens !== nextLens) {
+      const visibility = alertVisibilityFor({ role: navRole, manager: defaultManager })
+      setTeam("ALL")
+      setManagerFilter(new Set(visibility.kind === "all" ? [] : visibility.managers))
     }
 
     if (typeof window === "undefined") return
@@ -1185,7 +1191,7 @@ export default function SalesLedgerWorkbench({
         block: "start",
       })
     })
-  }, [defaultManager, lens])
+  }, [defaultManager, lens, navRole])
 
   const onRevSort = useCallback((nextKey: RevSortKey) => {
     setRevSortDirection((currentDirection) => {
@@ -1399,10 +1405,16 @@ export default function SalesLedgerWorkbench({
   // 전체 응답 타입(CrmCoverageResponse)으로 받아 상태 줄(LedgerStatusRail)의 CRM 칸에도 주입한다 —
   // 스트립 자체 fetch를 생략시켜 같은 화면에서 커버리지 GET이 한 번만 나간다.
   const crmCoverage = useBranchJson<CrmCoverageResponse>("/api/admin/crm/coverage", refreshKey)
-  // 알림 탭(2026-12-05) — 시트 CRM 점검 탭(gid 1900010) 대조 결과. 탭이 보일 때만(전체 사이드바 계정 · ?lens=alerts) 읽는다 —
+  // 알림 탭(2026-12-05) — 시트 CRM 점검 탭(gid 1900010) 대조 결과. 매니저도 자기 알림을 보므로 탭은 모두에게 보이고 늘 읽는다 —
   // 탭 배지가 열린 건수를 보이려면 렌즈에 들어가기 전에도 필요하다. 서버가 10분 캐시하고 동기화 뒤 만료한다.
-  const alertsTabShown = lens === "alerts" || fullNav
+  // 보는 범위(매니저 = 자기 · 팀장 = 팀원까지 · 지사장 · 관리자 = 전체)는 서버가 CRM 줄을 걸러 보내고(visibility),
+  // 화면은 같은 판정으로 주차 알림을 거른다. 응답 전에는 계정 역할 · 담당으로 같은 판정을 먼저 쓴다(기본 범위 고르기용).
+  const alertsTabShown = true
   const alertsFetched = useBranchJson<BranchAlertsResponse>("/api/admin/branch/alerts", refreshKey, { enabled: alertsTabShown && urlReady })
+  const alertVisibility = useMemo<AlertVisibility>(
+    () => alertsFetched.data?.visibility ?? alertVisibilityFor({ role: navRole, manager: defaultManager }),
+    [alertsFetched.data, navRole, defaultManager],
+  )
   const crmLinkedTargetByKey = useMemo(() => {
     const map = new Map<string, { href: string; label: string }>()
     for (const target of crmCoverage.data?.revAccounts?.linkedTargets ?? []) {
@@ -3719,8 +3731,13 @@ export default function SalesLedgerWorkbench({
   // 알림 탭 — 주차 확정 필요(끝난 주차의 확정 안 된 금액, 이번 달 · 지난달)는 콕핏 · 보드와 같은 범위 행(filteredRows)과 같은
   // 보드 모델에서 고른다. CRM과 다름은 시트 대조 결과를 장부 행(전체 rows)에 이름 키로 맞춘 뒤 담당 범위 · 검색으로 거른다.
   const weekConfirmAlerts = useMemo<WeekConfirmAlert[]>(
-    () => (alertsTabShown ? buildWeekConfirmAlerts({ rows: filteredRows, today: businessToday, pendingCell: cockpitPendingCell }) : []),
-    [alertsTabShown, filteredRows, businessToday, cockpitPendingCell],
+    () =>
+      alertsTabShown
+        ? buildWeekConfirmAlerts({ rows: filteredRows, today: businessToday, pendingCell: cockpitPendingCell }).filter((item) =>
+            canSeeAlertManager(alertVisibility, item.manager),
+          )
+        : [],
+    [alertsTabShown, filteredRows, businessToday, cockpitPendingCell, alertVisibility],
   )
   const crmDiffAlerts = useMemo<CrmDiffAlert[]>(() => {
     const diffs = alertsFetched.data?.crm.diffs
@@ -5356,6 +5373,7 @@ export default function SalesLedgerWorkbench({
             {/* 알림(2026-12-05) — 보기 전용. 고치는 일은 시트(행 딥링크)와 콕핏("콕핏에서 처리 →" — 보드와 같은 openCockpitForDeal)이다. */}
             {lens === "alerts" && (
               <AlertsPanel
+                visibility={alertVisibility}
                 rowsLoading={sheetRowsPending}
                 weekItems={weekConfirmAlerts}
                 crm={{

@@ -3,15 +3,20 @@
 import { NextRequest, NextResponse } from "next/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-const { verifyAdmin, readBranchTab } = vi.hoisted(() => ({ verifyAdmin: vi.fn(), readBranchTab: vi.fn() }))
+const { requireVerifiedAdminContext, readBranchTab, resolvePersonalBranchManager } = vi.hoisted(() => ({
+  requireVerifiedAdminContext: vi.fn(),
+  readBranchTab: vi.fn(),
+  resolvePersonalBranchManager: vi.fn(),
+}))
 
 vi.mock("server-only", () => ({}))
 // 캐시는 통과 — 라우트 · 읽기 함수의 모양만 본다.
 vi.mock("next/cache", () => ({ unstable_cache: (fn: unknown) => fn, revalidateTag: vi.fn() }))
 vi.mock("@/lib/admin-auth", () => ({
   BRANCH_READ_ADMIN_API_ROLES: ["SUPER_ADMIN", "ADMIN", "BRANCH", "EDITOR", "VIEWER"],
-  verifyAdmin,
+  requireVerifiedAdminContext,
 }))
+vi.mock("@/lib/admin/personal-branch", () => ({ resolvePersonalBranchManager }))
 vi.mock("@/lib/admin-api-response", () => ({ adminCachedJson: (body: unknown) => NextResponse.json(body) }))
 vi.mock("@/lib/branch/google-sheets", () => ({
   readBranchTab,
@@ -35,6 +40,16 @@ const GRID = [
   ["2026-11", "예시A", "예시 가람학원", 300, 500, 200, "금액 다름"],
 ]
 
+function asAdmin() {
+  requireVerifiedAdminContext.mockResolvedValue({ role: "ADMIN", name: "관리자", capabilities: [], source: "supabase" })
+  resolvePersonalBranchManager.mockResolvedValue("__unmapped_current_user__")
+}
+
+function asManager(manager: string) {
+  requireVerifiedAdminContext.mockResolvedValue({ role: "BRANCH", name: manager, capabilities: [], source: "supabase" })
+  resolvePersonalBranchManager.mockResolvedValue(manager)
+}
+
 function request() {
   return new NextRequest("https://classin.kr/api/admin/branch/alerts")
 }
@@ -46,18 +61,18 @@ afterEach(() => {
 
 describe("GET /api/admin/branch/alerts", () => {
   it("관리자 인증이 막으면 그 응답 그대로 — 시트를 읽지 않는다", async () => {
-    verifyAdmin.mockResolvedValue(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
+    requireVerifiedAdminContext.mockResolvedValue(NextResponse.json({ error: "Unauthorized" }, { status: 401 }))
     const res = await GET(request())
     expect(res.status).toBe(401)
     expect(readBranchTab).not.toHaveBeenCalled()
   })
 
   it("읽기 역할(BRANCH_READ_ADMIN_API_ROLES)로 검사하고, CRM 점검 탭을 gid 키 'crm' 으로 읽는다", async () => {
-    verifyAdmin.mockResolvedValue(undefined)
+    asAdmin()
     readBranchTab.mockResolvedValue(tab(GRID))
     const res = await GET(request())
     expect(res.status).toBe(200)
-    expect(verifyAdmin.mock.calls[0][1]).toEqual(["SUPER_ADMIN", "ADMIN", "BRANCH", "EDITOR", "VIEWER"])
+    expect(requireVerifiedAdminContext.mock.calls[0][1]).toEqual(["SUPER_ADMIN", "ADMIN", "BRANCH", "EDITOR", "VIEWER"])
     expect(readBranchTab).toHaveBeenCalledWith("EXAMPLE_SHEET_ID_FOR_TESTS", "crm")
     const body = await res.json()
     expect(body.crm.baseAt).toBe("2026-12-04 15:50")
@@ -70,7 +85,7 @@ describe("GET /api/admin/branch/alerts", () => {
   })
 
   it("탭이 없으면 200 + crm.error · 빈 목록 · readAt null(주차 확정 묶음은 화면에서 그대로 돈다)", async () => {
-    verifyAdmin.mockResolvedValue(undefined)
+    asAdmin()
     vi.spyOn(console, "warn").mockImplementation(() => {})
     readBranchTab.mockRejectedValue(new BranchSheetTabMissingError("crm", 1900010, ["4 CRM점검", "4. CRM"]))
     const res = await GET(request())
@@ -79,16 +94,55 @@ describe("GET /api/admin/branch/alerts", () => {
     expect(body).toEqual({
       crm: { baseAt: null, monthTotals: [], diffs: [], error: expect.stringContaining("gid 1900010") },
       readAt: null,
+      visibility: { kind: "all" },
     })
   })
 
   it("머리줄이 없으면(탭 구조 변경) 그 문구 그대로", async () => {
-    verifyAdmin.mockResolvedValue(undefined)
+    asAdmin()
     vi.spyOn(console, "warn").mockImplementation(() => {})
     readBranchTab.mockResolvedValue(tab([["CRM 대조"], ["아무것도 없음"]]))
     const body = await (await GET(request())).json()
     expect(body.crm.error).toMatch(/머리줄을 찾지 못했습니다/)
     expect(body.crm.diffs).toEqual([])
+  })
+})
+
+describe("GET /api/admin/branch/alerts — 보는 범위", () => {
+  const TEAM_GRID = [
+    ["CRM 기준 시각", null, "2026-12-04 15:50"],
+    ["월", "CRM", "매출시트", "차이", "상태"],
+    ["2026-11", 300, 500, 200, "차이"],
+    [],
+    ["월", "담당", "고객 (매출시트 이름)", "CRM", "매출시트", "차이", "구분", null, "접수", "보고자", "내용", "상태"],
+    ["2026-11", "Han", "예시 가람학원", 300, 500, 200, "금액 다름"],
+    ["2026-11", "Wangchan", "예시 나래학원", 100, 200, 100, "금액 다름"],
+    ["2026-11", "Somang", "예시 다솜학원", 100, 300, 200, "금액 다름"],
+    ["2026-11", "", "예시 미배정학원", 100, 300, 200, "금액 다름"],
+  ]
+
+  it("매니저는 자기 줄만, 월별 합계(전사 숫자)는 빼고", async () => {
+    asManager("Somang")
+    readBranchTab.mockResolvedValue(tab(TEAM_GRID))
+    const body = await (await GET(request())).json()
+    expect(body.crm.diffs.map((diff: { customer: string }) => diff.customer)).toEqual(["예시 다솜학원"])
+    expect(body.crm.monthTotals).toEqual([])
+    expect(body.visibility).toEqual({ kind: "managers", self: "Somang", managers: ["Somang"] })
+  })
+
+  it("팀장(박한)은 자기 + 팀원(이왕찬 · 김민재)", async () => {
+    asManager("Han")
+    readBranchTab.mockResolvedValue(tab(TEAM_GRID))
+    const body = await (await GET(request())).json()
+    expect(body.crm.diffs.map((diff: { customer: string }) => diff.customer)).toEqual(["예시 가람학원", "예시 나래학원"])
+  })
+
+  it("관리자는 전체(미배정 포함) · 월별 합계도", async () => {
+    asAdmin()
+    readBranchTab.mockResolvedValue(tab(TEAM_GRID))
+    const body = await (await GET(request())).json()
+    expect(body.crm.diffs).toHaveLength(4)
+    expect(body.crm.monthTotals).toHaveLength(1)
   })
 })
 

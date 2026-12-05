@@ -1,17 +1,17 @@
 // 장부 머리줄의 렌즈 탭과 장부 안 보기(2026-11-23, 기획 L7·L8) — 순수 함수만.
 //
 // 탭 줄은 [DSH | 장부] 순서지만 메뉴로 들어오면 장부가 먼저 열린다(기본 렌즈는 ledger 그대로).
-// 보드·콕핏·알림은 전체 사이드바 계정에게만 보인다. 숨김은 탭 줄에서만이다 — ?lens= 주소로는 누구에게나 열리고,
+// 보드·콕핏은 전체 사이드바 계정에게만 보인다(알림은 2026-12-05부터 모두 — 매니저는 자기 알림만 본다). 숨김은 탭 줄에서만이다 — ?lens= 주소로는 누구에게나 열리고,
 // 그때는 현재 위치가 탭 줄에서 사라지지 않게 그 탭을 줄에 남긴다(견적·문서 탭, CRM 탭 줄과 같은 규칙).
 
-// 알림(2026-12-05, ?lens=alerts) — 주차 확정 필요 · CRM과 다름. 콕핏 뒤, 보드·콕핏과 같은 노출 규칙.
+// 알림(2026-12-05, ?lens=alerts) — 주차 확정 필요 · CRM과 다름. 콕핏 뒤. 모두에게 보인다 — 범위는 lib/branch/alert-visibility.
 export type LensTabId = "dsh" | "ledger" | "board" | "cockpit" | "alerts"
 
 /** 탭 줄 순서. REV(주차 검수)는 탭이 아니라 장부 탭 안의 보기다. */
 export const LENS_TAB_ORDER: readonly LensTabId[] = ["dsh", "ledger", "board", "cockpit", "alerts"]
 
 /** 전체 사이드바 계정에게만 탭으로 보이는 렌즈. */
-export const FULL_NAV_ONLY_LENSES: ReadonlySet<LensTabId> = new Set<LensTabId>(["board", "cockpit", "alerts"])
+export const FULL_NAV_ONLY_LENSES: ReadonlySet<LensTabId> = new Set<LensTabId>(["board", "cockpit"])
 
 /** 렌즈 값 → 탭 줄에서 선택돼 보일 탭(rev 는 장부 탭). */
 export function lensTabOf(lens: string): LensTabId {

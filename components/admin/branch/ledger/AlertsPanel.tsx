@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { adminFetchJson } from "@/lib/admin-client"
+import { isSingleManagerVisibility, type AlertVisibility } from "@/lib/branch/alert-visibility"
 import { AlertTriangle, ArrowUpRight, BellRing, Check, Loader2, Minus } from "lucide-react"
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import type { CrmCheckMonthTotal } from "@/lib/branch/parsers/crm-check"
@@ -42,6 +43,8 @@ import { formatMoneyExact } from "@/lib/branch/ledger-format"
 import { formatMoney, productCategoryMeta } from "./shared"
 
 export interface AlertsPanelProps {
+  /** 보는 범위 — 매니저(자기 것만)면 칩을 숨기고 한 칸을 넓게 쓴다. 담당 연결이 없으면 안내만. */
+  visibility: AlertVisibility
   /** 시트 행을 아직 불러오는 중 — 주차 묶음은 "불러오는 중". */
   rowsLoading: boolean
   /** 범위(담당 · 검색)가 반영된 주차 확정 필요 목록. */
@@ -543,6 +546,7 @@ function useAlertChecks() {
 }
 
 export function AlertsPanel({
+  visibility,
   rowsLoading,
   weekItems,
   crm,
@@ -590,6 +594,9 @@ export function AlertsPanel({
   const readAtLabel = kstClockLabel(readAt)
   const diffMonths = crm.monthTotals.filter((total) => total.diff != null && total.diff !== 0)
   const stillLoading = rowsLoading || crm.loading
+  // 매니저는 자기 것만 본다 — 담당 칩이 필요 없고, 한 칸을 화면 폭 전부로 쓴다(줄은 넓은 화면에서 두 줄씩).
+  const single = isSingleManagerVisibility(visibility)
+  const unmapped = visibility.kind === "managers" && visibility.managers.length === 0
   const viewButton = (id: AlertsView, label: string) => (
     <button
       type="button"
@@ -628,6 +635,7 @@ export function AlertsPanel({
             {viewButton("grid", "표")}
           </div>
         </div>
+        {single ? null : (
         <div role="group" aria-label="담당별 건수 — 누르면 그 담당만" className="mt-3 flex flex-wrap items-center gap-1.5">
           {managerCounts.length === 0 ? (
             <span className="text-[12px] text-[#615D59]">{stillLoading ? "건수를 세는 중…" : "열린 알림이 없습니다."}</span>
@@ -658,10 +666,11 @@ export function AlertsPanel({
           )}
           {onShowAll ? (
             <button type="button" onClick={onShowAll} className={`${CHIP} ${CHIP_OFF}`}>
-              전체 담당자 보기
+              {visibility.kind === "managers" ? "팀 전체 보기" : "전체 담당자 보기"}
             </button>
           ) : null}
         </div>
+        )}
       </div>
 
       {crm.error ? (
@@ -680,11 +689,13 @@ export function AlertsPanel({
       ) : null}
       {stillLoading ? <LoadingLine label={rowsLoading ? "시트 행을 불러오는 중…" : "CRM 점검 탭을 읽는 중…"} /> : null}
 
-      {!stillLoading && listEntries.length === 0 ? (
+      {unmapped ? (
+        <EmptyLine>이 계정이 장부 담당과 연결되지 않아 볼 알림이 없습니다 — 관리자에게 담당 연결을 요청하세요.</EmptyLine>
+      ) : !stillLoading && listEntries.length === 0 ? (
         <EmptyLine>고칠 것이 없습니다 — 금액이 CRM과 맞고, 끝난 주차는 모두 ✓ 됐어요.</EmptyLine>
       ) : view === "managers" ? (
         /* 시안 E2 — 담당 한 명 = 칸 하나(조례 때 한 사람씩) */
-        <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 2xl:grid-cols-3">
+        <div className={`grid grid-cols-1 items-start gap-4 ${single ? "" : "md:grid-cols-2 2xl:grid-cols-3"}`}>
           {columns.map((column) => (
             <section
               key={column.manager}
@@ -708,7 +719,7 @@ export function AlertsPanel({
                   />
                 ) : null}
               </header>
-              <ul>
+              <ul className={single ? "xl:grid xl:grid-cols-2 xl:[&>li:nth-child(2)]:border-t-0 xl:[&>li:nth-child(even)]:border-l xl:[&>li:nth-child(even)]:border-l-[#F0F0EC]" : undefined}>
                 {column.entries.map((entry) => (
                   <EntryRow key={entry.key} entry={entry} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} onOpenCockpit={onOpenCockpit} check={rowCheck(entry)} />
                 ))}

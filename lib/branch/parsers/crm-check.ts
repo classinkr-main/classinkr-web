@@ -299,4 +299,6 @@ export interface BranchAlertsResponse {
   crm: BranchAlertsCrmPayload
   /** 시트를 실제로 읽은 시각(ISO, 서버 캐시 시각). 못 읽었으면 null. */
   readAt: string | null
+  /** 보는 사람이 볼 수 있는 범위(lib/branch/alert-visibility) — 서버가 이 범위로 diffs 를 걸러 보낸다. */
+  visibility?: import("@/lib/branch/alert-visibility").AlertVisibility
 }
