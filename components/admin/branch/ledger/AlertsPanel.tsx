@@ -154,6 +154,7 @@ function AlertRow({
   muted,
   action,
   children,
+  check,
 }: {
   title: string
   compare: string
