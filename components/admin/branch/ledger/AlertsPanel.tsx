@@ -168,8 +168,15 @@ function CrmCard({ item, revSheetBaseUrl, crmTabUrl }: { item: CrmDiffAlert; rev
       <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px]">
         {item.kind ? <span className="rounded border border-[#E8E8E4] bg-[#F6F5F4] px-1.5 py-px font-semibold text-[#31302E]">{item.kind}</span> : null}
         {item.memo ? (
-          <span className="rounded border border-[#ECD29C] bg-[#FBF1E0] px-1.5 py-px font-semibold text-[#7A520F]" title={item.memo.text ?? undefined}>
-            {item.memo.status ?? "확인 중"}
+          <span
+            className={`rounded border px-1.5 py-px font-semibold ${
+              item.memoState === "resolved"
+                ? "border-[#BDEFD8] bg-[#ECFDF5] text-[#084734]"
+                : "border-[#ECD29C] bg-[#FBF1E0] text-[#7A520F]"
+            }`}
+            title={item.memo.text ?? undefined}
+          >
+            {item.memoState === "resolved" ? `확인 끝 · ${item.memo.status}` : item.memo.status ?? "확인 중"}
             {item.memo.reporter ? `: ${item.memo.reporter}` : ""}
           </span>
         ) : null}
@@ -177,7 +184,13 @@ function CrmCard({ item, revSheetBaseUrl, crmTabUrl }: { item: CrmDiffAlert; rev
       </p>
       {item.memo?.text ? <p className="mt-1 line-clamp-2 text-[12px] text-[#615D59]">메모 — {item.memo.text}</p> : null}
       <p className="mt-1.5 text-[12.5px] text-[#31302E]">
-        {item.handled ? "누가 이미 보고 있습니다 — 메모를 확인하세요." : "입금 내역을 보고 시트가 틀렸으면 시트 행을, 맞으면 CRM 수금을 고치세요."}
+        {item.memoState === "resolved"
+          ? "확인 메모로 끝난 줄입니다 — 시트나 CRM을 고치면 다음 갱신 때 목록에서 사라집니다."
+          : item.memoState === "reviewing"
+            ? "누가 이미 보고 있습니다 — 메모를 확인하세요."
+            : item.memoState === "open"
+              ? "메모가 '미처리'입니다 — 입금 내역을 보고 시트가 틀렸으면 시트 행을, 맞으면 CRM 수금을 고치세요."
+              : "입금 내역을 보고 시트가 틀렸으면 시트 행을, 맞으면 CRM 수금을 고치세요."}
       </p>
       <p className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1">
         {sheetUrl ? (

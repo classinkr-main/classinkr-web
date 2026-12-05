@@ -118,8 +118,25 @@ export interface CrmDiffAlert extends CrmCheckDiff {
   /** 매칭한 장부 행(고객 이름 정규화 키) — 없으면 null(시트 행 링크를 숨긴다). */
   rowId: string | null
   sheetRow: number | null
-  /** 그 줄에 확인 메모가 붙어 있다 — 누군가 보고 있다("확인 중"). 배지 수에서 뺀다. */
+  /** 확인 메모 상태 — none(메모 없음) · open(메모 상태 '미처리') · reviewing(상태 없이 메모만) · resolved('문제 없음' 등 끝남). */
+  memoState: CrmMemoState
+  /** 누군가 보고 있거나 끝났다(reviewing · resolved) — 배지 수에서 뺀다. '미처리' 메모는 여전히 셈한다. */
   handled: boolean
+}
+
+export type CrmMemoState = "none" | "open" | "reviewing" | "resolved"
+
+// 시트 '4 CRM점검' 확인 메모의 상태 칸(L) — 12/5 실제 값: 비어 있음 · "미처리" · "문제 없음".
+const CRM_MEMO_RESOLVED_RE = /문제\s*없음|완료|해결|처리\s*됨|확인\s*됨|정상/
+const CRM_MEMO_OPEN_RE = /미처리|미확인|대기/
+
+/** 확인 메모 → 상태. '미처리'가 '처리'를 품으므로 열린 쪽을 먼저 본다. */
+export function crmMemoState(memo: CrmCheckDiff["memo"]): CrmMemoState {
+  if (!memo) return "none"
+  const status = (memo.status ?? "").trim()
+  if (CRM_MEMO_OPEN_RE.test(status)) return "open"
+  if (CRM_MEMO_RESOLVED_RE.test(status)) return "resolved"
+  return "reviewing"
 }
 
 type MatchRow = Pick<LedgerRevenueRow, "id" | "customer" | "manager" | "sheetRow" | "monthlyPayments">
@@ -151,7 +168,8 @@ export function matchCrmDiffsToRows(diffs: readonly CrmCheckDiff[], rows: readon
       key: `crm::${diff.tabRow}`,
       rowId: best?.id ?? null,
       sheetRow: best?.sheetRow ?? null,
-      handled: diff.memo != null,
+      memoState: crmMemoState(diff.memo),
+      handled: crmMemoState(diff.memo) === "reviewing" || crmMemoState(diff.memo) === "resolved",
     }
   })
 }

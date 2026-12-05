@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  crmMemoState,
   alertManagerCounts,
   alertMonthLabel,
   alertsOpenCount,
@@ -171,6 +172,23 @@ describe("CRM과 다름 — 장부 행 매칭 · 범위", () => {
     expect(alertsOpenCount([], items)).toBe(1)
   })
 
+  it("메모 상태 — '미처리'는 여전히 셈하고, '문제 없음'은 끝난 것, 상태 없이 메모만 있으면 확인 중", () => {
+    const memo = (status: string | null) => ({ receivedAt: null, reporter: "예시C", text: "메모", status })
+    expect(crmMemoState(null)).toBe("none")
+    expect(crmMemoState(memo("미처리"))).toBe("open")
+    expect(crmMemoState(memo("문제 없음"))).toBe("resolved")
+    expect(crmMemoState(memo(null))).toBe("reviewing")
+    const items = matchCrmDiffsToRows(
+      [
+        diff({ tabRow: 30, customer: "예시 가람학원", memo: memo("미처리") }),
+        diff({ tabRow: 31, customer: "예시 나래학원", memo: memo("문제 없음") }),
+        diff({ tabRow: 32, customer: "예시 나래학원", memo: memo(null) }),
+      ],
+      ledgerRows,
+    )
+    expect(items.map((item) => [item.memoState, item.handled])).toEqual([["open", false], ["resolved", true], ["reviewing", true]])
+    expect(alertsOpenCount([], items)).toBe(1)
+  })
   it("담당 범위로 거른다 — 빈 범위면 전체, 별칭 · 대소문자 무관", () => {
     const items = matchCrmDiffsToRows(
       [diff({ tabRow: 24, customer: "예시 가람학원", manager: "예시A" }), diff({ tabRow: 25, customer: "예시 나래학원", manager: "예시B" })],
