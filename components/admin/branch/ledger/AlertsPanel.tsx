@@ -3,20 +3,22 @@
 // 장부 "알림" 탭(렌즈 "alerts", 2026-12-05) — 보기 전용. 기획 rev-sheet-sync-alerts-plan-2026-12-04 §3.5 시안 D · 알림 문구 규칙.
 //  왼쪽 "주차 확정이 필요해요": 끝난 주차인데 시트에 ✓(확정)가 없는 금액(이번 달 · 지난달) — 화면이 가진 행에서 고른다.
 //  오른쪽 "CRM과 달라요": 시트 CRM 점검 탭(gid 1900010)이 NEO 수금과 비교한 고객별 차이 — 시트 결과 그대로.
-// 카드 한 장 = 담당(머리글자 원) · 한 문장 제목 · 이유 한 줄 · 고치는 법 한 줄 · 링크. 이 화면은 아무것도 쓰지 않는다 —
+// 알림 한 줄 = "고객사 · 달 · 문제 [CRM ¥ / 매출시트 ¥]" · 담당 이름 · 링크 하나(12/5 "더 간결하게"). 이유 · 고치는 법은 "자세히". 이 화면은 아무것도 쓰지 않는다 —
 // 고치는 곳은 시트(행 딥링크)와 콕핏("콕핏에서 처리 →", 보드와 같은 길)이다. 숫자 판정은 ledger/alerts-logic.ts.
 
+import type { ReactNode } from "react"
 import { AlertTriangle, BellRing, Loader2 } from "lucide-react"
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import type { CrmCheckMonthTotal } from "@/lib/branch/parsers/crm-check"
 import { CRM_CHECK_SHEET_TAB_GID, revSheetRowUrl, sheetTabUrlWithGid } from "@/lib/branch/rev-sheet-link"
 import {
+  alertManagerName,
   alertMonthLabel,
+  crmAlertLine,
   crmBaseAtLabel,
-  groupAlertsByManager,
   kstClockLabel,
   managerInitial,
-  overdueLabel,
+  weekAlertLine,
   type AlertManagerCount,
   type CrmDiffAlert,
   type WeekConfirmAlert,
@@ -81,18 +83,6 @@ function InitialCircle({ manager, size = "md" }: { manager: string | null; size?
   )
 }
 
-function GroupHeader({ manager, count, extra }: { manager: string; count: number; extra?: string }) {
-  return (
-    <div className="flex items-center gap-2 px-1 pb-1.5 pt-3">
-      <InitialCircle manager={manager} />
-      <b className="text-[13.5px] text-[#111110]">{manager}</b>
-      <span className="text-[12px] tabular-nums text-[#615D59]">
-        {count.toLocaleString("ko-KR")}건{extra ? ` · ${extra}` : ""}
-      </span>
-    </div>
-  )
-}
-
 function EmptyLine({ children }: { children: string }) {
   return (
     <p className="m-4 rounded-lg border border-dashed border-[rgba(0,0,0,0.12)] bg-[#FAFAF8] p-5 text-center text-[12.5px] text-[#615D59]">
@@ -117,94 +107,135 @@ function crmReason(item: CrmDiffAlert): string {
   return "같은 달 금액이 서로 다릅니다."
 }
 
+/** 한 줄 알림 — "고객사 · 달 · 문제 [비교 A / 비교 B]" · 담당 이름 · 링크 하나. 이유 · 고치는 법은 "자세히"를 펼쳐야 보인다. */
+function AlertRow({
+  title,
+  compare,
+  compareTone,
+  manager,
+  muted,
+  action,
+  children,
+}: {
+  title: string
+  compare: string
+  compareTone: string
+  manager: string | null
+  muted?: boolean
+  action: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <li className={`border-t border-[#F0F0EC] first:border-t-0 ${muted ? "bg-[#FAFAF8]" : "bg-white"}`}>
+      <div className="flex items-start gap-3 px-3.5 py-2.5">
+        <InitialCircle manager={manager} />
+        <div className="min-w-0 flex-1">
+          <p className="text-[13.5px] leading-snug text-[#111110]">
+            <b>{title}</b> <span className={`whitespace-nowrap font-semibold tabular-nums ${compareTone}`}>[{compare}]</span>
+          </p>
+          <p className="mt-0.5 text-[12px] text-[#615D59]">
+            담당 <b className="text-[#31302E]">{alertManagerName(manager)}</b>
+          </p>
+          <details className="mt-1 text-[12px] text-[#615D59]">
+            <summary className="w-fit cursor-pointer select-none text-[11.5px] font-semibold text-[#615D59] hover:text-[#31302E]">자세히</summary>
+            <div className="mt-1 flex flex-col gap-1">{children}</div>
+          </details>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1 pt-0.5">{action}</div>
+      </div>
+    </li>
+  )
+}
+
 function WeekCard({ item, revSheetBaseUrl, onOpenCockpit }: { item: WeekConfirmAlert; revSheetBaseUrl: string | null; onOpenCockpit: AlertsPanelProps["onOpenCockpit"] }) {
   const token = CONFIDENCE_TOKENS[item.confidence]
   const sheetUrl = item.sheetRow != null ? revSheetRowUrl(revSheetBaseUrl, item.sheetRow) : null
   const meta = productCategoryMeta(item.productCategory)
+  const line = weekAlertLine(item)
   return (
-    <li className="rounded-xl border border-[#E8E8E4] bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
-      <p className="text-[14px] font-bold leading-snug text-[#111110]">
-        {item.customer} {item.weekLabel}{" "}
-        <span className="tabular-nums" title={formatMoneyExact(item.amount)}>{formatMoney(item.amount)}</span>
-        <span className="font-semibold text-[#615D59]"> — 아직 확정 안 됨</span>
-      </p>
-      <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px]">
-        <span className={`rounded border px-1.5 py-px font-semibold ${token.chipClass}`}>{token.label}</span>
-        <span className="rounded border border-[#E8E8E4] px-1.5 py-px text-[#615D59]">{meta.shortLabel}</span>
-        <span className={`font-bold ${item.overdueWeeks >= 2 ? "text-[#B43E3E]" : "text-[#7A520F]"}`}>{overdueLabel(item.overdueWeeks)}</span>
-      </p>
-      <p className="mt-1.5 text-[12.5px] text-[#31302E]">입금됐으면 시트에서 ✓, 안 들어왔으면 다음 주로.</p>
-      <p className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1">
-        {sheetUrl ? (
-          <a href={sheetUrl} target="_blank" rel="noopener noreferrer" className={LINK}>
-            시트에서 ✓ 하기 ↗
+    <AlertRow
+      title={line.title}
+      compare={line.compare}
+      compareTone={item.overdueWeeks >= 2 ? "text-[#B43E3E]" : "text-[#7A520F]"}
+      manager={item.manager}
+      action={
+        sheetUrl ? (
+          <a href={sheetUrl} target="_blank" rel="noopener noreferrer" className={LINK} title={formatMoneyExact(item.amount)}>
+            시트에서 ✓ ↗
           </a>
-        ) : null}
-        <button type="button" onClick={() => onOpenCockpit(item.rowId, item.month)} className={LINK}>
+        ) : (
+          <button type="button" onClick={() => onOpenCockpit(item.rowId, item.month)} className={LINK}>
+            콕핏에서 처리 →
+          </button>
+        )
+      }
+    >
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px]">
+        <span className={`rounded border px-1.5 py-px font-semibold ${token.chipClass}`}>{token.label}</span>
+        <span className="rounded border border-[#E8E8E4] px-1.5 py-px">{meta.shortLabel}</span>
+      </p>
+      <p className="text-[#31302E]">입금됐으면 시트에서 ✓, 안 들어왔으면 다음 주로.</p>
+      {sheetUrl ? (
+        <button type="button" onClick={() => onOpenCockpit(item.rowId, item.month)} className={`${LINK} w-fit`}>
           콕핏에서 처리 →
         </button>
-      </p>
-    </li>
+      ) : null}
+    </AlertRow>
   )
 }
 
 function CrmCard({ item, revSheetBaseUrl, crmTabUrl }: { item: CrmDiffAlert; revSheetBaseUrl: string | null; crmTabUrl: string | null }) {
   const sheetUrl = item.sheetRow != null ? revSheetRowUrl(revSheetBaseUrl, item.sheetRow) : null
   const tabUrl = revSheetRowUrl(crmTabUrl, item.tabRow)
-  const diffTone = item.diff == null || item.diff === 0 ? "text-[#111110]" : item.diff < 0 ? "text-[#B43E3E]" : "text-[#7A520F]"
+  const line = crmAlertLine(item)
+  const memoLabel = item.memo
+    ? `${item.memoState === "resolved" ? `확인 끝 · ${item.memo.status}` : item.memo.status ?? "확인 중"}${item.memo.reporter ? `: ${item.memo.reporter}` : ""}`
+    : null
   return (
-    <li className={`rounded-xl border border-[#E8E8E4] p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] ${item.handled ? "bg-[#FAFAF8]" : "bg-white"}`}>
-      <p className="text-[14px] font-bold leading-snug text-[#111110]">
-        {item.customer} {alertMonthLabel(item.month, item.monthLabel)}
-        <span className="font-semibold text-[#615D59]"> — 시트와 CRM 수금이 다름</span>
+    <AlertRow
+      title={line.title}
+      compare={line.compare}
+      compareTone={item.handled ? "text-[#615D59]" : "text-[#B43E3E]"}
+      manager={item.manager}
+      muted={item.handled}
+      action={
+        <>
+          {sheetUrl ? (
+            <a href={sheetUrl} target="_blank" rel="noopener noreferrer" className={LINK}>
+              시트 열기 ↗
+            </a>
+          ) : tabUrl ? (
+            <a href={tabUrl} target="_blank" rel="noopener noreferrer" className={LINK}>
+              CRM 점검 탭 ↗
+            </a>
+          ) : null}
+          {memoLabel ? (
+            <span
+              className={`text-[11px] font-semibold ${item.memoState === "resolved" ? "text-[#084734]" : "text-[#7A520F]"}`}
+              title={item.memo?.text ?? undefined}
+            >
+              {memoLabel}
+            </span>
+          ) : null}
+        </>
+      }
+    >
+      <p className="tabular-nums">
+        차이 <b className="text-[#111110]" title={item.diff != null ? formatMoneyExact(item.diff) : undefined}>{signedMoney(item.diff)}</b>
+        {item.kind ? ` · ${item.kind}` : ""} · {crmReason(item)}
       </p>
-      <p className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 text-[12.5px] tabular-nums text-[#31302E]">
-        <span>시트 <b className="text-[#111110]" title={item.sheet != null ? formatMoneyExact(item.sheet) : undefined}>{plainMoney(item.sheet)}</b></span>
-        <span className="text-[#A39E98]">·</span>
-        <span>CRM <b className="text-[#111110]" title={item.crm != null ? formatMoneyExact(item.crm) : undefined}>{plainMoney(item.crm)}</b></span>
-        <span className="text-[#A39E98]">·</span>
-        <span>차이 <b className={diffTone} title={item.diff != null ? formatMoneyExact(item.diff) : undefined}>{signedMoney(item.diff)}</b></span>
-      </p>
-      <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px]">
-        {item.kind ? <span className="rounded border border-[#E8E8E4] bg-[#F6F5F4] px-1.5 py-px font-semibold text-[#31302E]">{item.kind}</span> : null}
-        {item.memo ? (
-          <span
-            className={`rounded border px-1.5 py-px font-semibold ${
-              item.memoState === "resolved"
-                ? "border-[#BDEFD8] bg-[#ECFDF5] text-[#084734]"
-                : "border-[#ECD29C] bg-[#FBF1E0] text-[#7A520F]"
-            }`}
-            title={item.memo.text ?? undefined}
-          >
-            {item.memoState === "resolved" ? `확인 끝 · ${item.memo.status}` : item.memo.status ?? "확인 중"}
-            {item.memo.reporter ? `: ${item.memo.reporter}` : ""}
-          </span>
-        ) : null}
-        <span className="text-[#615D59]">{crmReason(item)}</span>
-      </p>
-      {item.memo?.text ? <p className="mt-1 line-clamp-2 text-[12px] text-[#615D59]">메모 — {item.memo.text}</p> : null}
-      <p className="mt-1.5 text-[12.5px] text-[#31302E]">
+      {item.memo?.text ? <p className="line-clamp-2">메모 — {item.memo.text}</p> : null}
+      <p className="text-[#31302E]">
         {item.memoState === "resolved"
-          ? "확인 메모로 끝난 줄입니다 — 시트나 CRM을 고치면 다음 갱신 때 목록에서 사라집니다."
-          : item.memoState === "reviewing"
-            ? "누가 이미 보고 있습니다 — 메모를 확인하세요."
-            : item.memoState === "open"
-              ? "메모가 '미처리'입니다 — 입금 내역을 보고 시트가 틀렸으면 시트 행을, 맞으면 CRM 수금을 고치세요."
-              : "입금 내역을 보고 시트가 틀렸으면 시트 행을, 맞으면 CRM 수금을 고치세요."}
+          ? "확인 메모로 끝난 줄입니다 — 시트나 CRM을 고치면 다음 갱신 때 사라집니다."
+          : "입금 내역을 보고 시트가 틀렸으면 시트 행을, 맞으면 CRM 수금을 고치세요."}
       </p>
-      <p className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1">
-        {sheetUrl ? (
-          <a href={sheetUrl} target="_blank" rel="noopener noreferrer" className={LINK}>
-            시트 행 보기 ↗
-          </a>
-        ) : null}
-        {tabUrl ? (
-          <a href={tabUrl} target="_blank" rel="noopener noreferrer" className={LINK}>
-            CRM 점검 탭 ↗
-          </a>
-        ) : null}
-      </p>
-    </li>
+      {sheetUrl && tabUrl ? (
+        <a href={tabUrl} target="_blank" rel="noopener noreferrer" className={`${LINK} w-fit`}>
+          CRM 점검 탭 ↗
+        </a>
+      ) : null}
+    </AlertRow>
   )
 }
 
@@ -221,8 +252,6 @@ export function AlertsPanel({
   onOpenCockpit,
 }: AlertsPanelProps) {
   const crmTabUrl = sheetTabUrlWithGid(revSheetBaseUrl, CRM_CHECK_SHEET_TAB_GID)
-  const weekGroups = groupAlertsByManager(weekItems)
-  const crmGroups = groupAlertsByManager(crm.items)
   const handledCount = crm.items.filter((item) => item.handled).length
   const baseAtLabel = crmBaseAtLabel(crm.baseAt)
   const readAtLabel = kstClockLabel(readAt)
@@ -301,22 +330,11 @@ export function AlertsPanel({
           ) : weekItems.length === 0 ? (
             <EmptyLine>끝난 주차에 확정 안 된 금액이 없습니다 — 모두 ✓ 됐어요.</EmptyLine>
           ) : (
-            <div className="px-3 pb-3">
-              {weekGroups.map((group) => (
-                <div key={group.manager}>
-                  <GroupHeader
-                    manager={group.manager}
-                    count={group.items.length}
-                    extra={formatMoney(group.items.reduce((sum, item) => sum + item.amount, 0))}
-                  />
-                  <ul className="flex flex-col gap-2">
-                    {group.items.map((item) => (
-                      <WeekCard key={item.key} item={item} revSheetBaseUrl={revSheetBaseUrl} onOpenCockpit={onOpenCockpit} />
-                    ))}
-                  </ul>
-                </div>
+            <ul className="m-3 overflow-hidden rounded-lg border border-[#E8E8E4]">
+              {weekItems.map((item) => (
+                <WeekCard key={item.key} item={item} revSheetBaseUrl={revSheetBaseUrl} onOpenCockpit={onOpenCockpit} />
               ))}
-            </div>
+            </ul>
           )}
         </section>
 
@@ -343,18 +361,11 @@ export function AlertsPanel({
           ) : crm.error ? null : crm.items.length === 0 ? (
             <EmptyLine>CRM 수금과 다른 고객이 없습니다.</EmptyLine>
           ) : (
-            <div className="px-3 pb-3">
-              {crmGroups.map((group) => (
-                <div key={group.manager}>
-                  <GroupHeader manager={group.manager} count={group.items.length} />
-                  <ul className="flex flex-col gap-2">
-                    {group.items.map((item) => (
-                      <CrmCard key={item.key} item={item} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} />
-                    ))}
-                  </ul>
-                </div>
+            <ul className="m-3 overflow-hidden rounded-lg border border-[#E8E8E4]">
+              {crm.items.map((item) => (
+                <CrmCard key={item.key} item={item} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} />
               ))}
-            </div>
+            </ul>
           )}
           {!crm.loading && !crm.error && crm.monthTotals.length > 0 ? (
             <details className="mx-4 mb-3 mt-1 text-[12px] text-[#615D59]">

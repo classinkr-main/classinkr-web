@@ -7,6 +7,7 @@
 //  2. CRM과 다름: 시트 CRM 대조 탭(gid 1900010)이 이미 계산한 고객별 차이(GET /api/admin/branch/alerts). 앱은 다시 계산하지 않는다.
 
 import type { ConfidenceKey } from "@/lib/branch/confidence-tokens"
+import { formatMoneyExact } from "@/lib/branch/ledger-format"
 import { normalizedAccountKey } from "@/lib/branch/account-key"
 import { normalizeBranchMemberName } from "@/lib/branch/member-names"
 import type { CrmCheckDiff } from "@/lib/branch/parsers/crm-check"
@@ -296,4 +297,30 @@ export function kstClockLabel(iso: string | null | undefined): string | null {
   if (!Number.isFinite(time)) return null
   const kst = new Date(time + 9 * 60 * 60 * 1000)
   return `${String(kst.getUTCHours()).padStart(2, "0")}:${String(kst.getUTCMinutes()).padStart(2, "0")}`
+}
+
+// ── 한 줄 알림(12/5 "더 간결하게 — 고객사 금액 불일치 [CRM은 몇 / 매출시트는 몇]") ─────────────────────────────
+
+export interface AlertLine {
+  /** "새솔영어 11월 금액 불일치" */
+  title: string
+  /** 대괄호 안 비교 — "CRM ¥9,600 / 매출시트 ¥12,000" (괄호는 화면이 붙인다) */
+  compare: string
+}
+
+/** CRM 차이 한 줄 — 금액이 없는 쪽은 "없음". */
+export function crmAlertLine(item: Pick<CrmDiffAlert, "customer" | "month" | "monthLabel" | "crm" | "sheet">): AlertLine {
+  const money = (value: number | null | undefined) => (value == null || value === 0 ? "없음" : formatMoneyExact(value))
+  return {
+    title: `${item.customer} ${alertMonthLabel(item.month, item.monthLabel)} 금액 불일치`,
+    compare: `CRM ${money(item.crm)} / 매출시트 ${money(item.sheet)}`,
+  }
+}
+
+/** 주차 확정 필요 한 줄 — "한빛수학 11월 W4 확정 안 됨 [매출시트 ¥1,500 · 2주째 미뤄짐]". */
+export function weekAlertLine(item: Pick<WeekConfirmAlert, "customer" | "weekLabel" | "amount" | "overdueWeeks">): AlertLine {
+  return {
+    title: `${item.customer} ${item.weekLabel} 확정 안 됨`,
+    compare: `매출시트 ${formatMoneyExact(item.amount)} · ${overdueLabel(item.overdueWeeks)}`,
+  }
 }
