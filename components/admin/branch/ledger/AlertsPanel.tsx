@@ -24,6 +24,7 @@ import {
   alertCheckOf,
   alertManagerName,
   alertMonthLabel,
+  alertsBrief,
   buildAlertGrid,
   buildManagerColumns,
   crmAlertLine,
@@ -245,12 +246,19 @@ function CheckMenu({
   )
 }
 
-/** 한 줄 알림 — "고객사 · 달 · 문제 [비교 A / 비교 B]" · 담당 이름 · 링크 하나. 이유 · 고치는 법은 "자세히"를 펼쳐야 보인다. */
+/**
+ * 알림 한 줄(12/5 "더 심플하고 읽기 쉽게") — 두 줄로 끝낸다.
+ *   1줄: 고객사 · 달 · 문제 [비교 — 만 단위, 정확한 금액은 마우스]
+ *   2줄: (표 보기에서만) 담당 · 확인 상태 · 자세히 — 매니저별 칸에서는 칸 머리가 담당이라 다시 쓰지 않는다.
+ * 이유 · 고치는 법 · 두 번째 링크는 "자세히"를 펼쳐야 보인다.
+ */
 function AlertRow({
   title,
   compare,
+  compareExact,
   compareTone,
   manager,
+  showManager = false,
   muted,
   action,
   children,
@@ -258,13 +266,16 @@ function AlertRow({
 }: {
   title: string
   compare: string
+  compareExact: string
   compareTone: string
   manager: string | null
+  showManager?: boolean
   muted?: boolean
   action: ReactNode
   children: ReactNode
   check?: RowCheck
 }) {
+  const [open, setOpen] = useState(false)
   const checked = check?.state != null
   const dim = muted || checked
   return (
@@ -274,21 +285,34 @@ function AlertRow({
         <div className="min-w-0 flex-1">
           <p className={`text-[20px] leading-snug ${checked ? "text-[#615D59]" : "text-[#111110]"}`}>
             <b className={checked ? "font-semibold" : undefined}>{title}</b>{" "}
-            <span className={`whitespace-nowrap font-semibold tabular-nums ${checked ? "text-[#615D59]" : compareTone}`}>[{compare}]</span>
+            <span title={compareExact} className={`whitespace-nowrap tabular-nums ${checked ? "text-[#A39E98]" : compareTone}`}>
+              [{compare}]
+            </span>
           </p>
-          <p className="mt-1 text-[18px] text-[#615D59]">
-            담당 <b className="text-[#31302E]">{alertManagerName(manager)}</b>
-            {check?.state ? (
-              <>
-                <span className={`font-semibold ${CHECK_TEXT_TONE[check.state.status]}`}> · {ALERT_CHECK_STATUS_LABEL[check.state.status]}</span>
-                <span> {check.state.checkedBy} {alertCheckedAtLabel(check.state.checkedAt)}</span>
-              </>
+          <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[17px] text-[#615D59]">
+            {showManager ? (
+              <span>
+                담당 <b className="font-semibold text-[#31302E]">{alertManagerName(manager)}</b>
+              </span>
             ) : null}
+            {check?.state ? (
+              <span>
+                {showManager ? "· " : ""}
+                <span className={`font-semibold ${CHECK_TEXT_TONE[check.state.status]}`}>{ALERT_CHECK_STATUS_LABEL[check.state.status]}</span>{" "}
+                {check.state.checkedBy} {alertCheckedAtLabel(check.state.checkedAt)}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen((value) => !value)}
+              className="font-semibold text-[#615D59] underline-offset-2 hover:text-[#31302E] hover:underline"
+            >
+              {showManager || check?.state ? "· " : ""}
+              {open ? "접기" : "자세히"}
+            </button>
           </p>
-          <details className="mt-1.5 text-[16px] text-[#615D59]">
-            <summary className="w-fit cursor-pointer select-none text-[15px] font-semibold text-[#615D59] hover:text-[#31302E]">자세히</summary>
-            <div className="mt-1 flex flex-col gap-1">{children}</div>
-          </details>
+          {open ? <div className="mt-1.5 flex flex-col gap-1 text-[16px] text-[#615D59]">{children}</div> : null}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1 pt-0.5">{action}</div>
       </div>
@@ -296,7 +320,7 @@ function AlertRow({
   )
 }
 
-function WeekCard({ item, revSheetBaseUrl, onOpenCockpit, check }: { item: WeekConfirmAlert; revSheetBaseUrl: string | null; onOpenCockpit: AlertsPanelProps["onOpenCockpit"]; check?: RowCheck }) {
+function WeekCard({ item, revSheetBaseUrl, onOpenCockpit, check, showManager }: { item: WeekConfirmAlert; revSheetBaseUrl: string | null; onOpenCockpit: AlertsPanelProps["onOpenCockpit"]; check?: RowCheck; showManager?: boolean }) {
   const token = CONFIDENCE_TOKENS[item.confidence]
   const sheetUrl = item.sheetRow != null ? revSheetRowUrl(revSheetBaseUrl, item.sheetRow) : null
   const meta = productCategoryMeta(item.productCategory)
@@ -305,8 +329,10 @@ function WeekCard({ item, revSheetBaseUrl, onOpenCockpit, check }: { item: WeekC
     <AlertRow
       title={line.title}
       compare={line.compare}
-      compareTone={item.overdueWeeks >= 2 ? "text-[#B43E3E]" : "text-[#7A520F]"}
+      compareExact={line.compareExact}
+      compareTone={item.overdueWeeks >= 2 ? "text-[#7A520F]" : "text-[#615D59]"}
       manager={item.manager}
+      showManager={showManager}
       check={check}
       action={
         sheetUrl ? (
@@ -334,7 +360,7 @@ function WeekCard({ item, revSheetBaseUrl, onOpenCockpit, check }: { item: WeekC
   )
 }
 
-function CrmCard({ item, revSheetBaseUrl, crmTabUrl, check }: { item: CrmDiffAlert; revSheetBaseUrl: string | null; crmTabUrl: string | null; check?: RowCheck }) {
+function CrmCard({ item, revSheetBaseUrl, crmTabUrl, check, showManager }: { item: CrmDiffAlert; revSheetBaseUrl: string | null; crmTabUrl: string | null; check?: RowCheck; showManager?: boolean }) {
   const sheetUrl = item.sheetRow != null ? revSheetRowUrl(revSheetBaseUrl, item.sheetRow) : null
   const tabUrl = revSheetRowUrl(crmTabUrl, item.tabRow)
   const line = crmAlertLine(item)
@@ -345,8 +371,10 @@ function CrmCard({ item, revSheetBaseUrl, crmTabUrl, check }: { item: CrmDiffAle
     <AlertRow
       title={line.title}
       compare={line.compare}
-      compareTone={item.handled ? "text-[#615D59]" : "text-[#B43E3E]"}
+      compareExact={line.compareExact}
+      compareTone={item.handled ? "text-[#A39E98]" : "text-[#31302E]"}
       manager={item.manager}
+      showManager={showManager}
       muted={item.handled}
       check={check}
       action={
@@ -408,17 +436,20 @@ function EntryRow({
   crmTabUrl,
   onOpenCockpit,
   check,
+  showManager = false,
 }: {
   entry: AlertEntry
   revSheetBaseUrl: string | null
   crmTabUrl: string | null
   onOpenCockpit: AlertsPanelProps["onOpenCockpit"]
   check: RowCheck
+  /** 표 보기의 섞인 목록에서만 담당을 쓴다(매니저별 칸은 칸 머리가 담당). */
+  showManager?: boolean
 }) {
   return entry.kind === "crm" ? (
-    <CrmCard item={entry.item} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} check={check} />
+    <CrmCard item={entry.item} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} check={check} showManager={showManager} />
   ) : (
-    <WeekCard item={entry.item} revSheetBaseUrl={revSheetBaseUrl} onOpenCockpit={onOpenCockpit} check={check} />
+    <WeekCard item={entry.item} revSheetBaseUrl={revSheetBaseUrl} onOpenCockpit={onOpenCockpit} check={check} showManager={showManager} />
   )
 }
 
@@ -588,7 +619,7 @@ export function AlertsPanel({
   const checkedItemKeys = new Set(columns.flatMap((column) => column.entries.filter((entry) => checkOf(entry)).map((entry) => entry.key)))
   const grid = buildAlertGrid(rowsLoading ? [] : weekItems, crmItems)
   const listEntries = columns.flatMap((column) => column.entries)
-  const handledCount = crm.items.filter((item) => item.handled).length
+  const brief = alertsBrief(rowsLoading ? [] : weekItems, crmItems)
   const openTotal = columns.reduce((sum, column) => sum + column.open, 0)
   const baseAtLabel = crmBaseAtLabel(crm.baseAt)
   const readAtLabel = kstClockLabel(readAt)
@@ -615,16 +646,30 @@ export function AlertsPanel({
       {/* 위 요약 — 건수 · 담당별 칩(누르면 그 담당만) · 기준 시각 · 보기 고르기 */}
       <div className="rounded-xl border border-[#E8E8E4] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <p className="flex items-center gap-2 text-[15px] font-bold text-[#111110]">
-            <BellRing className="h-4 w-4 text-[#084734]" aria-hidden />
-            <span>
-              고칠 것 <span className="tabular-nums text-[#B43E3E]">{stillLoading ? "–" : openTotal.toLocaleString("ko-KR")}</span>
-            </span>
-            <span className="text-[12.5px] font-semibold text-[#615D59]">
-              금액 불일치 {crm.loading || crm.error ? "–" : crm.items.length.toLocaleString("ko-KR")}
-              {handledCount > 0 ? `(확인 중 ${handledCount})` : ""} · 확정 안 됨 {rowsLoading ? "–" : weekItems.length.toLocaleString("ko-KR")}
-            </span>
-          </p>
+          {/* 간략 요약(12/5) — 몇 건인지 한 줄, 가장 급한 것 둘. 자세한 건 아래 줄마다. */}
+          <div className="flex min-w-0 flex-col gap-1">
+            <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[20px] font-bold text-[#111110]">
+              <BellRing className="h-5 w-5 text-[#084734]" aria-hidden />
+              <span>
+                고칠 것 <span className="tabular-nums text-[#B43E3E]">{stillLoading ? "–" : `${openTotal.toLocaleString("ko-KR")}건`}</span>
+              </span>
+              {stillLoading ? null : <span className="text-[17px] font-semibold text-[#615D59]">{brief.counts}</span>}
+            </p>
+            {!stillLoading && (brief.oldest || brief.biggest) ? (
+              <p className="flex flex-wrap gap-x-5 gap-y-0.5 pl-[30px] text-[17px] text-[#31302E]">
+                {brief.oldest ? (
+                  <span>
+                    <span className="text-[#615D59]">가장 오래 밀림</span> <b className="font-semibold">{brief.oldest}</b>
+                  </span>
+                ) : null}
+                {brief.biggest ? (
+                  <span>
+                    <span className="text-[#615D59]">가장 큰 차이</span> <b className="font-semibold">{brief.biggest}</b>
+                  </span>
+                ) : null}
+              </p>
+            ) : null}
+          </div>
           <span className="flex-1" />
           <p className="flex flex-wrap items-center gap-x-3 text-[12px] text-[#615D59]">
             {baseAtLabel ? <span>CRM 기준 <b className="tabular-nums text-[#31302E]">{baseAtLabel}</b></span> : null}
@@ -791,7 +836,7 @@ export function AlertsPanel({
             </h3>
             <ul>
               {listEntries.map((entry) => (
-                <EntryRow key={entry.key} entry={entry} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} onOpenCockpit={onOpenCockpit} check={rowCheck(entry)} />
+                <EntryRow key={entry.key} entry={entry} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} onOpenCockpit={onOpenCockpit} check={rowCheck(entry)} showManager />
               ))}
             </ul>
           </aside>

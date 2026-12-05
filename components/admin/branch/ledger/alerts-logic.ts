@@ -7,7 +7,7 @@
 //  2. CRM과 다름: 시트 CRM 대조 탭(gid 1900010)이 이미 계산한 고객별 차이(GET /api/admin/branch/alerts). 앱은 다시 계산하지 않는다.
 
 import type { ConfidenceKey } from "@/lib/branch/confidence-tokens"
-import { formatMoneyExact } from "@/lib/branch/ledger-format"
+import { formatMoney, formatMoneyExact } from "@/lib/branch/ledger-format"
 import { normalizedAccountKey } from "@/lib/branch/account-key"
 import { normalizeBranchMemberName } from "@/lib/branch/member-names"
 import type { CrmCheckDiff } from "@/lib/branch/parsers/crm-check"
@@ -304,16 +304,20 @@ export function kstClockLabel(iso: string | null | undefined): string | null {
 export interface AlertLine {
   /** "새솔영어 11월 금액 불일치" */
   title: string
-  /** 대괄호 안 비교 — "CRM ¥9,600 / 매출시트 ¥12,000" (괄호는 화면이 붙인다) */
+  /** 대괄호 안 비교 — 만 단위로 짧게 "CRM ¥250만 / 매출시트 ¥310만" (괄호는 화면이 붙인다, 12/5 "읽기 쉽게") */
   compare: string
+  /** 정확한 금액(마우스를 올리면) — "CRM ¥2,500,000 / 매출시트 ¥3,100,000" */
+  compareExact: string
 }
 
 /** CRM 차이 한 줄 — 금액이 없는 쪽은 "없음". */
 export function crmAlertLine(item: Pick<CrmDiffAlert, "customer" | "month" | "monthLabel" | "crm" | "sheet">): AlertLine {
-  const money = (value: number | null | undefined) => (value == null || value === 0 ? "없음" : formatMoneyExact(value))
+  const short = (value: number | null | undefined) => (value == null || value === 0 ? "없음" : formatMoney(value))
+  const exact = (value: number | null | undefined) => (value == null || value === 0 ? "없음" : formatMoneyExact(value))
   return {
     title: `${item.customer} ${alertMonthLabel(item.month, item.monthLabel)} 금액 불일치`,
-    compare: `CRM ${money(item.crm)} / 매출시트 ${money(item.sheet)}`,
+    compare: `CRM ${short(item.crm)} / 매출시트 ${short(item.sheet)}`,
+    compareExact: `CRM ${exact(item.crm)} / 매출시트 ${exact(item.sheet)}`,
   }
 }
 
@@ -321,7 +325,8 @@ export function crmAlertLine(item: Pick<CrmDiffAlert, "customer" | "month" | "mo
 export function weekAlertLine(item: Pick<WeekConfirmAlert, "customer" | "weekLabel" | "amount" | "overdueWeeks">): AlertLine {
   return {
     title: `${item.customer} ${item.weekLabel} 확정 안 됨`,
-    compare: `매출시트 ${formatMoneyExact(item.amount)} · ${overdueLabel(item.overdueWeeks)}`,
+    compare: `매출시트 ${formatMoney(item.amount)} · ${overdueLabel(item.overdueWeeks)}`,
+    compareExact: `매출시트 ${formatMoneyExact(item.amount)}`,
   }
 }
 
@@ -434,7 +439,7 @@ export function buildAlertGrid(
       key: item.key,
       kind: "crm",
       text: item.sheet == null || item.sheet === 0 ? "시트 없음" : formatMoneyExact(item.sheet),
-      hint: line.compare,
+      hint: line.compareExact,
       handled: item.handled,
       late: false,
       sheetRow: item.sheetRow,
@@ -513,4 +518,29 @@ export function alertCheckedAtLabel(iso: string): string {
   if (!Number.isFinite(time)) return ""
   const kst = new Date(time + 9 * 60 * 60 * 1000)
   return `${kst.getUTCMonth() + 1}/${kst.getUTCDate()} ${String(kst.getUTCHours()).padStart(2, "0")}:${String(kst.getUTCMinutes()).padStart(2, "0")}`
+}
+
+// ── 간략 요약(12/5 "간략한 요약으로") ───────────────────────────────────────────────────────────────
+
+export interface AlertsBrief {
+  /** "확정 안 된 주차 6 · CRM과 금액 불일치 5(1건 확인 중)" */
+  counts: string
+  /** 가장 오래 밀린 주차 — "다솜학원 11월 W4 · 4주째 미뤄짐" (없으면 null) */
+  oldest: string | null
+  /** 아무도 안 본 CRM 차이 중 가장 큰 것 — "보람학원 11월 · 차이 ¥60만" (없으면 null) */
+  biggest: string | null
+}
+
+/** 위 요약 한 덩어리 — 건수 한 줄과 "가장 급한 것" 둘. 넘긴 목록(이미 범위로 거른 것) 그대로 센다. */
+export function alertsBrief(weekItems: readonly WeekConfirmAlert[], crmItems: readonly CrmDiffAlert[]): AlertsBrief {
+  const handled = crmItems.filter((item) => item.handled).length
+  const counts = `확정 안 된 주차 ${weekItems.length.toLocaleString("ko-KR")} · CRM과 금액 불일치 ${crmItems.length.toLocaleString("ko-KR")}${handled > 0 ? `(${handled}건 확인 중)` : ""}`
+  const oldestItem = weekItems.reduce<WeekConfirmAlert | null>((best, item) => (best == null || item.overdueWeeks > best.overdueWeeks ? item : best), null)
+  const open = crmItems.filter((item) => !item.handled && item.diff != null)
+  const biggestItem = open.reduce<CrmDiffAlert | null>((best, item) => (best == null || Math.abs(item.diff ?? 0) > Math.abs(best.diff ?? 0) ? item : best), null)
+  return {
+    counts,
+    oldest: oldestItem ? `${oldestItem.customer} ${oldestItem.weekLabel} · ${overdueLabel(oldestItem.overdueWeeks)}` : null,
+    biggest: biggestItem ? `${biggestItem.customer} ${alertMonthLabel(biggestItem.month, biggestItem.monthLabel)} · 차이 ${formatMoney(Math.abs(biggestItem.diff ?? 0))}` : null,
+  }
 }

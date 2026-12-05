@@ -9,6 +9,7 @@ import {
   alertCheckOf,
   buildAlertGrid,
   buildManagerColumns,
+  alertsBrief,
   crmAlertLine,
   isAlertCheckStatus,
   weekAlertLine,
@@ -18,10 +19,11 @@ import {
 } from "@/components/admin/branch/ledger/alerts-logic"
 
 describe("crmAlertLine", () => {
-  it("고객사 · 달 · 금액 불일치와 [CRM / 매출시트] 두 금액", () => {
+  it("고객사 · 달 · 금액 불일치와 [CRM / 매출시트] 두 금액 — 줄은 만 단위, 정확한 금액은 따로", () => {
     expect(crmAlertLine({ customer: "새솔영어", month: "2026-11", monthLabel: "11월", crm: 9600, sheet: 12000 })).toEqual({
       title: "새솔영어 11월 금액 불일치",
-      compare: "CRM ¥9,600 / 매출시트 ¥12,000",
+      compare: "CRM ¥9,600 / 매출시트 ¥1.2만",
+      compareExact: "CRM ¥9,600 / 매출시트 ¥12,000",
     })
   })
 
@@ -29,7 +31,7 @@ describe("crmAlertLine", () => {
     expect(crmAlertLine({ customer: "한빛수학", month: "2026-10", monthLabel: "", crm: null, sheet: 5000 }).compare).toBe(
       "CRM 없음 / 매출시트 ¥5,000",
     )
-    expect(crmAlertLine({ customer: "한빛수학", month: null, monthLabel: "10월(?)", crm: 3000, sheet: 0 })).toEqual({
+    expect(crmAlertLine({ customer: "한빛수학", month: null, monthLabel: "10월(?)", crm: 3000, sheet: 0 })).toMatchObject({
       title: "한빛수학 10월(?) 금액 불일치",
       compare: "CRM ¥3,000 / 매출시트 없음",
     })
@@ -38,9 +40,10 @@ describe("crmAlertLine", () => {
 
 describe("weekAlertLine", () => {
   it("고객사 · 주차 · 확정 안 됨과 [매출시트 금액 · 미뤄진 정도]", () => {
-    expect(weekAlertLine({ customer: "다온과학", weekLabel: "11월 W4", amount: 1500, overdueWeeks: 2 })).toEqual({
+    expect(weekAlertLine({ customer: "다온과학", weekLabel: "11월 W4", amount: 150000, overdueWeeks: 2 })).toEqual({
       title: "다온과학 11월 W4 확정 안 됨",
-      compare: "매출시트 ¥1,500 · 2주째 미뤄짐",
+      compare: "매출시트 ¥15만 · 2주째 미뤄짐",
+      compareExact: "매출시트 ¥150,000",
     })
     expect(weekAlertLine({ customer: "다온과학", weekLabel: "12월 W1", amount: 800, overdueWeeks: 1 }).compare).toBe(
       "매출시트 ¥800 · 지난 주에 확정 안 됨",
@@ -127,5 +130,27 @@ describe("확인 결과 셋", () => {
     expect(ALERT_CHECK_STATUSES.map((status) => ALERT_CHECK_STATUS_LABEL[status])).toEqual(["수정함", "본사에 수정 요청", "문제 없음"])
     expect(isAlertCheckStatus("hq_requested")).toBe(true)
     expect(isAlertCheckStatus("done")).toBe(false)
+  })
+})
+
+describe("alertsBrief (12/5 간략한 요약)", () => {
+  it("건수 한 줄 + 가장 오래 밀린 주차 + 아무도 안 본 것 중 가장 큰 차이", () => {
+    const brief = alertsBrief(
+      [weekItem({ key: "a", customer: "다온과학", weekLabel: "11월 W2", overdueWeeks: 4 }), weekItem({ key: "b", overdueWeeks: 1 })],
+      [
+        crmItem({ key: "c1", customer: "보람학원", diff: -600000 }),
+        crmItem({ key: "c2", customer: "큰차이", diff: 900000, handled: true }),
+        crmItem({ key: "c3", diff: 2400 }),
+      ],
+    )
+    expect(brief).toEqual({
+      counts: "확정 안 된 주차 2 · CRM과 금액 불일치 3(1건 확인 중)",
+      oldest: "다온과학 11월 W2 · 4주째 미뤄짐",
+      biggest: "보람학원 11월 · 차이 ¥60만",
+    })
+  })
+
+  it("없으면 null", () => {
+    expect(alertsBrief([], [])).toEqual({ counts: "확정 안 된 주차 0 · CRM과 금액 불일치 0", oldest: null, biggest: null })
   })
 })
