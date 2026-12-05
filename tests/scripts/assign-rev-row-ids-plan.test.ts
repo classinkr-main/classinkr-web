@@ -116,7 +116,7 @@ function makeSnapshot(spec: SnapshotSpec = {}): RowIdSheetSnapshot {
     spreadsheetId: spec.spreadsheetId ?? SPREADSHEET_ID,
     spreadsheetTitle: "FY26-27 Sales Ledger",
     sheetId: spec.sheetId ?? SHEET_ID,
-    title: spec.title ?? REV_WRITE_TARGET.tabTitle,
+    title: spec.title ?? "2. REV",
     rowCount: spec.rowCount ?? rows.length,
     columnCount,
     basicFilter:
@@ -682,10 +682,10 @@ describe("응답 → 스냅샷·읽기 범위", () => {
     expect(plan(snapshot).ok).toBe(false)
   })
 
-  it("읽기 범위는 그리드 크기 그대로, 상한은 CZ·1000행", () => {
-    expect(gridReadRange(450, 84)).toBe("'2. REV'!A1:CF450")
-    expect(gridReadRange(450, 85)).toBe("'2. REV'!A1:CG450")
-    expect(gridReadRange(5000, 300)).toBe("'2. REV'!A1:CZ1000")
+  it("읽기 범위는 그리드 크기 그대로, 상한은 DF·1000행(탭 이름은 인자 — gid 로 찾은 지금 이름)", () => {
+    expect(gridReadRange(450, 84, "2. REV")).toBe("'2. REV'!A1:CF450")
+    expect(gridReadRange(450, 85, "2. REV")).toBe("'2. REV'!A1:CG450")
+    expect(gridReadRange(5000, 300, "2. 매출")).toBe("'2. 매출'!A1:DF1000")
   })
 })
 
@@ -745,5 +745,48 @@ describe("스크립트 진입점 — 기본은 미리보기, 쓰기는 검사 �
     const call = source.slice(open, close + 1)
     expect(call).toMatch(/\bretry: false\b/)
     expect(call).toMatch(/\brequests: plan\.requests\b/)
+  })
+
+  it("탭은 이름이 아니라 gid 로 찾는다(findRevSheet)", () => {
+    expect(source).toMatch(/\bfindRevSheet\(meta\.data\)/)
+    expect(source).not.toMatch(/properties\?\.title === /)
+  })
+})
+
+describe("v2 '2. 매출' — gid 로 찾고 ✓ 칸 · CZ Row ID", () => {
+  function headerV2(rowId: boolean): string[] {
+    const out = ["Account", "Branch", "Manager", "Team", "Location", "Scale", "Importance", "Status", "Type", "Product", "First Payment", "Remark", "Sum"]
+    for (const month of [4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3]) {
+      out.push(String(month))
+      for (let week = 1; week <= (month === 2 ? 4 : 5); week += 1) {
+        out.push(`w${week}`)
+        if (month === 12 || month <= 3) out.push("✓")
+      }
+    }
+    if (rowId) out.push(REV_ROW_ID_HEADER)
+    return out
+  }
+  const CZ = 103
+
+  it("사람이 CZ 에 Row ID 머리를 먼저 넣었으면 열을 붙이지 않고 빈 칸에만 ID(탭 이름은 보지 않는다)", () => {
+    const base = makeSnapshot({ headerOverride: headerV2(true), columnCount: 104, title: "2. 매출", basicFilter: null, filterViews: [] })
+    const result = plan({ ...base, hiddenColumns: [CZ] })
+    expect(result.blockers).toEqual([])
+    expect(result.ok).toBe(true)
+    expect(result.rowIdCol).toBe(CZ)
+    expect(result.appendColumn).toBe(false)
+    expect(result.hideColumn).toBe(false)
+    expect(result.assignments.map((item) => item.sheetRow)).toEqual([3, 4, 6, 7, 8])
+    for (const request of result.requests) expect(request.updateCells?.start?.columnIndex).toBe(CZ)
+  })
+
+  it("Row ID 머리가 없고 열이 103개(마지막 ✓ = CY)면 CZ 를 붙인다 · 오른쪽에 빈 열이 남아 있으면 멈춘다", () => {
+    const appended = plan(makeSnapshot({ headerOverride: headerV2(false), columnCount: 103, title: "2. 매출", basicFilter: null, filterViews: [] }))
+    expect(appended.blockers).toEqual([])
+    expect(appended.appendColumn).toBe(true)
+    expect(appended.rowIdCol).toBe(CZ)
+    const wide = plan(makeSnapshot({ headerOverride: headerV2(false), columnCount: 110, title: "2. 매출", basicFilter: null, filterViews: [] }))
+    expect(wide.ok).toBe(false)
+    expect(wide.blockers.join("\n")).toMatch(/열이 110개입니다\(103개일 때만/)
   })
 })

@@ -12,7 +12,7 @@ import { SHEET_WRITE_MESSAGES } from "@/lib/branch/sheet-writeback/messages"
 import { sheetWriteHint } from "@/lib/branch/sheet-writeback/target"
 
 const MONTH = "2026-12"
-const TODAY = "2026-12-16" // W3(15~21일) 안 — W1 · W2 는 지난 주차
+const TODAY = "2026-12-16" // W3(14~20일) 안 — 12/1 이 화요일이라 W1 1~6일 · W2 7~13일(월~일 주)
 
 function row(overrides: Partial<SheetRowLike> = {}): SheetRowLike {
   return {
@@ -26,18 +26,18 @@ function row(overrides: Partial<SheetRowLike> = {}): SheetRowLike {
   }
 }
 
-function weekCommit(week: number, amount: number, pendingWeekly: number[] | null = null) {
+function weekCommit(week: number, amount: number, pendingWeekly: number[] | null = null, month: string = MONTH) {
   const merged = mergeWeekCellCommit({
     pendingDraft: pendingWeekly ? { amount: pendingWeekly.reduce((a, b) => a + b, 0), weekly: pendingWeekly, weeklyConfidence: null } : null,
     sheetRow: { id: "deal-1", customer: "예시학원", revenue: 0, ledgerOrigin: "sheet" } as LedgerRevenueRow,
-    month: MONTH,
+    month,
     week,
     amount,
   })
   return {
     kind: "edit-row" as const,
-    sheetRow: row(),
-    month: MONTH,
+    sheetRow: row({ weeklyPayments: { [month]: [0, 0, 0, 0, 0] }, weeklyColors: { [month]: "-----" } }),
+    month,
     amount: merged.amount,
     confidence: "expected" as const,
     confidenceTouched: false,
@@ -56,8 +56,12 @@ describe("cellSheetWriteHint — 주차 칸 커밋(weekly)", () => {
     expect(cellSheetWriteHint(weekCommit(3, 300_000))?.tone).toBe("info")
   })
 
-  it("지난 주차 칸이면 막는다 — 저장하지 않는다(지난 주차는 시트에서 직접)", () => {
-    expect(cellSheetWriteHint(weekCommit(0, 300_000))).toEqual({ tone: "block", text: SHEET_WRITE_MESSAGES.past_week })
+  it("이번 달의 지난 주차 칸은 쓴다(T-D3 — 이번 달은 지난 주도 앱에서 고친다)", () => {
+    expect(cellSheetWriteHint(weekCommit(0, 300_000))).toEqual({ tone: "info", text: "시트 W1에 씁니다" })
+  })
+
+  it("지난 달 이전 칸이면 막는다 — 저장하지 않는다(지난 달은 시트에서 직접, 팀장 확인)", () => {
+    expect(cellSheetWriteHint(weekCommit(3, 300_000, null, "2026-11"))).toEqual({ tone: "block", text: SHEET_WRITE_MESSAGES.past_week })
   })
 
   it("같은 달 대기 초안(W4)에 이어 W3 을 쳐도 판정은 두 주차를 함께 본다", () => {
@@ -96,7 +100,8 @@ describe("워크벤치 배선 — 켜짐일 때만 주차 칸 커밋을 판정�
   const commit = source.slice(source.indexOf("const onCommitCell = useCallback"), source.indexOf("const onMatrixAmountClamped = useCallback"))
 
   it("빌더는 sheetWriteOn && 주차 칸일 때만 병합 결과(weekly · 확도 · 고친 주차)로 cellSheetWriteHint 를 부른다", () => {
-    expect(builder).toMatch(/const sheetHint = sheetWriteOn && week != null\n\s+\? cellSheetWriteHint\(\{/)
+    // 바로 저장(T-D1)이면 예전 판정(지난 주차 · 비우기 막기)을 돌리지 않는다 — 새 규칙은 서버 · 화면 잠금이 정한다.
+    expect(builder).toMatch(/const sheetHint = sheetWriteOn && !directSave && week != null\n\s+\? cellSheetWriteHint\(\{/)
     expect(builder).toContain("weekly: mergedWeekly,")
     expect(builder).toContain("weeklyConfidence: mergedWeeklyConfidence,")
     expect(builder).toContain("week: placedWeek,")

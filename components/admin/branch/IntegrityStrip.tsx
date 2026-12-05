@@ -33,6 +33,10 @@ interface DataQualityResponse {
   checkedAt?: string
   ruleCount?: number
   sourceCounts?: Record<string, number>
+  /** 원천 상태(지역 SEG 등) — "ready" | "missing" | "unavailable". 상세 패널이 원천 없음을 밝힌다. */
+  checkSources?: Record<string, string>
+  /** 원천 없음 · 읽기 실패 안내(서버 문구). */
+  warnings?: string[]
 }
 
 function ledgerHref(sheetRow: number): string {
@@ -235,6 +239,8 @@ export function IntegrityDetail({
     checkedAt: data.checkedAt,
     ruleCount: data.ruleCount,
     sourceCounts: data.sourceCounts,
+    checkSources: data.checkSources,
+    warnings: data.warnings,
     error: null,
     loading,
   }

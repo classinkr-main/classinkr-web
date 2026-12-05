@@ -90,7 +90,7 @@ describe("DraftQueue — 일괄 적용 버튼이 쓰는 곳을 말한다", () =>
 
   it("인라인 확인 문구 · 확인 버튼도 같은 스위치 · 같은 동사를 따른다(소스)", () => {
     const source = readFileSync(join(process.cwd(), "components/admin/branch/ledger/DraftQueue.tsx"), "utf8")
-    expect(source).toContain('{sheetWriteMode === "on" ? "시트(2. REV)와 DB 장부에" : "DB 장부에"} 반영합니다')
+    expect(source).toContain('{sheetWriteMode === "on" ? `시트(${tabTitle})와 DB 장부에` : "DB 장부에"} 반영합니다')
     const confirm = source.slice(source.indexOf("onClick={() => void runBulkApply()}"))
     expect(confirm.slice(0, confirm.indexOf("</button>"))).toMatch(/\n\s*반영\n/)
   })

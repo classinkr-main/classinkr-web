@@ -135,7 +135,7 @@ function sheetCompareRow(compare: DshLedgerSheetCompare): PaceRowSpec {
   return {
     id: "sheet-compare",
     label: "시트 실적(비교)",
-    title: `시트 ‘1. DSH’에 적힌 ${dshMonthLabel(compare.month)} 실적 — ${dshMonthLabel(compare.month)} 한 달만 비교로 보여 줍니다`,
+    title: `시트 ‘1. 대시보드’에 적힌 ${dshMonthLabel(compare.month)} 실적 — ${dshMonthLabel(compare.month)} 한 달만 비교로 보여 줍니다`,
     render: (m) =>
       m.ym === compare.month
         ? { text: formatDshThousands(compare.total), tone: "text-[#A39E98]", title: dshCompareTitle(m.status, compare.total) }
@@ -225,7 +225,7 @@ export function DshMonthlyPace({ breakdown, loading = false, ledger = null, now:
         </div>
       ) : !pace ? (
         <p className="px-4 py-10 text-center text-[12px] text-[#615D59]">
-          월별 페이스를 계산할 데이터가 없습니다 — 시트 &lsquo;1. DSH&rsquo; 동기화 후 다시 확인하세요.
+          월별 페이스를 계산할 데이터가 없습니다 — 시트 &lsquo;1. 대시보드&rsquo; 동기화 후 다시 확인하세요.
         </p>
       ) : (
         <>

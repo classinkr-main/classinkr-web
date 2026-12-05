@@ -12,6 +12,7 @@ import {
 } from "@/lib/admin/crm/cache-tags"
 import { ADMIN_CRM_REVENUE_CACHE_TAG } from "@/lib/admin-crm-revenue"
 import { ADMIN_CRM_REVENUE_SHEET_CACHE_TAG } from "@/lib/admin-crm-revenue-sheet"
+import { BRANCH_SHEET_CRM_CHECK_CACHE_TAG } from "@/lib/branch/sheet-tabs"
 import { BRANCH_REV_DEALS_CACHE_TAG } from "@/lib/repositories/branch-deals"
 import { BRANCH_DSH_CACHE_TAG, BRANCH_KPI_CACHE_TAG } from "@/lib/repositories/branch-dsh-kpi-mirror"
 import { BRANCH_HW_CACHE_TAG } from "@/lib/repositories/branch-hw"
@@ -46,6 +47,8 @@ export const SYNC_CACHE_TAG_BUNDLES = {
     ADMIN_CRM_REVENUE_SHEET_CACHE_TAG,
     SALES_LEDGER_IMPORTS_CACHE_TAG,
     BRANCH_SYNC_RUNS_CACHE_TAG,
+    // 같은 스프레드시트의 CRM 대조 탭(장부 "알림" 탭) — 시트를 읽은 런 뒤에는 10분을 기다리지 않고 다시 읽는다.
+    BRANCH_SHEET_CRM_CHECK_CACHE_TAG,
   ],
   /** REV 링크 유지보수(crm_source_links)가 바꾸는 CRM 매출 조립. */
   branchRevLinks: [ADMIN_CRM_REVENUE_CACHE_TAG, ADMIN_CRM_REVENUE_SHEET_CACHE_TAG],
@@ -53,7 +56,7 @@ export const SYNC_CACHE_TAG_BUNDLES = {
    * 시트 고정(lib/branch/rev-sheet-lock.ts) 뒤 DSH·KPI 만 읽은 런 — REV 미러·장부 임포트·CRM 매출은 바뀌지 않았으므로
    * 만료하지 않는다(branchRev 와 달리).
    */
-  branchDsh: [BRANCH_SEG_CACHE_TAG, BRANCH_DSH_CACHE_TAG, BRANCH_KPI_CACHE_TAG, BRANCH_SYNC_RUNS_CACHE_TAG],
+  branchDsh: [BRANCH_SEG_CACHE_TAG, BRANCH_DSH_CACHE_TAG, BRANCH_KPI_CACHE_TAG, BRANCH_SYNC_RUNS_CACHE_TAG, BRANCH_SHEET_CRM_CHECK_CACHE_TAG],
   /** HW 시트 미러(branch_hw_*)와 그것을 함께 읽는 하드웨어 조립. */
   branchHw: [BRANCH_SEG_CACHE_TAG, BRANCH_HW_CACHE_TAG, HARDWARE_INVENTORY_CACHE_TAG, BRANCH_SYNC_RUNS_CACHE_TAG],
   /**

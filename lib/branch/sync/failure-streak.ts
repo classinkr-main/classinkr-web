@@ -54,6 +54,9 @@ export function syncRunCoversSource(run: Pick<SyncRunLike, "source">, source: Sy
   if (recorded === "rev" || recorded === "hw") return recorded === source
   if (recorded === "dsh") return source === "rev"
   if (recorded === "dsh+hw") return true
+  // 바뀐 시트가 없어 읽지 않은 런(change-detection.ts) — 두 원천 모두 "확인했고 그대로"라 성공으로 센다. 건너뛰기는
+  // 그 원천의 가장 최근 실제 읽기가 성공했을 때만 일어나므로, 이 성공이 진행 중인 연속 실패를 덮지 않는다.
+  if (recorded === "unchanged") return true
   return true
 }
 
@@ -117,8 +120,8 @@ export function shouldAlertSyncFailureStreak(failedDays: number): boolean {
 /**
  * 방금 끝난 크론 실행이 이 원천의 "KST 오늘 첫 크론 실패"인가 — 알림은 이때만 판정한다.
  *
- * 크론이 하루 3번(KST 09·13·17시) 돌면서 같은 날 실패가 여러 번 쌓인다. 실패할 때마다 판정하면
- * "2일째 실패" 알림이 하루 세 번 나간다(2026-09-14 설계 §6). 수동 재시도 실패는 세지 않는다 —
+ * 크론이 하루 여러 번(2026-12-04부터 KST 09:00~22:45 15분마다, lib/branch/sync/schedule.ts) 돌면서 같은 날 실패가
+ * 여러 번 쌓인다. 실패할 때마다 판정하면 "2일째 실패" 알림이 하루에 여러 번 나간다(2026-09-14 설계 §6). 수동 재시도 실패는 세지 않는다 —
  * 아침에 누가 수동으로 눌러 실패했다고 그날 크론 알림이 빠지면 안 된다.
  * runs에는 방금 끝난 실행이 들어 있어야 한다(listRecentSyncRunsFresh).
  */
@@ -138,6 +141,71 @@ export function isPermissionError(error: string | null): boolean {
   if (!error) return false
   const text = error.toLowerCase()
   return text.includes("does not have permission") || text.includes("permission_denied") || text.includes("403")
+}
+
+// 구조 변경 계열 — 탭 이름이 바뀌었거나 탭이 사라져 범위를 못 찾는다(2026-12-04 '1. DSH' → '1. 대시보드'). 재시도로
+// 풀리지 않고 사람이 시트 · 코드를 맞춰야 한다. gid 로 탭을 찾는 도우미(sheet-tabs.ts)의 "시트 구조 변경" 도 같은 계열이다.
+export function isStructureError(error: string | null): boolean {
+  if (!error) return false
+  const text = error.toLowerCase()
+  return (
+    text.includes("unable to parse range") ||
+    // lib/branch/sheet-tabs.ts BranchSheetTabMissingError — gid 로도 이름 후보로도 탭을 못 찾음.
+    error.includes("시트 구조 변경") ||
+    text.includes("sheet_tab_missing") ||
+    text.includes("tab not found") ||
+    /sheet (?:tab )?(?:with gid \S+ )?not found/.test(text) ||
+    /탭[^|]{0,40}(?:없습니다|없음|찾지 못|찾을 수 없)/.test(error)
+  )
+}
+
+/** 첫 실패에 바로 알릴 오류 종류 — 권한 끊김 · 구조 변경. 그 밖은 null(연속 실패 규칙). */
+export type ImmediateSyncFailureClass = "permission" | "structure"
+
+export function immediateSyncFailureClass(error: string | null): ImmediateSyncFailureClass | null {
+  if (isPermissionError(error)) return "permission"
+  if (isStructureError(error)) return "structure"
+  return null
+}
+
+export interface ImmediateSyncFailure {
+  /** 원천 부분 — rev(REV 탭) · dsh(DSH · KPI 탭) · hw(하드웨어 시트). */
+  part: "rev" | "dsh" | "hw"
+  failureClass: ImmediateSyncFailureClass
+  fingerprint: string
+  /** 오류 원문 한 조각(알림 본문에 앞부분만 싣는다). */
+  error: string
+}
+
+/**
+ * runAll 오류 문자열("rev: … | hw: …")에서 바로 알릴 실패를 고른다 — 순수. 같은 지문은 한 번만.
+ * "rev: [DSH·KPI] …"(시트 고정 뒤 DSH · KPI 만 읽은 런)와 "dsh: …"는 dsh 부분이다.
+ */
+export function selectImmediateSyncFailures(error: string | null | undefined): ImmediateSyncFailure[] {
+  if (!error) return []
+  const seen = new Set<string>()
+  const failures: ImmediateSyncFailure[] = []
+  for (const raw of error.split(" | ")) {
+    const segment = raw.trim()
+    if (!segment) continue
+    const failureClass = immediateSyncFailureClass(segment)
+    if (!failureClass) continue
+    const part: ImmediateSyncFailure["part"] = segment.startsWith("hw:")
+      ? "hw"
+      : segment.startsWith("dsh:") || segment.includes("[DSH·KPI]")
+        ? "dsh"
+        : "rev"
+    const fingerprint = `${part}:${failureClass}`
+    if (seen.has(fingerprint)) continue
+    seen.add(fingerprint)
+    failures.push({ part, failureClass, fingerprint, error: segment })
+  }
+  return failures
+}
+
+/** 호출부가 DB 조회 없이 먼저 거를 수 있게 — 바로 알릴 실패가 하나라도 있나. */
+export function hasImmediateSyncFailure(error: string | null | undefined): boolean {
+  return selectImmediateSyncFailures(error).length > 0
 }
 
 export function buildSyncFailureAlert(

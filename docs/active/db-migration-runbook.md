@@ -337,6 +337,7 @@ npm run check:db --  --strict
 | 파일 | 하는 일 | 미적용 시 | 확인 |
 | --- | --- | --- | --- |
 | `20261126_internal_team_contacts.sql` | `internal_team_contacts`(org KR/HQ·업무 영역·역할·1차·대리·연락 방법 종류·준비물·어드민 링크·비고·확인일·확인자·활성·정렬) + 조직·영역별 활성 행 부분 유니크 + `updated_at` 트리거. RLS 켜고 정책 없음, `anon`·`authenticated` 권한 회수(service_role 전용). 전화·이메일 값 칸 없음. 멱등(`IF NOT EXISTS`·`DROP ... IF EXISTS` 뒤 제약 다시 걸기) | 갈매봇·위컴 1:1 의 한국 지사 업무 담당 안내가 지금처럼 역할·계정 권한으로만 답하고, 카드 메모에 "한국 담당자 표가 아직 적용되지 않아 …"가 붙는다. 담당자 표 화면은 적용 안내만, 쓰기·CSV 넣기는 503 | `npm run check:db` 의 `internal_team_contacts` 프로브(warning), 또는 `select to_regclass('public.internal_team_contacts') is not null;` → `true` |
+| `20261205_branch_ledger_alert_checks.sql` | `branch_ledger_alert_checks`(알림 열쇠 PK · 확인 결과 `status` = fixed 수정함 / hq_requested 본사에 수정 요청 / not_issue 문제 없음 · 확인 때 숫자 지문 · 담당 · 확인한 사람 · 시각) + 시각 인덱스. RLS 켜고 정책 없음, `anon`·`authenticated` 권한 회수(service_role 전용). 멱등(`IF NOT EXISTS`) | 매출 장부 알림 탭의 확인(체크) 표시가 각자 브라우저에만 저장된다(다른 사람에게 안 보임). API 는 200 + `available:false` | `npm run check:db` 의 `branch_ledger_alert_checks` 프로브(warning), 또는 `select to_regclass('public.branch_ledger_alert_checks') is not null;` → `true` |
 
 적용 뒤 확인(읽기 전용):
 

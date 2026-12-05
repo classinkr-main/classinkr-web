@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
-import { notifyBranchSyncFailureStreaks } from "@/lib/branch/sync/failure-alert"
+import { notifyBranchSyncFailureStreaks, notifyBranchSyncImmediateFailures } from "@/lib/branch/sync/failure-alert"
+import { hasImmediateSyncFailure } from "@/lib/branch/sync/failure-streak"
 import { checkCronAuth } from "@/lib/server/cron-auth"
 import { runAll } from "@/lib/branch/sync/run-all"
 import { completeBranchSync } from "@/lib/branch/sync/complete"
@@ -21,18 +22,34 @@ export async function GET(req: NextRequest) {
   }
   // 시트 고정(BRANCH_REV_SHEET_LOCKED_AT) 날짜부터는 runAll 이 REV 를 건너뛰고 DSH·KPI·하드웨어만 읽는다(실행 기록 dsh+hw).
   // 완료 처리는 result.ranSources 로 실제로 돌린 부분의 캐시만 만료한다.
-  const result = await runAll({ trigger: "cron" })
+  // 2026-12-04: 15분마다(하루 56번, lib/branch/sync/schedule.ts) 돌므로 바뀐 시트만 읽는다(onlyIfChanged — Drive modifiedTime
+  // 비교, lib/branch/sync/change-detection.ts). 그대로면 실행 기록 "unchanged" 만 남기고 캐시도 만료하지 않는다.
+  // 겹침은 runAll 의 findActiveSyncRun 이 막는다(수동 버튼 · 시트 push 와 겹쳐도 한쪽은 "이미 진행 중"으로 끝난다).
+  const result = await runAll({ trigger: "cron", onlyIfChanged: true })
   const completed = await completeBranchSync(result)
-  // 연속 실패 알림은 이 크론에서만 판정한다(수동 재시도마다 판정하면 같은 날 중복 발송). 크론은 하루 3번
+  // 연속 실패 알림은 이 크론에서만 판정한다(수동 재시도마다 판정하면 같은 날 중복 발송). 크론은 하루 여러 번
   // 돌므로 판정 함수가 원천별 "그날 첫 크론 실패"일 때만 알린다(failure-alert.ts).
+  // 권한 끊김 · 탭/범위 못 찾음은 첫 실패에 바로, 지문마다 하루 한 번 알린다(notifyBranchSyncImmediateFailures).
   // 알림 경로의 오류가 동기화 응답을 500으로 바꾸지 않게 가둔다.
   let failureAlerts: Awaited<ReturnType<typeof notifyBranchSyncFailureStreaks>> | undefined
+  let immediateAlerts: Awaited<ReturnType<typeof notifyBranchSyncImmediateFailures>> | undefined
   if (!result.ok && !result.skipped) {
     try {
       failureAlerts = await notifyBranchSyncFailureStreaks()
     } catch (error) {
       console.error("[cron/sync-branch] failure streak check failed", error)
     }
+    if (hasImmediateSyncFailure(result.error)) {
+      try {
+        immediateAlerts = await notifyBranchSyncImmediateFailures(result.error, { trigger: "cron" })
+      } catch (error) {
+        console.error("[cron/sync-branch] immediate failure alert failed", error)
+      }
+    }
   }
-  return NextResponse.json({ ...completed, ...(failureAlerts ? { failureAlerts } : {}) })
+  return NextResponse.json({
+    ...completed,
+    ...(failureAlerts ? { failureAlerts } : {}),
+    ...(immediateAlerts?.length ? { immediateAlerts } : {}),
+  })
 }

@@ -21,6 +21,8 @@ interface DataQualityResponse {
   checkedAt?: string
   ruleCount?: number
   sourceCounts?: Record<string, number>
+  checkSources?: Record<string, string>
+  warnings?: string[]
   error?: string
 }
 
@@ -33,8 +35,25 @@ export interface DataQualityExternalData {
   checkedAt?: string
   ruleCount?: number
   sourceCounts?: Record<string, number>
+  /** 원천 상태 — seg: "ready" | "missing"(탭 없음) | "unavailable"(읽기 실패). */
+  checkSources?: Record<string, string>
+  /** 원천 없음 · 읽기 실패 안내(서버 문구 그대로). */
+  warnings?: string[]
   error?: string | null
   loading?: boolean
+}
+
+/**
+ * 원천 안내 줄 — 서버 warnings 가 있으면 그대로, 없는데 지역(SEG) 원천이 준비되지 않았으면 한 줄을 만든다.
+ * 원천이 없으면 그 점검(DQ-11)을 건너뛴 것이지 통과한 것이 아니다 — 0행을 정상처럼 보이지 않게.
+ */
+export function dataQualitySourceNotes(checkSources: Record<string, string> | undefined, warnings: string[] | undefined): string[] {
+  const notes = (warnings ?? []).filter((text) => typeof text === "string" && text.trim()).map((text) => text.trim())
+  if (notes.length > 0) return notes
+  const seg = checkSources?.seg
+  if (seg === "missing") return ["지역(SEG) 탭이 시트에 없어 지역 점검(DQ-11)을 건너뜁니다."]
+  if (seg === "unavailable") return ["지역(SEG) 탭을 읽지 못해 지역 점검(DQ-11)을 건너뜁니다."]
+  return []
 }
 
 const FALLBACK_RULE_COUNT = 8
@@ -229,6 +248,7 @@ export default function DataQualityPanel({
   const [checkedAt, setCheckedAt] = useState<string | undefined>()
   const [ruleCount, setRuleCount] = useState(FALLBACK_RULE_COUNT)
   const [sourceCounts, setSourceCounts] = useState<Record<string, number>>({})
+  const [sourceNotes, setSourceNotes] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<FilterId>("all")
@@ -254,6 +274,7 @@ export default function DataQualityPanel({
         setCheckedAt(data.checkedAt)
         setRuleCount(data.ruleCount ?? FALLBACK_RULE_COUNT)
         setSourceCounts(data.sourceCounts ?? {})
+        setSourceNotes(dataQualitySourceNotes(data.checkSources, data.warnings))
       })
       .catch((e) => {
         if (!active) return
@@ -271,6 +292,7 @@ export default function DataQualityPanel({
   const effCheckedAt = externalData ? externalData.checkedAt : checkedAt
   const effRuleCount = externalData ? (externalData.ruleCount ?? FALLBACK_RULE_COUNT) : ruleCount
   const effSourceCounts = externalData ? (externalData.sourceCounts ?? {}) : sourceCounts
+  const effSourceNotes = externalData ? dataQualitySourceNotes(externalData.checkSources, externalData.warnings) : sourceNotes
   const effError = externalData ? (externalData.error ?? null) : error
   const effLoading = externalData ? (externalData.loading ?? false) : loading
 
@@ -328,6 +350,16 @@ export default function DataQualityPanel({
                 ? "운영 화면과 같은 DQ 결과에 rule id, 소스, 샘플 payload를 함께 표시합니다."
                 : "REV · DSH · KPI · SEG · HW 데이터가 분석에 들어가기 전 막히는 지점을 먼저 보여줍니다."}
             </p>
+            {effSourceNotes.length > 0 && (
+              <ul role="note" data-dq-source-notes="" className="mt-1.5 space-y-0.5 text-[11.5px] font-semibold text-[#7A520F]">
+                {effSourceNotes.map((note) => (
+                  <li key={note} className="flex items-start gap-1">
+                    <AlertTriangle aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />
+                    <span>{note}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">

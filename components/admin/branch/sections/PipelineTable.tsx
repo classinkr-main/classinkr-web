@@ -7,6 +7,7 @@ import { useBranchJson } from "../client-api"
 import { matchesTokens, tokenize } from "../search-tokens"
 import MultiSelect from "../MultiSelect"
 import { type BranchPipelineResponse, type BranchPipelineRow, type Team, type Period } from "../types"
+import { DEFAULT_REV_TAB_TITLE } from "../ledger/sheet-tab"
 import { branchTeamLabel, CURRENT_BRANCH_TEAMS } from "@/lib/branch/current-organization"
 
 function fmt(n: number) { return new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 }).format(n) }
@@ -387,7 +388,7 @@ export default function PipelineTable({
                 <td className="px-5 py-1 font-medium">
                   <span
                     className="inline-flex max-w-full items-center gap-1.5"
-                    title={r.sheetRow != null ? `시트 '2. REV' ${r.sheetRow}행` : undefined}
+                    title={r.sheetRow != null ? `시트 '${DEFAULT_REV_TAB_TITLE}' ${r.sheetRow}행` : undefined}
                   >
                     {onRowClick ? (
                       <button

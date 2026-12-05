@@ -80,9 +80,10 @@ describe("건별 시트의 이번 주 열 — 화면이 들고 있는 오늘(F-1
     )
   }
 
-  it("넘긴 오늘의 주차에 '이번 주' 표시 — 22일 시작 주는 W4, 8일 시작 주는 W2", () => {
-    expect(sheet("2026-11-25")).toContain('aria-label="11월 W4 · 이번 주 필터 메뉴"')
-    const second = sheet("2026-11-09")
+  it("넘긴 오늘의 주차에 '이번 주' 표시 — 월~일 주(11/1 일요일 → W2 2일 · W4 16일 · W5 23일 시작)", () => {
+    expect(sheet("2026-11-20")).toContain('aria-label="11월 W4 · 이번 주 필터 메뉴"')
+    expect(sheet("2026-11-25")).toContain('aria-label="11월 W5 · 이번 주 필터 메뉴"')
+    const second = sheet("2026-11-05")
     expect(second).toContain('aria-label="11월 W2 · 이번 주 필터 메뉴"')
     expect(second).not.toContain('aria-label="11월 W4 · 이번 주 필터 메뉴"')
   })

@@ -306,11 +306,11 @@ describe("ledgerTopBarLockView — sheetWrite.lock 으로 머리 줄 값을 정�
     expect(view.sync.label).toBe("DSH·HW 동기화")
     expect(view.sync.title).toBe("DSH 목표·KPI와 HW 시트를 동기화 — REV 시트는 12월 1일 기준으로 고정돼 다시 읽지 않습니다")
     expect(view.sheetLock?.text).toBe("시트는 12월 1일 기준으로 고정 — 이후 원본은 장부")
-    expect(view.sheetLock?.title).toContain("'2. REV' 시트는 12월 1일부터 다시 읽지 않습니다")
+    expect(view.sheetLock?.title).toContain("'2. 매출' 시트는 12월 1일부터 다시 읽지 않습니다")
     expect(view.sheetLock?.title).toContain("마지막으로 시트를 읽은 시각 11/30 17:00")
     expect(view.snapshotReread?.label).toBe("12/1 스냅샷 다시 읽기")
     expect(view.snapshotReread?.confirm).toBe("지금 시트 값이 장부 기준값(12/1 스냅샷)이 됩니다")
-    expect(view.snapshotReread?.title).toContain("잠근 시트(2. REV)를 다시 읽어 장부의 기준값을 바꿉니다")
+    expect(view.snapshotReread?.title).toContain("잠근 시트(2. 매출)를 다시 읽어 장부의 기준값을 바꿉니다")
   })
 
   it("active + 관리자 아님: 스냅샷 버튼 없음, 마지막 읽은 시각을 모르면 '확인 불가'", () => {

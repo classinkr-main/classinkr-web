@@ -477,6 +477,10 @@ describe("GET /api/admin/branch/ledger-drafts — sheetWrite · sheetWrites", ()
     expect(response.status).toBe(200)
     expect(json.sheetWrite).toEqual({
       mode: "on",
+      directSave: true,
+      tabTitle: "2. 매출",
+      sheetUrl: "https://docs.google.com/spreadsheets/d/1vBYyKc_pd5Kb2xyhDWG8lWMAd7fGsRcBoF_wK1wUc7Q/edit#gid=957802439",
+      lockedConfirmedCells: true,
       lastRevSyncStartedAt: "2026-10-23T08:00:00.000Z",
       health: { ok: true, message: null },
     })
@@ -554,7 +558,15 @@ describe("GET /api/admin/branch/ledger-drafts — sheetWrite · sheetWrites", ()
 
     expect(response.status).toBe(200)
     expect(json.sheetWrites).toEqual({})
-    expect(json.sheetWrite).toEqual({ mode: "off", lastRevSyncStartedAt: null, health: { ok: true, message: null } })
+    expect(json.sheetWrite).toEqual({
+      mode: "off",
+      directSave: false,
+      tabTitle: "2. 매출",
+      sheetUrl: "https://docs.google.com/spreadsheets/d/1vBYyKc_pd5Kb2xyhDWG8lWMAd7fGsRcBoF_wK1wUc7Q/edit#gid=957802439",
+      lockedConfirmedCells: true,
+      lastRevSyncStartedAt: null,
+      health: { ok: true, message: null },
+    })
   })
 
   it("그 밖의 감사 표 조회 실패는 장부 화면을 막지 않되 health 로 알린다", async () => {

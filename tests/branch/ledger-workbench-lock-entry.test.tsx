@@ -44,7 +44,7 @@ afterEach(() => {
   overrides = {}
 })
 
-const SHEET_OFF: SheetWriteState = { mode: "off", lastRevSyncStartedAt: null, healthMessage: null, lock: null }
+const SHEET_OFF: SheetWriteState = { mode: "off", lastRevSyncStartedAt: null, healthMessage: null, lock: null, directSave: false, tabTitle: null, sheetUrl: null, lockedConfirmedCells: false }
 
 function render() {
   return renderToStaticMarkup(<SalesLedgerWorkbench defaultManager="예시A" initialBusinessDate="2026-12-02" />)

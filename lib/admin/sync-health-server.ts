@@ -6,7 +6,7 @@ import "server-only"
 //  - NEO 읽기   : external_crm_sync_runs (source_system='xiaoshouyi'). 전체 동기화 결과는 코디네이터 행
 //                 (object_api_key='__sync_lock__'), env 누락 건너뜀은 'all' 행 — lib/external-crm/xiaoshouyi-sync.ts.
 //  - KR Team 시트·HW : branch_sync_runs (source='all'|'rev'|'hw' — 실제로 돌린 원천, 오류 "rev: … | hw: …")
-//                 — lib/branch/sync/run-all.ts. 캐시를 거치지 않는 listRecentSyncRunsFresh(60)로 읽는다:
+//                 — lib/branch/sync/run-all.ts. 캐시를 거치지 않는 listRecentSyncRunsFresh(600)로 읽는다:
 //                 finishSyncRun의 태그 무효화는 SWR("max")라 캐시판(getRecentSyncRuns)은 동기화 직후 첫
 //                 새로고침에 직전 런을 보여 줘, 방금 성공했는데 실패 띠가 한 번 더 남았다(2026-09-25).
 //                 크론 연속 실패 알림(lib/branch/sync/failure-alert.ts)과 같은 조회·같은 창이다.
@@ -28,11 +28,17 @@ import {
   type SyncHealthSourceKey,
   type SyncSourceHealth,
 } from "@/lib/admin/sync-health"
+import { BRANCH_SYNC_RUN_HISTORY_WINDOW } from "@/lib/branch/sync/schedule"
 import { listRecentSyncRunsFresh } from "@/lib/repositories/branch-sync"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 
-/** 하루 3회 크론 + 수동 재시도를 약 3주 덮는 창 — 크론 알림(failure-alert.ts)과 같은 값. 넘치면 truncated로 드러난다. */
-export const SYNC_HEALTH_RUN_WINDOW = 60
+/**
+ * branch_sync_runs 창 — 15분 크론(하루 56행)에서 약 10일, 크론 알림(failure-alert.ts)과 같은 값(schedule.ts). 예전 60행은
+ * 하루 남짓이라 "N일째 실패"가 2일에서 멈췄다. 넘치면 truncated로 드러난다.
+ */
+export const SYNC_HEALTH_RUN_WINDOW = BRANCH_SYNC_RUN_HISTORY_WINDOW
+/** NEO(external_crm_sync_runs) 창 — NEO 동기화는 이 크론 주기와 무관해 예전 값을 둔다. */
+export const NEO_SYNC_HEALTH_RUN_WINDOW = 60
 
 const NEO_RUN_COLUMNS = "object_api_key, status, trigger, started_at, finished_at, error"
 
@@ -52,7 +58,7 @@ async function loadNeoSyncHealth(nowMs: number): Promise<SyncSourceHealth> {
       .eq("source_system", "xiaoshouyi")
       .in("object_api_key", [...NEO_SYNC_TOP_LEVEL_KEYS])
       .order("started_at", { ascending: false })
-      .limit(SYNC_HEALTH_RUN_WINDOW),
+      .limit(NEO_SYNC_HEALTH_RUN_WINDOW),
     // 창 밖까지 포함한 마지막 전체 성공 — 연속 실패가 창보다 길어도 "마지막 성공"은 정확히 낸다.
     sb
       .from("external_crm_sync_runs")

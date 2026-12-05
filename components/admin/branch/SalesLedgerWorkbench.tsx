@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Columns3,
   Database,
+  ExternalLink,
   FileSpreadsheet,
   LayoutDashboard,
   ListChecks,
@@ -92,11 +93,28 @@ import { useAdminNavPreferences } from "@/components/admin/admin-nav-preferences
 import {
   cellSheetWriteHint,
   isSheetLockActive,
+  revTabTitle,
   sheetBaselineForRow,
+  attributeEditBaseline,
+  sheetCellHref,
   sheetWritePageProblem,
 } from "./ledger/sheet-write-view"
 // 칸 저장 진행 중(F-05 · F-19) — 응답 전 칸 표시(대기 금액 · 저장 중)의 순수 함수.
-import { chainCellCommit, overlayInFlightPending, savingCellsByRow, type InFlightCell } from "./ledger/ledger-cell-flight"
+import { chainCellCommit, directStatusByRow, overlayInFlightPending, savingCellsByRow, type InFlightCell } from "./ledger/ledger-cell-flight"
+// 바로 저장(T-D1 — 매출 장부 ↔ 시트 양방향 싱크 기획 2026-12-04): 결과 해석 · 미러 행 바꿔 끼우기 · 잠금 · 칸 문맥.
+import {
+  DIRECT_OPEN_IN_SHEET_LABEL,
+  DIRECT_RELOAD_LABEL,
+  DIRECT_SAVE_MODE,
+  excludeDirectSavedFromOverlay,
+  mergeSavedDeals,
+  sheetReadAtLabel,
+  type DirectSaveResult,
+} from "./ledger/direct-save"
+import { attachDirectLocks, DIRECT_LOCK_MESSAGES, directMonthLock, ledgerEditPolicy } from "./ledger/ledger-direct-locks"
+import { LedgerDirectContext, type LedgerDirectView } from "./ledger/ledger-direct-context"
+import { DirectAttributeEditor, type DirectAttributes } from "./ledger/DirectAttributeEditor"
+import { SHEET_WRITE_MESSAGES } from "@/lib/branch/sheet-writeback/messages"
 // 시트 고정(env BRANCH_REV_SHEET_LOCKED_AT, design-1) — 상태 줄 문구의 날짜.
 import { formatLockDayLabel } from "@/lib/branch/rev-sheet-lock"
 // 장부 오버레이(D1, 시트 행 + 적용 항목 − 상쇄 − 시트 흡수 · 정정 대체)의 정본 — 서버도 같은 함수를 쓴다.
@@ -173,7 +191,39 @@ const ForecastBoard = dynamic(() => import("./ledger/ForecastBoard").then((m) =>
   ssr: false,
   loading: () => <LoadingPanel label="주차 Forecast 보드를 불러오는 중" />,
 })
+// 알림(렌즈 "alerts", 2026-12-05) — 주차 확정 필요 · CRM과 다름. 보기 전용, 보드와 같은 관례로 지연 로드.
+const AlertsPanel = dynamic(() => import("./ledger/AlertsPanel").then((m) => m.AlertsPanel), {
+  ssr: false,
+  loading: () => <LoadingPanel label="알림을 불러오는 중" />,
+})
 import { RevAuxAnalysisSection } from "./ledger/RevAuxAnalysisSection"
+import {
+  alertManagerCounts,
+  alertsOpenCount,
+  buildWeekConfirmAlerts,
+  matchCrmDiffsToRows,
+  scopeCrmDiffAlerts,
+  type CrmDiffAlert,
+  type WeekConfirmAlert,
+} from "./ledger/alerts-logic"
+import type { BranchAlertsResponse } from "@/lib/branch/parsers/crm-check"
+// 콕핏 · 보드 순수 함수(2026-12-04) — 이번 주 확인 고르기 · 옮기기/되돌리기 계획 · 내 기록 · 딜 달 흐름. 화면 컴포넌트는 지연 로드 그대로.
+import {
+  buildCockpitLog,
+  buildCockpitWeekTodo,
+  buildDealMonthHistory,
+  cockpitDeferTarget,
+  cockpitWeekLabel,
+  pendingWeekCell,
+  planCockpitUndo,
+  groupCockpitCommitsByMonth,
+  planConfirmCommit,
+  planDeferCommits,
+  type CockpitCellCommit,
+  type CockpitTouchedCell,
+  type CockpitWeekItem,
+} from "./ledger/cockpit-logic"
+import type { CockpitActionRecord, CockpitFocus, CockpitLastSave } from "./ledger/CockpitWorkspace"
 import { RevMobileList } from "./ledger/RevMobileList"
 import { RevMatrixEditBar } from "./ledger/RevMatrixEditBar"
 import { buildCustomerOptions } from "./ledger/customer-suggest"
@@ -181,14 +231,15 @@ import { type CrmCoverageResponse } from "./CrmSyncStrip"
 import MultiSelect from "./MultiSelect"
 // 입력 레일·콕핏 2-pane(~1,350줄)은 기본 화면(REV 렌즈 + 접힌 레일)에서 렌더되지 않는다 —
 // DSH/보드/큐와 동일 관례(ssr:false + LoadingPanel)로 지연 로드해 첫 로드 번들에서 청크를 뺀다.
-// 레일은 railView==="input" 열림 시, 콕핏 2-pane은 lens==="cockpit" 전환 시에만 로드된다.
+// 레일은 railView==="input" 열림 시, 콕핏(탭 세 개 + 요약)은 lens==="cockpit" 전환 시에만 로드된다.
 const InputRailSection = dynamic(() => import("./ledger/InputRailSection").then((m) => m.InputRailSection), {
   ssr: false,
   loading: () => <LoadingPanel label="빠른 입력 폼을 불러오는 중" />,
 })
-const CockpitDealList = dynamic(() => import("./ledger/CockpitDealList").then((m) => m.CockpitDealList), {
+// 콕핏(2026-12-04, Cockpit1 시안) — 이번 주 확인 · 다른 달 고치기 · 내 기록. 예전 "내 딜 목록"(CockpitDealList)을 대신한다.
+const CockpitWorkspace = dynamic(() => import("./ledger/CockpitWorkspace").then((m) => m.CockpitWorkspace), {
   ssr: false,
-  loading: () => <LoadingPanel label="내 딜 목록을 불러오는 중" />,
+  loading: () => <LoadingPanel label="콕핏을 불러오는 중" />,
 })
 const CockpitEditor = dynamic(() => import("./ledger/CockpitEditor").then((m) => m.CockpitEditor), {
   ssr: false,
@@ -223,6 +274,7 @@ import {
   isMatrixDensity,
   loadStoredMatrixConfidence,
   lookupMatrixPending,
+  matrixCellLockKind,
   MATRIX_ANNUAL_W,
   MATRIX_CUSTOMER_W,
   MATRIX_DENSITY_STORAGE_KEY,
@@ -232,6 +284,8 @@ import {
   mergeWeekCellCommit,
   pendingCellAmount,
   pendingFromDraftInput,
+  pendingWeekAmount,
+  pendingWeekConfidence,
   railDedupTarget,
   resolveDraftEditTargetRow,
   rowCommitKind,
@@ -510,18 +564,21 @@ interface CellDraftBuild {
 }
 
 function lensFromParam(value: string | null): LedgerLens {
-  return value === "dsh" || value === "rev" || value === "board" || value === "cockpit" ? value : "ledger"
+  return value === "dsh" || value === "rev" || value === "board" || value === "cockpit" || value === "alerts" ? value : "ledger"
 }
 
 export default function SalesLedgerWorkbench({
   initialPipeline = null,
   defaultManager = UNMAPPED_BRANCH_MEMBER,
   initialBusinessDate,
+  revSheetBaseUrl = null,
 }: {
   defaultManager?: string
   initialPipeline?: LedgerPipelinePrefetch | null
   /** 서버가 정한 오늘(KST 'YYYY-MM-DD') — 첫 렌더의 이번 달 · 회계연도를 서버와 같게 연다(F-45). 없으면 브라우저 시계. */
   initialBusinessDate?: string
+  /** 매출시트 '2. 매출' 탭 URL(서버가 env 로 만든다, lib/branch/rev-sheet-link). 없으면 콕핏 · 보드의 시트 링크를 숨긴다. */
+  revSheetBaseUrl?: string | null
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -534,6 +591,8 @@ export default function SalesLedgerWorkbench({
   const [selectedMonth, setSelectedMonth] = useState(() => businessToday.slice(0, 7))
   // 첫 렌더부터 딥링크 렌즈(?lens=rev 등)로 — 기본 장부 화면이 한 번 그려졌다가 바뀌지 않게.
   const [lens, setLens] = useState<LedgerLens>(() => lensFromParam(searchParams.get("lens")))
+  // 보드 "콕핏에서 처리 →"가 콕핏에 넘기는 딜 · 달(콕핏이 한 번 읽는다). 탭으로 렌즈를 바꾸면(selectLens) 비운다 — 다시 들어올 때 옛 딜이 열리지 않게.
+  const [cockpitFocus, setCockpitFocus] = useState<CockpitFocus | null>(null)
   // 장부 탭 안 보기(2026-11-23) — 건별 시트가 기본, 기관별·매니저별은 조회용. URL `view`.
   const [ledgerView, setLedgerView] = useState<LedgerTableView>(() => ledgerTableViewFromParam(searchParams.get("view")))
   // 건별 시트의 열 필터 — 열 안 OR · 열끼리 AND(필터 기획 F-1). 생략 = 기본("이번 달 계 · 값 있음"). URL `cf`.
@@ -627,6 +686,8 @@ export default function SalesLedgerWorkbench({
       text: string
       key?: string
       action?: { label: string; onClick: () => void | Promise<void> }
+      /** 바로 저장(T-D1) 거절 · 충돌 — "시트에서 열기" 같은 바깥 링크(새 탭). */
+      link?: { label: string; href: string }
       ttlMs?: number
     }>
   >([])
@@ -636,6 +697,7 @@ export default function SalesLedgerWorkbench({
       text: string
       key?: string
       action?: { label: string; onClick: () => void | Promise<void> }
+      link?: { label: string; href: string }
       ttlMs?: number
     }) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
@@ -672,6 +734,11 @@ export default function SalesLedgerWorkbench({
   const [syncError, setSyncError] = useState<string | null>(null)
   const [canRunAdminOperations, setCanRunAdminOperations] = useState(false)
   const [draftSaving, setDraftSaving] = useState(false)
+  // 시트 → 장부 신선도(P0-4): 서버가 바뀐 시트를 다시 읽었으면 장부 데이터(파이프라인 · 요약)를 다시 읽는다.
+  const onSheetChanged = useCallback(() => {
+    clearBranchRequestCache()
+    setRefreshKey((value) => value + 1)
+  }, [])
   const {
     drafts,
     ledgerEntries,
@@ -699,7 +766,16 @@ export default function SalesLedgerWorkbench({
     applyingIds,
     applyBusy,
     retryUnsentDrafts,
-  } = useLedgerDraftQueue()
+    saveDirect,
+    directCells,
+    clearDirectCell,
+    savedDeals,
+    checkRevFreshness,
+    sheetReadAt,
+  } = useLedgerDraftQueue({ onSheetChanged })
+  // 바로 저장(T-D1) 켜짐 — 칸 · 레일 편집이 시트에 바로 쓴다(꺼짐이면 초안 → 체크 → 반영 그대로).
+  const directSave = sheetWrite.directSave
+  const sheetTabTitle = revTabTitle(sheetWrite)
   // 임시 초안 다시 보내기(F-06 · F-34) — 칸 커밋 토스트의 [다시 보내기]가 부른다. 훅 함수는 목록이 바뀔 때마다 새로 생겨
   // onCommitCell 메모를 깨므로 최신 함수를 참조만 한다(cancelDraftRef 와 같은 이유).
   const retryUnsentRef = useRef(retryUnsentDrafts)
@@ -1094,7 +1170,9 @@ export default function SalesLedgerWorkbench({
 
   const selectLens = useCallback((nextLens: LedgerLens) => {
     setLens(nextLens)
-    if (nextLens === "cockpit" && lens !== "cockpit") {
+    setCockpitFocus(null)
+    // 콕핏 · 알림은 들어올 때 내 담당으로(알림 문구 규칙 — "담당 매니저 선택이 전체를 거른다, 기본 = 나").
+    if ((nextLens === "cockpit" || nextLens === "alerts") && lens !== nextLens) {
       setTeam("ALL")
       setManagerFilter(new Set(defaultManager ? [defaultManager] : []))
     }
@@ -1321,6 +1399,10 @@ export default function SalesLedgerWorkbench({
   // 전체 응답 타입(CrmCoverageResponse)으로 받아 상태 줄(LedgerStatusRail)의 CRM 칸에도 주입한다 —
   // 스트립 자체 fetch를 생략시켜 같은 화면에서 커버리지 GET이 한 번만 나간다.
   const crmCoverage = useBranchJson<CrmCoverageResponse>("/api/admin/crm/coverage", refreshKey)
+  // 알림 탭(2026-12-05) — 시트 CRM 점검 탭(gid 1900010) 대조 결과. 탭이 보일 때만(전체 사이드바 계정 · ?lens=alerts) 읽는다 —
+  // 탭 배지가 열린 건수를 보이려면 렌즈에 들어가기 전에도 필요하다. 서버가 10분 캐시하고 동기화 뒤 만료한다.
+  const alertsTabShown = lens === "alerts" || fullNav
+  const alertsFetched = useBranchJson<BranchAlertsResponse>("/api/admin/branch/alerts", refreshKey, { enabled: alertsTabShown && urlReady })
   const crmLinkedTargetByKey = useMemo(() => {
     const map = new Map<string, { href: string; label: string }>()
     for (const target of crmCoverage.data?.revAccounts?.linkedTargets ?? []) {
@@ -1336,33 +1418,39 @@ export default function SalesLedgerWorkbench({
     [crmLinkedTargetByKey],
   )
 
+  // 바로 저장(T-D1)이 돌려준 미러 행은 그 자리에 바꿔 끼운다(mergeSavedDeals — 더 새로 읽은 목록이 오면 목록이 이긴다).
+  // 시트 위에 초안을 얹지 않는다: 값은 시트 칸에만 있다.
   const sheetRows = useMemo<LedgerRevenueRow[]>(() => {
-    return (pipeline.data?.rows ?? []).map((row) => ({
+    return mergeSavedDeals(pipeline.data?.rows ?? [], savedDeals).map((row) => ({
       ...row,
       ledgerOrigin: "sheet" as const,
     }))
-  }, [pipeline.data?.rows])
+  }, [pipeline.data?.rows, savedDeals])
   const members = useMemo(() => kpi.data?.members ?? [], [kpi.data?.members])
   // 장부 오버레이(D1) — 시트 행 + 적용 항목(+항목 없는 적용 초안) − 상쇄 − 시트가 이미 읽은 시트 쓰기 초안.
   // 정정(edit-row)은 원본 시트 행의 그 달을 대체하고(같은 칸 정정이 여럿이면 가장 늦은 것만), 신규는 더한다.
   // 규칙 정본은 lib/branch/ledger-overlay.ts(buildLedgerOverlay) — 서버 집계·DSH·대조 스크립트가 같은 함수를 쓴다.
   // 적용분은 M/Q 토글이 아니라 표시 열(matrixMonths)로 스코프한다(분기 밖 입력이 행째 사라지던 버그).
   // ledgerOverlay.superseded · .drift · .duplicates 는 화면 경고용(같은 칸 겹친 정정 · 정정 뒤 시트 변경 · 신규 이중 입력 의심).
-  const ledgerOverlay = useMemo(
-    () => buildLedgerOverlay({
+  // 바로 저장(T-D1)으로 시트에 들어간 감사 초안 · 항목은 오버레이에 얹지 않는다 — 그 값은 이미 시트 행(미러)에 있다(P1-8).
+  // 스위치와 무관하게 뺀다 — 바로 저장으로 반영된 값은 스위치를 끈 뒤에도 시트에 남아 있다.
+  const ledgerOverlay = useMemo(() => {
+    const overlayInput = excludeDirectSavedFromOverlay(ledgerEntries, drafts)
+    return buildLedgerOverlay({
       sheetRows,
-      ledgerEntries,
-      drafts,
+      ledgerEntries: overlayInput.entries,
+      drafts: overlayInput.drafts,
       reversedDraftIds,
       sheetWrites,
       lastRevSyncStartedAt: sheetWrite.lastRevSyncStartedAt,
       months: matrixMonths,
       team,
-    }),
+    })
+  },
     [sheetRows, ledgerEntries, drafts, reversedDraftIds, sheetWrites, sheetWrite.lastRevSyncStartedAt, matrixMonths, team],
   )
   // 초안 baseline(sourceSnapshot.sheetBaseline)은 오버레이를 얹기 전 시트 행(미러) 그대로에서 만든다 —
-  // 반영 직전에 서버가 다시 읽는 '2. REV' 칸과 같은 출처여야 비교가 맞는다. 필터와 무관하게 전 행.
+  // 반영 직전에 서버가 다시 읽는 매출 탭('2. 매출') 칸과 같은 출처여야 비교가 맞는다. 필터와 무관하게 전 행.
   const sheetRowById = useMemo(() => {
     const map = new Map<string, LedgerRevenueRow>()
     for (const row of sheetRows) map.set(row.id, row)
@@ -1373,7 +1461,19 @@ export default function SalesLedgerWorkbench({
   // 적용된 수정(edit-row)이 대체하는 원본 시트 행의 달(원본 시트행 id→월집합)과 원본을 못 찾은 정정(화면 경고).
   const correctionTargets = ledgerOverlay
   const editRowOverrideMonths = ledgerOverlay.overrides
-  const rows = ledgerOverlay.rows
+  // 바로 저장(T-D1) 잠금 — 지난 달 이전 · 남의 행(관리자가 아니고 로그인 담당자를 알 때) · 빨간(확정) 칸. 꺼짐이면 행 그대로.
+  const editPolicy = useMemo(
+    () => (directSave
+      ? ledgerEditPolicy({
+          currentMonth: businessMonth,
+          defaultManager,
+          isAdmin: canRunAdminOperations,
+          lockedConfirmedCells: sheetWrite.lockedConfirmedCells,
+        })
+      : null),
+    [directSave, businessMonth, defaultManager, canRunAdminOperations, sheetWrite.lockedConfirmedCells],
+  )
+  const rows = useMemo(() => attachDirectLocks(ledgerOverlay.rows, editPolicy), [ledgerOverlay.rows, editPolicy])
 
   const managerOptions = useMemo(() => {
     return Array.from(new Set(rows.map((row) => row.manager).filter((value): value is string => Boolean(value))))
@@ -1878,7 +1978,8 @@ export default function SalesLedgerWorkbench({
   // 칸 편집이 찾는 행 범위. REV 매트릭스는 렌더된 품목 잎 행만, 장부 화면은 접힌 고객의 품목까지
   // 고치므로 범위·검색 필터 반영 행 전체(filteredRows) — 여기서 빠진 행은 저장이 무음으로 실패하고,
   // pendingByCell 에서 빠지면 같은 칸 재편집이 PATCH 대신 새 초안이 되어 이중 계상된다.
-  const cellLookupRows = lens === "ledger" ? filteredRows : visibleDealRows
+  // 콕핏(이번 주 확인 · 다음 주로)과 보드(넘어온 것 · 체크 대기 판정)도 접힌 그룹과 무관하게 범위 행 전체를 본다.
+  const cellLookupRows = lens === "ledger" || lens === "cockpit" || lens === "board" || lens === "alerts" ? filteredRows : visibleDealRows
   const rowById = useMemo(() => {
     const map = new Map<string, LedgerRevenueRow>()
     for (const row of cellLookupRows) map.set(row.id, row)
@@ -1976,7 +2077,11 @@ export default function SalesLedgerWorkbench({
       // 이 칸 커밋과 같은 종류의 초안만 시작값이 된다 — 이름으로 걸린 신규 초안 금액이 기존 딜 칸 값처럼 보이지 않게.
       // 응답을 기다리는 저장도 시작값이다(칸에 보이는 값 그대로, F-05) — 같은 값을 다시 쳐도 저장을 또 보내지 않는다.
       const pending = lookupMatrixPending(displayPendingByCell, coord, row ? rowCommitKind(row) : undefined)
-      if (pending) return pendingCellAmount(pending, coord.week)
+      // R-16: 주차 칸은 대기 초안이 그 주차를 실을 때만 그 값이 시작값이다(주차 병합 · 그 주차 초안). 월 금액 초안은 주차를 모른다 —
+      // 그 월 금액을 빈 주차 칸의 시작값으로 쓰면 확도 키(E/H/C) · Ctrl+D 가 월 금액을 그 주차에 다시 실어 달을 키운다.
+      if (pending && coord.week == null) return pendingCellAmount(pending)
+      const pendingWeek = pending && coord.week != null ? pendingWeekAmount(pending, coord.week) : null
+      if (pendingWeek != null) return pendingWeek
       if (!row) return 0
       if (coord.week != null) return rowWeeklySplit(row, coord.month).weeks[coord.week] ?? 0
       return rowMonthAmount(row, coord.month)
@@ -1992,13 +2097,10 @@ export default function SalesLedgerWorkbench({
     (coord: MatrixCellCoord): DraftConfidence => {
       const kindRow = rowById.get(coord.rowId)
       const pending = lookupMatrixPending(displayPendingByCell, coord, kindRow ? rowCommitKind(kindRow) : undefined)
-      if (pending) {
-        if (coord.week != null) {
-          const slot = pending.weeklyConfidence?.[coord.week]
-          if (slot) return slot
-        }
-        return pending.confidence
-      }
+      if (pending && coord.week == null) return pending.confidence
+      // R-16: 주차 칸은 대기 초안이 그 주차를 실을 때만 그 확도 — 아니면 아래 행 판정(그 주차의 시트 확도).
+      const pendingWeek = pending && coord.week != null ? pendingWeekConfidence(pending, coord.week) : null
+      if (pendingWeek) return pendingWeek
       const row = rowById.get(coord.rowId)
       if (!row) return "expected"
       if (coord.week != null && row.draftMonth === coord.month) {
@@ -2063,7 +2165,9 @@ export default function SalesLedgerWorkbench({
       // 같은 종류(수정이면 수정, 신규면 신규)의 대기 초안만 이어서 고친다 — 이름으로 걸린 신규 초안을 수정으로 덮지 않는다.
       // 저장 대상(PATCH)은 서버 목록의 대기 초안(serverPending)이다. 같은 (행, 달)의 저장이 아직 응답을 기다리면 그 입력이 병합 ·
       // 확도 표시의 기준(pending)이다(F-05).
-      const serverPending = lookupMatrixPending(pendingByCell, { rowId, month, week }, kind)
+      // 바로 저장(T-D1)이면 큐의 대기 초안은 병합 기준도 저장 대상도 아니다 — 시트 행(미러)이 기준이고, 같은 달의 응답 전 저장만 잇는다.
+      // (대기 초안을 얹으면 체크 큐의 남은 초안 값이 시트에 함께 쓰인다.)
+      const serverPending = directSave ? null : lookupMatrixPending(pendingByCell, { rowId, month, week }, kind)
       const monthKey = cellCommitMonthKey(rowId, month, kind)
       const prior = cellInFlightRef.current.get(monthKey) ?? null
       const pending: MatrixPendingDraft | null = prior?.pending ?? serverPending
@@ -2101,7 +2205,9 @@ export default function SalesLedgerWorkbench({
         : confidence
       // 시트 쓰기 켜짐(F-35): 주차 칸 커밋을 서버 반영과 같은 판정(planWeekWrites)으로 미리 돌려, 반영할 때 거절될 칸(지난 주차 등)은
       // 저장하지 않는다. 꺼짐(지금 · 시트 고정 뒤)이면 판정하지 않는다.
-      const sheetHint = sheetWriteOn && week != null
+      // 바로 저장(T-D1)이면 이 미리 판정을 하지 않는다 — 새 규칙(이번 달 지난 주 · 옮기기 · 비우기 허용, 빨강 잠금)은 서버가 정하고,
+      // 화면은 잠금(ledger-direct-locks)으로 미리 막는다. 예전 판정은 지난 주차 · 비우기를 막는다.
+      const sheetHint = sheetWriteOn && !directSave && week != null
         ? cellSheetWriteHint({
             kind,
             sheetRow: sourceDealId ? sheetRowById.get(sourceDealId) : null,
@@ -2159,6 +2265,9 @@ export default function SalesLedgerWorkbench({
           weeklyConfidenceTouched: touched.weeklyConfidenceTouched,
           quantity: null,
           sourceDealId: sourceDealId ?? null,
+          // 바로 저장(T-D1) 표지 — 서버 직접 저장 경로의 감사 초안 · 항목이 이것을 들고 오면 오버레이에서 뺀다(excludeDirectSavedFromOverlay).
+          // 금액 0 = 그 칸(주차 칸이면 그 주차, 월 칸이면 그 달) 비우기 — 같은 달 안에서 옮기기는 비우기 + 다른 주차 입력이다.
+          ...(directSave ? { saveMode: DIRECT_SAVE_MODE, ...(amount === 0 ? { clear: week != null ? weekToken : "month" } : {}) } : {}),
         },
       }
       return {
@@ -2170,7 +2279,7 @@ export default function SalesLedgerWorkbench({
         sheetBlock: sheetHint?.tone === "block" ? sheetHint.text : null,
       }
     },
-    [businessToday, lens, matrixCellConfidence, pendingByCell, period, rowById, sheetRowById, sheetWriteOn, team],
+    [businessToday, directSave, lens, matrixCellConfidence, pendingByCell, period, rowById, sheetRowById, sheetWriteOn, team],
   )
 
   // 실행 취소(입력 속도 라운드 4 P1-6) — cancelDraft(useLedgerDraftQueue)는 drafts를 의존성으로 갖고
@@ -2200,6 +2309,78 @@ export default function SalesLedgerWorkbench({
     }
   }, [pushMatrixToast])
 
+  // ── 바로 저장(T-D1) 칸 커밋 ────────────────────────────────────────────────────────────────
+  // 시트에서 그 행 열기(딥링크) — 화면은 시트 열 배치(✓ 열이 끼어 있다)를 모르므로 그 행의 A 열로 연다.
+  const sheetHrefForRow = useCallback(
+    (rowId: string) => sheetCellHref(sheetWrite.sheetUrl, rowById.get(rowId)?.sheetRow ?? sheetRowById.get(rowId)?.sheetRow ?? null),
+    [rowById, sheetRowById, sheetWrite.sheetUrl],
+  )
+  // "새로 읽기" — 칸 상태를 지우고, 시트가 바뀌었으면 서버가 다시 읽게 한 뒤(간격 무시) 장부 데이터 · 초안 목록을 다시 읽는다.
+  const reloadAfterDirectRefusal = useCallback(async () => {
+    clearDirectCell()
+    await checkRevFreshness(true)
+    clearBranchRequestCache()
+    setRefreshKey((value) => value + 1)
+    void reloadDrafts({ quiet: true })
+  }, [checkRevFreshness, clearDirectCell, reloadDrafts])
+  // 바로 저장 결과 → 토스트. 저장됨은 칸 테두리가 말하므로 조용한 한 줄(같은 문구는 겹치지 않는다). 거절 · 충돌 · 응답 없음은
+  // 서버 문구 그대로 + [새로 읽기] + 시트에서 열기. 꺼짐(queued)이면 예전 큐 흐름 문구.
+  const announceDirectResult = useCallback(
+    (rowId: string, result: DirectSaveResult, silent: boolean) => {
+      if (silent) return
+      if (result.queued) {
+        pushMatrixToast({ kind: "info", text: "시트 쓰기가 꺼져 있어 체크 큐에 넣었습니다 — 체크 큐에서 반영해야 장부에 들어갑니다." })
+        return
+      }
+      if (result.ok) {
+        pushMatrixToast({ kind: "info", key: "direct-saved", ttlMs: 2500, text: `'${sheetTabTitle}' 시트에 저장했습니다` })
+        return
+      }
+      const href = sheetHrefForRow(rowId)
+      pushMatrixToast({
+        kind: "error",
+        text: result.conflict ? `시트에서 먼저 바뀌었습니다 — 칸에 새 시트 값을 보였습니다. 확인한 뒤 다시 입력하세요 (${result.message})` : result.message,
+        ttlMs: 12_000,
+        action: { label: DIRECT_RELOAD_LABEL, onClick: reloadAfterDirectRefusal },
+        ...(href ? { link: { label: DIRECT_OPEN_IN_SHEET_LABEL, href } } : {}),
+      })
+    },
+    [pushMatrixToast, reloadAfterDirectRefusal, sheetHrefForRow, sheetTabTitle],
+  )
+  // 칸 하나를 시트에 바로 쓴다 — 초안 → 체크 → 반영 대신 서버 한 호출(useLedgerDraftQueue.saveDirect). 응답 전에는 친 값을 칸에
+  // 보이고(cellInFlightRef — 같은 달의 다음 주차 입력도 이 입력 위에 얹는다), 끝나면 서버가 돌려준 미러 행이 그 자리에 들어간다.
+  // 거절되면 친 값은 칸에 남고(Danger 테두리) 서버 문구가 툴팁 · 토스트에 있다. 로컬 임시 초안은 만들지 않는다.
+  const commitCellDirect = useCallback(
+    (rowId: string, month: string, amount: number, built: CellDraftBuild, silent: boolean): Promise<CellCommitResult> => {
+      const persist = saveDirect(built.input, { attemptedAmount: amount })
+      const entry: CellInFlightEntry = {
+        pending: pendingFromDraftInput(built.input, "in-flight"),
+        promise: persist.then(() => null, () => null),
+      }
+      cellInFlightRef.current.set(built.monthKey, entry)
+      setInFlightCells((current) =>
+        new Map(current).set(built.monthKey, { rowId, month, kind: built.input.kind, week: built.week, pending: entry.pending }),
+      )
+      const settle = () => {
+        if (cellInFlightRef.current.get(built.monthKey) !== entry) return
+        cellInFlightRef.current.delete(built.monthKey)
+        setInFlightCells((current) => {
+          if (!current.has(built.monthKey)) return current
+          const next = new Map(current)
+          next.delete(built.monthKey)
+          return next
+        })
+      }
+      return persist
+        .then((result): CellCommitResult => {
+          announceDirectResult(rowId, result, silent)
+          return result.ok || result.queued
+        })
+        .finally(settle)
+    },
+    [announceDirectResult, saveDirect],
+  )
+
   // 셀 커밋 1건 = 초안 1건(POST; 같은 셀에 대기 초안이 있으면 그 초안을 PATCH). 입력 조립은 위
   // buildCellDraftInput — 붙여넣기 배치(confirmMatrixPaste)와 공유한다.
   // 같은 (행, 달)의 저장이 아직 응답을 기다리면(F-05) 그 저장이 끝난 뒤 그 초안을 PATCH 한다 — 응답 전에 다음 주차를 쳐도 초안이
@@ -2219,6 +2400,8 @@ export default function SalesLedgerWorkbench({
     ): Promise<CellCommitResult> => {
       const built = buildCellDraftInput(rowId, month, amount, confidence, week, options?.confidenceTouched ?? false)
       if (!built) return Promise.resolve(false)
+      // 바로 저장(T-D1) — 큐(초안 → 체크 → 반영)를 거치지 않고 시트에 바로 쓴다. 잠긴 칸(지난 달 · 남의 행 · 빨강)은 칸이 이미 막는다.
+      if (directSave) return commitCellDirect(rowId, month, amount, built, Boolean(options?.silent))
       // 시트 쓰기 켜짐(F-35): 반영할 때 서버가 거절할 주차 칸(지난 주차 등)은 저장하지 않고 그 까닭을 그대로 알린다.
       if (built.sheetBlock) {
         if (!options?.silent) pushMatrixToast({ kind: "error", text: built.sheetBlock })
@@ -2332,7 +2515,7 @@ export default function SalesLedgerWorkbench({
     // 반응하지 않는다(위 cancelDraftRef 주석 참조). 이 배열 문자열은
     // tests/branch/ledger-draft-optimistic-lock.test.ts의 onCommitCell 슬라이스 종료 마커이기도
     // 하다 — 다시 바꾸면 그 테스트의 마커도 함께 갱신할 것.
-    [buildCellDraftInput, createDraft, pushMatrixToast, undoCellDraft, updateDraft],
+    [buildCellDraftInput, commitCellDirect, createDraft, directSave, pushMatrixToast, undoCellDraft, updateDraft],
   )
 
   // 장부 화면(A안) 칸 수정 계약 — 매트릭스 칸 커밋과 같은 값·확도·잠금·저장 경로를 그대로 쓴다.
@@ -2385,6 +2568,8 @@ export default function SalesLedgerWorkbench({
     cellConfidence: matrixCellConfidence,
     onCommitCell,
     onAmountClamped: onMatrixAmountClamped,
+    // 바로 저장(T-D1): 선택한 칸 Delete · Backspace = 비우기(서버가 같은 달 안 옮기기 · 비우기를 받는다).
+    allowClear: directSave,
   })
 
   // 딜행별 편집 prop — selected/editing 좌표를 이 행 스코프로 좁힌다. actions·selected·editing은
@@ -2503,6 +2688,27 @@ export default function SalesLedgerWorkbench({
       : []
     setPastePlan(null)
     if (applyCells.length === 0 && newRowInputs.length === 0) return
+    // 바로 저장(T-D1) — 칸마다 시트에 바로 쓴다(같은 (딜, 달)은 훅이 차례로 보낸다). 새 행도 같은 경로로 시트에 넣는다.
+    if (directSave) {
+      const cellResults = await Promise.all(applyCells.map((cell) => {
+        const built = buildCellDraftInput(cell.rowId, cell.month, cell.next, pasteConfidence, undefined, pasteConfidencePicked)
+        return built ? commitCellDirect(cell.rowId, cell.month, cell.next, built, true) : Promise.resolve(false as CellCommitResult)
+      }))
+      const rowResults = await Promise.all(newRowInputs.map((input) =>
+        saveDirect({ ...input, metadata: { ...(input.metadata ?? {}), saveMode: DIRECT_SAVE_MODE } }).then((result) => result.ok || result.queued),
+      ))
+      const saved = cellResults.filter((value) => value === true).length + rowResults.filter(Boolean).length
+      const total = cellResults.length + rowResults.length
+      const fmt = (value: number) => value.toLocaleString("ko-KR")
+      pushMatrixToast(saved === total
+        ? { kind: "info", text: `${fmt(saved)}칸을 '${sheetTabTitle}' 시트에 저장했습니다.` }
+        : {
+            kind: "error",
+            text: `${fmt(saved)}칸 저장 · ${fmt(total - saved)}칸 미반영 — 빨간 테두리 칸의 툴팁에서 까닭을 확인한 뒤 다시 입력하세요.`,
+            action: { label: DIRECT_RELOAD_LABEL, onClick: reloadAfterDirectRefusal },
+          })
+      return
+    }
     const items: Array<{ id?: string; input: LedgerDraftInput }> = []
     let missingRows = 0
     for (const cell of applyCells) {
@@ -2559,7 +2765,7 @@ export default function SalesLedgerWorkbench({
       kind: "error",
       text: `${fmt(committed)}건 저장${newRowNote} · ${fmt(problems)}건 미반영(${detail}) — 미반영 셀은 체크 큐 행 배지를 확인한 뒤 다시 붙여넣으세요.`,
     })
-  }, [buildCellDraftInput, lens, managerFilter, pasteConfidence, pasteConfidencePicked, pastePlan, period, persistDraftsBatch, pushMatrixToast, team])
+  }, [buildCellDraftInput, commitCellDirect, directSave, lens, managerFilter, pasteConfidence, pasteConfidencePicked, pastePlan, period, persistDraftsBatch, pushMatrixToast, reloadAfterDirectRefusal, saveDirect, sheetTabTitle, team])
 
   const toggleRevMonth = useCallback((month: string) => {
     setExpandedRevMonths((prev) => {
@@ -2678,7 +2884,8 @@ export default function SalesLedgerWorkbench({
     return buildRevProductSummary(rows.filter((row) => row.customer === selectedRow.customer), month, businessToday)
   }, [draftForm.month, rows, selectedMonth, selectedRow, businessToday])
 
-  const loadDealDetail = useCallback(async (row: LedgerRevenueRow) => {
+  // monthOverride: 폼 타겟 달 — 콕핏이 "그 딜 · 그 달"을 열 때 넘긴다(생략하면 선택 달, 장부 입력 행은 자기 달).
+  const loadDealDetail = useCallback(async (row: LedgerRevenueRow, monthOverride?: string) => {
     setSelectedRow(row)
     setSelectedGroupKey(null)
     setSidePanelCollapsed(false)
@@ -2689,7 +2896,7 @@ export default function SalesLedgerWorkbench({
     const operation: DraftOperation = row.ledgerOrigin === "draft" && isDraftOperation(metadataString(row.draftMetadata, "operation"))
       ? metadataString(row.draftMetadata, "operation") as DraftOperation
       : "amount-change"
-    const formMonth = row.draftMonth ?? selectedMonth
+    const formMonth = row.draftMonth ?? monthOverride ?? selectedMonth
     // 주차 프리필(Ledger-1a): 폼 타겟 월에 explicit 주차 입력이 있으면 5칸을 채워 주차 분해
     // 모드로 연다 — inferred(일자 추정)/month-only는 실주차 입력이 아니라 월합계 모드 유지.
     // week 토큰은 저장 계약(week:"month")·이중계상 dedup 좌표와 일치하도록 month로 고정한다.
@@ -2707,7 +2914,7 @@ export default function SalesLedgerWorkbench({
       team: row.team ?? defaultBranchDraftTeam(team),
       productCategory: rowProductCategory(row),
       month: formMonth,
-      fromMonth: metadataString(row.draftMetadata, "fromMonth") ?? row.draftMonth ?? selectedMonth,
+      fromMonth: metadataString(row.draftMetadata, "fromMonth") ?? row.draftMonth ?? monthOverride ?? selectedMonth,
       week: weeklyPrefill ? "month" : metadataString(row.draftMetadata, "week") ?? "month",
       confidence: rowConfidence,
       amount: row.revenue ? String(Math.round(row.revenue)) : "",
@@ -2777,16 +2984,18 @@ export default function SalesLedgerWorkbench({
   }, [loadDealDetail])
 
   // M13: 콕핏 딜 선택 전용 진입 — loadDealDetail(REV·보드 공용, 시트 행을 항상 "예정"으로 시드)
-  // 뒤에 편집기 확도를 리스트 톤과 일치시킨다. 톤 규약은 CockpitDealList.rowConfidenceTone과 동일
+  // 뒤에 편집기 확도를 리스트 톤과 일치시킨다. 톤 규약은 cockpit-logic.rowConfidenceTone과 동일
   // (전액 확정=확정, 고확도 보유=고확도, 나머지=예정 — 부분 확정은 올리지 않음). loadDealDetail의
   // 동기 setDraftForm(전체 교체) 뒤에 함수형 갱신으로 얹혀 confidence/weeklyConfidence만 덮는다
   // (후속 fetch setDraftForm은 확도를 건드리지 않아 이 시드가 살아남는다). 리스트와 동일하게
   // selectedMonth 기준으로 판정한다.
-  const onSelectCockpitDeal = useCallback((row: LedgerRevenueRow) => {
-    void loadDealDetail(row)
-    const amount = rowMonthAmount(row, selectedMonth)
-    const confirmed = rowMonthConfirmed(row, selectedMonth)
-    const high = rowMonthHighConfidence(row, selectedMonth)
+  // month: 콕핏이 연 달(이번 주 확인 · 다른 달 고치기 · 보드에서 온 달). 생략하면 선택 달.
+  const onSelectCockpitDeal = useCallback((row: LedgerRevenueRow, month?: string) => {
+    const targetMonth = month ?? selectedMonth
+    void loadDealDetail(row, targetMonth)
+    const amount = rowMonthAmount(row, targetMonth)
+    const confirmed = rowMonthConfirmed(row, targetMonth)
+    const high = rowMonthHighConfidence(row, targetMonth)
     const tone: DraftConfidence =
       amount <= 0 ? "expected" : confirmed >= amount - 1 ? "confirmed" : high > 0 ? "high-confidence" : "expected"
     setDraftForm((current) => ({
@@ -2796,19 +3005,7 @@ export default function SalesLedgerWorkbench({
     }))
   }, [loadDealDetail, selectedMonth])
 
-  // M11: 모바일(lg 미만)에서 콕핏은 리스트가 위·편집기가 아래라 딜을 눌러도 화면이 그대로라 반응이
-  // 없어 보인다. 좁은 화면에서만 편집기 컨테이너로 스크롤한다(lg 이상은 2-pane라 이미 나란히 보임).
-  // onSelectCockpitDeal(배치 A)의 loadDealDetail·확도 시드는 그대로 두고 스크롤만 얹는다.
-  const cockpitEditorRef = useRef<HTMLDivElement | null>(null)
-  const handleCockpitSelectDeal = useCallback((row: LedgerRevenueRow) => {
-    onSelectCockpitDeal(row)
-    if (typeof window === "undefined") return
-    if (window.matchMedia("(min-width: 1024px)").matches) return
-    // 편집기 내용이 렌더된 다음 프레임에 스크롤한다(선택 직후 draftForm 반영 전 스크롤 방지).
-    window.requestAnimationFrame(() => {
-      cockpitEditorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-    })
-  }, [onSelectCockpitDeal])
+  // 콕핏 편집기는 이제 줄 바로 아래에 열린다(이번 주 확인 · 다른 달 고치기) — 예전 2-pane 의 모바일 스크롤 보정은 필요 없다.
 
   const onRefresh = useCallback(async () => {
     setSyncError(null)
@@ -2953,6 +3150,23 @@ export default function SalesLedgerWorkbench({
   const saveDraft = useCallback(async (kind: DraftKind): Promise<DraftSaveResult> => {
     setDraftSaving(true)
     try {
+      // 바로 저장(T-D1) — 레일 입력(새 고객 행 · 기존 행 금액)도 시트에 바로 쓴다. 지난 달 · 남의 행은 서버도 막지만 먼저 말한다.
+      if (directSave) {
+        const lockedBy = kind === "edit-row" && selectedRow ? directMonthLock(selectedRow, draftForm.month) : null
+        if (lockedBy) return { persisted: false, deduped: false, directOutcome: { ok: false, message: DIRECT_LOCK_MESSAGES[lockedBy] } }
+        const base = buildDraftInput(kind)
+        const result = await saveDirect({ ...base, metadata: { ...(base.metadata ?? {}), saveMode: DIRECT_SAVE_MODE } })
+        if (!result.ok && !result.queued && selectedRow) announceDirectResult(selectedRow.id, result, false)
+        if (kind === "new-row" && (result.ok || result.queued)) {
+          setDraftForm(defaultDraftForm)
+          setSelectedRow(null)
+        }
+        return {
+          persisted: result.ok || result.queued,
+          deduped: false,
+          directOutcome: { ok: result.ok, queued: result.queued, message: result.ok ? `'${sheetTabTitle}' 시트에 저장했습니다.` : result.message },
+        }
+      }
       const dedupTarget = kind === "edit-row" && selectedRow
         ? railDedupTarget(pendingByCell, selectedRow.id, draftForm.month, draftForm.week, null)
         : null
@@ -2983,7 +3197,7 @@ export default function SalesLedgerWorkbench({
     } finally {
       setDraftSaving(false)
     }
-  }, [buildDraftInput, createDraft, defaultDraftForm, draftForm.customer, draftForm.month, draftForm.week, drafts, pendingByCell, selectedRow, updateDraft])
+  }, [announceDirectResult, buildDraftInput, createDraft, defaultDraftForm, directSave, draftForm.customer, draftForm.month, draftForm.week, drafts, pendingByCell, saveDirect, selectedRow, sheetTabTitle, updateDraft])
 
   const editDraft = useCallback((draft: LedgerDraft) => {
     setEditingDraftId(draft.id)
@@ -3250,10 +3464,75 @@ export default function SalesLedgerWorkbench({
   // SESSION_SHEET_SYNC_ROLES 와 같다)로 정한다. 고정이 없거나 예정이면 지금과 같은 화면('동기화' 버튼, 줄 없음).
   // 적용 중이면 조용한 한 줄 · 'DSH·HW 동기화'(서버가 rev 를 dsh 로 바꾼다) · 관리자만 '12/1 스냅샷 다시 읽기'.
   const revSheetLocked = isSheetLockActive(sheetWrite)
+  // 고정이 없으면 그 줄에 '시트 기준 HH:mm'(마지막으로 시트를 읽은 시각 — GET 의 동기화 시각과 신선도 응답 중 새것, P0-4).
   const lockView = ledgerTopBarLockView(sheetWrite.lock, {
     canRereadSnapshot: canRunAdminOperations,
     lastRevReadLabel: sheetWrite.lastRevSyncStartedAt ? formatDateTime(sheetWrite.lastRevSyncStartedAt) : null,
+    tabTitle: sheetTabTitle,
+    sheetReadLabel: sheetReadAtLabel(sheetReadAt),
   })
+  // 바로 저장(T-D1) 칸 문맥 — 칸이 행마다 props 를 더 받지 않고 저장 상태 · 시트에서 열기 주소를 읽는다.
+  const directCellStatusByRow = useMemo(() => directStatusByRow(cellLookupRows, directCells), [cellLookupRows, directCells])
+  const directView = useMemo<LedgerDirectView>(
+    () => ({ sheetHrefOf: sheetHrefForRow, statusByRow: directCellStatusByRow }),
+    [sheetHrefForRow, directCellStatusByRow],
+  )
+  // 우측 레일 — 선택 행의 시트 속성 칸(Remark · Importance · Location · Scale · Branch · Type · Product · First Payment)을 바로 저장으로.
+  // 미러가 싣는 값만 채운다(Remark · Scale · Branch 는 미러에 없어 비어 보인다 — 바뀐 칸만 보낸다).
+  const selectedRowAttributes = useMemo<DirectAttributes>(
+    () => (selectedRow
+      ? {
+          importance: selectedRow.importance ?? "",
+          location: selectedRow.region ?? "",
+          type: selectedRow.dealType ?? "",
+          product: selectedRow.productVersion ?? "",
+          firstPayment: selectedRow.firstPayment ?? "",
+        }
+      : {}),
+    [selectedRow],
+  )
+  const saveSelectedRowAttributes = useCallback(async (attributes: DirectAttributes): Promise<{ ok: boolean; message: string }> => {
+    const row = selectedRow
+    if (!row) return { ok: false, message: "행을 먼저 고르세요" }
+    const month = selectedMonth
+    const monthAmount = rowMonthAmount(row, month)
+    const capturedAt = new Date().toISOString()
+    // 서버가 고객 이름이 아니라 Row ID(raw.rowId)로 행을 정확히 찾게 baseline 을 싣는다(같은 이름 행 · 이름 변경에도 안전).
+    const sheetBaseline = attributeEditBaseline(sheetRowById.get(row.sourceDealId ?? row.id), row, month, capturedAt)
+    const input: LedgerDraftInput = {
+      kind: "edit-row",
+      sourceDealId: row.sourceDealId ?? row.id,
+      sourceSheetRow: row.sheetRow ?? null,
+      sourceSnapshot: {
+        capturedAt,
+        origin: "rail-attributes",
+        selectedMonth: month,
+        row: cellDraftSnapshotRow(row, monthAmount),
+        // 고치기 전 값(화면이 본 미러 값) — 서버가 시트를 다시 읽어 비교할 기준.
+        attributesBefore: selectedRowAttributes,
+        ...(sheetBaseline ? { sheetBaseline } : {}),
+      },
+      customer: row.customer.trim(),
+      manager: (row.manager ?? "").trim(),
+      team: (row.team ?? defaultBranchDraftTeam(team)).trim(),
+      month,
+      amount: monthAmount,
+      note: attributes.remark ?? "",
+      metadata: {
+        source: "sales-ledger-workbench",
+        origin: "rail-attributes",
+        operation: "attribute-edit",
+        attributes,
+        sourceDealId: row.sourceDealId ?? row.id,
+        saveMode: DIRECT_SAVE_MODE,
+      },
+    }
+    const result = await saveDirect(input)
+    if (!result.ok && !result.queued) announceDirectResult(row.id, result, false)
+    return result.ok
+      ? { ok: true, message: `'${sheetTabTitle}' 시트에 저장했습니다.` }
+      : { ok: false, message: result.queued ? "시트 쓰기가 꺼져 있어 속성은 시트에서 직접 고쳐 주세요." : result.message }
+  }, [announceDirectResult, saveDirect, selectedMonth, selectedRow, selectedRowAttributes, sheetRowById, sheetTabTitle, team])
   // 시트 쓰기에서 막힌 체크완료(시트 잠김 · 권한, F-07) — 행마다 다시 누를 일이 아니라 화면 한 줄로 한 번만 말한다.
   // 시트 쓰기 꺼짐 · 시트 고정 중이면 null(다시 반영하면 장부에만 기록된다).
   const sheetProblem = sheetWritePageProblem(sheetWrites, drafts, sheetWrite)
@@ -3401,6 +3680,243 @@ export default function SalesLedgerWorkbench({
     (draft: LedgerDraft) => (scopedManager ? branchManagerMatches(draft.manager, scopedManager) : team === "ALL" || draft.team === team),
     [scopedManager, team],
   )
+
+  // ── 콕핏 · 보드(2026-12-04, Cockpit1 · Cockpit2 시안) ──────────────────────────────────────────────────
+  // "무조건 매출시트가 우선": 콕핏의 확정 · 다음 주로 · 금액 고치기는 기존 칸 저장(onCommitCell)과 편집기 저장(saveDraft)으로만
+  // 체크 큐 초안을 만든다 — 시트 값 · 장부 항목 병합 규칙(buildLedgerOverlay)은 건드리지 않는다. 보드는 보기 전용이다.
+  // 그 칸(행 · 달 · 주차)에 걸린 대기 초안의 그 주차 값 — 응답 전 저장까지 본다(displayPendingByCell).
+  const cockpitPendingCell = useCallback(
+    (rowId: string, month: string, week: number) => {
+      const row = rowById.get(rowId)
+      return pendingWeekCell(lookupMatrixPending(displayPendingByCell, { rowId, month, week }, row ? rowCommitKind(row) : undefined), week)
+    },
+    [displayPendingByCell, rowById],
+  )
+  // 칸을 고칠 수 없는 까닭 — 매트릭스 칸 잠금(matrixCellLockKind)과 같은 판정이다.
+  const cockpitLockReason = useCallback(
+    (row: LedgerRevenueRow, month: string): string | null => {
+      const kind = matrixCellLockKind(row, month, editRowOverrideMonths.get(row.id))
+      if (kind === "corrected") return "장부 정정이 이 달을 대체했다 — 체크 큐에서 고친다"
+      if (kind === "refund") return "환불 — 시트 값이라 장부에서 고치지 않는다"
+      if (kind === "ledger") return "장부에서 넣은 행 — 체크 큐에서 고친다"
+      if (kind === "confirmed") return "확정으로 잠긴 달 — 시트에서 고친다"
+      return null
+    },
+    [editRowOverrideMonths],
+  )
+  const cockpitWeekTodo = useMemo(
+    () =>
+      lens === "cockpit" || lens === "board"
+        ? buildCockpitWeekTodo({ rows: filteredRows, today: businessToday, pendingCell: cockpitPendingCell, lockReason: cockpitLockReason })
+        : { month: businessMonth, week: 0, items: [] as CockpitWeekItem[] },
+    [lens, filteredRows, businessToday, businessMonth, cockpitPendingCell, cockpitLockReason],
+  )
+  // 보드 카드 메모 · 위 띠 "지난 주에서 넘어옴" — 콕핏 이번 주 확인과 같은 목록에서 아직 처리 안 된 넘어온 것.
+  const boardCarriedKeys = useMemo(
+    () => new Set(cockpitWeekTodo.items.filter((item) => item.carried && !item.queued).map((item) => item.key)),
+    [cockpitWeekTodo.items],
+  )
+  // 알림 탭 — 주차 확정 필요(끝난 주차의 확정 안 된 금액, 이번 달 · 지난달)는 콕핏 · 보드와 같은 범위 행(filteredRows)과 같은
+  // 보드 모델에서 고른다. CRM과 다름은 시트 대조 결과를 장부 행(전체 rows)에 이름 키로 맞춘 뒤 담당 범위 · 검색으로 거른다.
+  const weekConfirmAlerts = useMemo<WeekConfirmAlert[]>(
+    () => (alertsTabShown ? buildWeekConfirmAlerts({ rows: filteredRows, today: businessToday, pendingCell: cockpitPendingCell }) : []),
+    [alertsTabShown, filteredRows, businessToday, cockpitPendingCell],
+  )
+  const crmDiffAlerts = useMemo<CrmDiffAlert[]>(() => {
+    const diffs = alertsFetched.data?.crm.diffs
+    if (!alertsTabShown || !diffs) return []
+    return scopeCrmDiffAlerts(matchCrmDiffsToRows(diffs, rows), managerFilter, deferredQuery)
+  }, [alertsTabShown, alertsFetched.data, rows, managerFilter, deferredQuery])
+  const alertsBadge = alertsOpenCount(weekConfirmAlerts, crmDiffAlerts)
+  const alertManagerSummary = useMemo(() => alertManagerCounts(weekConfirmAlerts, crmDiffAlerts), [weekConfirmAlerts, crmDiffAlerts])
+  // 내 기록 범위 — 장부 결재 바 · 체크 큐 일괄과 같은 판정(draftInLedgerScope: 담당 1명이면 그 사람, 아니면 팀). 작성자(created_by)가
+  // 아니라 담당 범위로 고른다: 화면이 아는 것은 로그인 계정의 담당자 이름뿐이고 작성자 표기는 서버 계정 이름이라 맞출 수 없다.
+  const cockpitInScope = useCallback(
+    (item: { manager: string; team: string }) => (scopedManager ? branchManagerMatches(item.manager, scopedManager) : team === "ALL" || item.team === team),
+    [scopedManager, team],
+  )
+  const cockpitLogItems = useMemo(
+    () => (lens === "cockpit" ? buildCockpitLog({ drafts, entries: ledgerEntries, reversedDraftIds, inScope: cockpitInScope }) : []),
+    [lens, drafts, ledgerEntries, reversedDraftIds, cockpitInScope],
+  )
+  // 보드 카드 팝오버의 그 딜 · 그 달 흐름 — 이 화면이 가진 초안 · 장부 항목에서만(새 조회 없음).
+  const dealMonthHistory = useCallback(
+    (row: LedgerRevenueRow, month: string) => buildDealMonthHistory({ row, month, drafts, entries: ledgerEntries, reversedDraftIds }),
+    [drafts, ledgerEntries, reversedDraftIds],
+  )
+  // 처리 전 칸 모습(되돌리기용). hadPending: 그 (행, 달)에 이미 대기 초안이 있었다 — 이번 저장은 그 초안에 합쳐진다.
+  const cockpitTouched = useCallback(
+    (rowId: string, cells: Array<{ month: string; week: number; confidence?: DraftConfidence }>): CockpitTouchedCell[] => {
+      const row = rowById.get(rowId)
+      const kind = row ? rowCommitKind(row) : undefined
+      return cells.map(({ month, week, confidence }) => ({
+        month,
+        week,
+        prevAmount: matrixCellValue({ rowId, month, week }),
+        prevConfidence: confidence ?? matrixCellConfidence({ rowId, month, week }),
+        // 바로 저장(T-D1)이면 취소할 초안이 없다 — 되돌리기는 늘 처리 전 값을 시트에 다시 쓴다(recommit).
+        hadPending: directSave || lookupMatrixPending(displayPendingByCell, { rowId, month }, kind) != null,
+      }))
+    },
+    [directSave, displayPendingByCell, matrixCellConfidence, matrixCellValue, rowById],
+  )
+  // 칸 저장 여러 번 — 같은 틱에 모두 부른다. 같은 (행, 달)은 onCommitCell 이 응답 전 저장에 이어 붙여(F-05) 초안 한 건이 된다.
+  // 로컬 임시 저장("local")도 저장으로 센다(그 까닭은 onCommitCell 토스트가 말한다).
+  // 바로 저장(T-D1)은 이어 붙이지 않고 요청마다 시트에 쓴다 — 서버가 그 달 주차 칸 전체를 baseline 과 비교하므로 같은 (행, 달)의
+  // 두 요청은 뒤의 것이 conflict 다(같은 달 [다음 주로] · 되돌리기). 그래서 달마다 묶어, 앞 칸들은 병합 기준(cellInFlightRef)에만
+  // 올리고 마지막 칸 저장 한 건이 그 달 주차 칸을 한 번에 쓴다(옮기기 = 받는 칸 쓰기 + 보낸 칸 비우기).
+  const commitCockpitCells = useCallback(
+    async (rowId: string, commits: CockpitCellCommit[]) => {
+      const send = (commit: CockpitCellCommit) =>
+        onCommitCell(rowId, commit.month, commit.amount, commit.confidence, commit.week, { confidenceTouched: commit.confidenceTouched })
+      const sendMonthGroup = async (group: CockpitCellCommit[]) => {
+        const cleanups: Array<() => void> = []
+        try {
+          for (const commit of group.slice(0, -1)) {
+            const built = buildCellDraftInput(rowId, commit.month, commit.amount, commit.confidence, commit.week, commit.confidenceTouched)
+            if (!built) return false
+            const staged: CellInFlightEntry = { pending: pendingFromDraftInput(built.input, "in-flight"), promise: Promise.resolve(null) }
+            cellInFlightRef.current.set(built.monthKey, staged)
+            cleanups.push(() => {
+              if (cellInFlightRef.current.get(built.monthKey) === staged) cellInFlightRef.current.delete(built.monthKey)
+            })
+          }
+          return await send(group[group.length - 1])
+        } finally {
+          for (const cleanup of cleanups) cleanup()
+        }
+      }
+      const results = await Promise.all(directSave ? groupCockpitCommitsByMonth(commits).map(sendMonthGroup) : commits.map(send))
+      return results.every((result) => result !== false)
+    },
+    [buildCellDraftInput, directSave, onCommitCell],
+  )
+  // [들어옴 · 확정] — 지금 칸 값 그대로, 확도만 확정(기존 칸 저장 경로 · 대기 초안과 병합).
+  // 바로 저장(T-D1)이면 앱은 확정(빨강)을 쓰지 않는다 — 콕핏은 이 버튼 대신 시트 링크를 보인다. 만일 불려도 시트에 보내지 않는다.
+  const cockpitConfirm = useCallback(
+    async (item: CockpitWeekItem): Promise<CockpitActionRecord | null> => {
+      if (directSave) {
+        pushMatrixToast({ kind: "error", text: SHEET_WRITE_MESSAGES.confirm_in_sheet })
+        return null
+      }
+      const amount = matrixCellValue({ rowId: item.rowId, month: item.month, week: item.week })
+      if (!(amount > 0)) return null
+      const touched = cockpitTouched(item.rowId, [{ month: item.month, week: item.week, confidence: item.pending?.confidence ?? item.confidence }])
+      const ok = await commitCockpitCells(item.rowId, [planConfirmCommit(item, amount)])
+      if (!ok) return null
+      return { id: `confirm-${item.key}-${Date.now()}`, kind: "confirm", item, label: "확정", touched, undoable: true, sheetRow: item.sheetRow }
+    },
+    [cockpitTouched, commitCockpitCells, directSave, matrixCellValue, pushMatrixToast],
+  )
+  // [다음 주로] — 오늘 기준 다음 주차로 옮긴다(planDeferCommits). 받는 칸이 잠겼으면(정정 · 환불 · 장부 행 · 값 있는 확정 칸) 옮기지 않는다.
+  const cockpitDefer = useCallback(
+    async (item: CockpitWeekItem): Promise<CockpitActionRecord | null> => {
+      const row = rowById.get(item.rowId)
+      if (!row) return null
+      const target = cockpitDeferTarget(businessToday)
+      const amount = matrixCellValue({ rowId: item.rowId, month: item.month, week: item.week })
+      const targetCoord = { rowId: item.rowId, month: target.month, week: target.week }
+      const targetExisting = matrixCellValue(targetCoord)
+      const targetLock = matrixCellLockKind(row, target.month, editRowOverrideMonths.get(row.id))
+      if (targetLock && !(targetLock === "confirmed" && targetExisting <= 0)) {
+        pushMatrixToast({ kind: "error", text: `${cockpitWeekLabel(target.month, target.week)} 칸이 잠겨 있어 옮길 수 없습니다 — [금액 고치기]로 처리하세요.` })
+        return null
+      }
+      const movedConfidence = item.pending?.confidence ?? item.confidence
+      const targetConfidence = targetExisting > 0 ? matrixCellConfidence(targetCoord) : null
+      const plan = planDeferCommits({ month: item.month, week: item.week, amount, confidence: movedConfidence, target, targetExisting, targetConfidence })
+      if (plan.commits.length === 0) return null
+      const touched = cockpitTouched(item.rowId, [
+        { month: target.month, week: target.week, confidence: targetConfidence ?? movedConfidence },
+        { month: item.month, week: item.week, confidence: movedConfidence },
+      ])
+      const ok = await commitCockpitCells(item.rowId, plan.commits)
+      if (!ok) {
+        pushMatrixToast({ kind: "error", text: directSave ? "다음 주로 옮기기가 다 저장되지 않았습니다 — 시트에서 그 행을 확인하세요." : "다음 주로 옮기기가 다 저장되지 않았습니다 — 체크 큐에서 그 딜 초안을 확인하세요." })
+        return null
+      }
+      return {
+        id: `defer-${item.key}-${Date.now()}`,
+        kind: "defer",
+        item,
+        label: `${cockpitWeekLabel(target.month, target.week)}로 옮김${plan.crossMonth ? " · 초안 2건" : ""}`,
+        touched,
+        undoable: true,
+        sheetRow: item.sheetRow,
+      }
+    },
+    [businessToday, cockpitTouched, commitCockpitCells, directSave, editRowOverrideMonths, matrixCellConfidence, matrixCellValue, pushMatrixToast, rowById],
+  )
+  // 되돌리기 — 새로 만든 초안은 취소(기존 칸 '실행 취소'와 같은 cancelDraft 경로), 있던 초안에 합쳐졌으면 처리 전 값을 다시 쓴다.
+  const cockpitUndo = useCallback(
+    async (record: CockpitActionRecord): Promise<boolean> => {
+      const rowId = record.item.rowId
+      const row = rowById.get(rowId)
+      const kind = row ? rowCommitKind(row) : undefined
+      const plan = planCockpitUndo(record.touched)
+      const cancels = plan.cancelMonths.map((month) => {
+        const pending = lookupMatrixPending(pendingByCell, { rowId, month }, kind)
+        return pending ? cancelDraftRef.current(pending.id) : Promise.resolve(false)
+      })
+      const [cancelResults, recommitOk] = await Promise.all([
+        Promise.all(cancels),
+        plan.recommits.length > 0 ? commitCockpitCells(rowId, plan.recommits) : Promise.resolve(true),
+      ])
+      const ok = cancelResults.every(Boolean) && recommitOk
+      pushMatrixToast(
+        ok
+          ? { kind: "info", text: "되돌렸습니다 — 그 칸은 처리 전 값으로 돌아갑니다." }
+          : { kind: "error", text: directSave ? "되돌리기가 다 저장되지 않았습니다 — 시트에서 그 칸을 확인하세요." : "되돌리기가 다 반영되지 않았습니다 — 체크 큐에서 그 초안 상태를 확인하세요." },
+      )
+      return ok
+    },
+    [commitCockpitCells, directSave, pendingByCell, pushMatrixToast, rowById],
+  )
+  // 편집기 저장 결과를 콕핏에 알린다(처리 기록 · 확인 링크) — 저장 자체는 saveDraft · saveEditedDraft 그대로.
+  const [cockpitLastSave, setCockpitLastSave] = useState<CockpitLastSave | null>(null)
+  const cockpitSaveDraft = useCallback(
+    async (kind: DraftKind): Promise<DraftSaveResult> => {
+      const rowId = kind === "edit-row" ? selectedRow?.id ?? null : null
+      const sheetRow = kind === "edit-row" ? selectedRow?.sheetRow ?? null : null
+      const month = draftForm.month
+      const result = await saveDraft(kind)
+      setCockpitLastSave({ nonce: Date.now(), rowId, month, sheetRow, persisted: result.persisted, deduped: Boolean(result.deduped) })
+      return result
+    },
+    [draftForm.month, saveDraft, selectedRow],
+  )
+  const cockpitSaveEditedDraft = useCallback(async (): Promise<DraftSaveResult> => {
+    const rowId = selectedRow?.id ?? null
+    const sheetRow = editingDraft?.sourceSheetRow ?? selectedRow?.sheetRow ?? null
+    const month = draftForm.month
+    const result = await saveEditedDraft()
+    // 이미 있던 초안을 고친 것이라 되돌리기 대상이 아니다(deduped: true).
+    setCockpitLastSave({ nonce: Date.now(), rowId, month, sheetRow, persisted: result.persisted, deduped: true })
+    return result
+  }, [draftForm.month, editingDraft, saveEditedDraft, selectedRow])
+  // 보드 "콕핏에서 처리 →" — 콕핏으로 가서 그 딜 · 그 달 편집기를 연다. 범위는 바꾸지 않는다(selectLens("cockpit")은 내 담당으로
+  // 되돌린다) — 보드에서 고른 다른 담당자 딜도 콕핏 목록에 그대로 남는다. 포커스 상태(cockpitFocus)는 렌즈 상태 옆에 있다.
+  const openCockpitForDeal = useCallback(
+    (row: LedgerRevenueRow, month: string) => {
+      setLens("cockpit")
+      setEditingDraftId(null)
+      onSelectCockpitDeal(row, month)
+      setCockpitFocus({ nonce: Date.now(), rowId: row.id, month })
+      if (typeof window === "undefined") return
+      window.requestAnimationFrame(() => {
+        lensPanelRef.current?.scrollIntoView({
+          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+          block: "start",
+        })
+      })
+    },
+    [onSelectCockpitDeal],
+  )
+  const boardScopeLabel = scopedManager
+    ? scopedManager === defaultManager
+      ? "내"
+      : branchManagerLabel(scopedManager)
+    : branchTeamLabel(team)
   // 기관별·매니저별 표와, 건별 시트의 접힌 요약(요약 띠·칩)이 같은 값을 쓴다.
   const ledgerSimpleProps = {
     notices: ledgerNotices,
@@ -3417,6 +3933,7 @@ export default function SalesLedgerWorkbench({
     applyBusy,
     sheetWriteMode: sheetWrite.mode,
     sheetWriteHealthMessage: sheetWrite.healthMessage,
+    sheetTabTitle,
     onCheckDrafts: checkDrafts,
     onApplyDrafts: applyDrafts,
     onShowQueue: () => selectRailView("queue"),
@@ -3430,6 +3947,7 @@ export default function SalesLedgerWorkbench({
   }
 
   return (
+    <LedgerDirectContext.Provider value={directView}>
     <div
       data-ledger-sheet={sheetActive ? "" : undefined}
       className={sheetActive ? "flex min-h-0 flex-1 flex-col bg-[#FAFAF8] text-[#111110]" : "min-h-screen bg-[#FAFAF8] pb-24 text-[#111110]"}
@@ -3437,7 +3955,7 @@ export default function SalesLedgerWorkbench({
       {/* 머리 두 줄(2026-11-23) — 표 위는 이 두 줄이 전부다. 예전 머리줄(브레드크럼·제목·설명)·범위 줄·상태 줄·
           렌즈 탭 줄·요약 띠·묶기·칩·범례는 지우지 않고 "요약·필터 펼치기" 뒤로 접었다. */}
       <LedgerTopBar
-        tabs={lensTabs}
+        tabs={lensTabs.map((tab) => (tab.id === "alerts" ? { ...tab, badge: sheetRowsPending ? null : alertsBadge } : tab))}
         activeTab={lensTabOf(lens)}
         onSelectTab={selectLensTab}
         month={{
@@ -3472,7 +3990,8 @@ export default function SalesLedgerWorkbench({
         sheetLock={lockView.sheetLock}
         snapshotReread={lockView.snapshotReread ? { ...lockView.snapshotReread, onClick: () => void onSnapshotReread(), busy: rereading } : null}
         hw={hwChip}
-        onNewEntry={lens !== "cockpit" ? () => selectRailView("input") : null}
+        // 보드는 보기 전용 — 새 입력 버튼을 두지 않는다(고치는 일은 콕핏 · 장부에서).
+        onNewEntry={lens !== "cockpit" && lens !== "board" && lens !== "alerts" ? () => selectRailView("input") : null}
         scope={{
           mine: Boolean(defaultManager) && scopedManager === defaultManager,
           all: managerFilter.size === 0,
@@ -3613,7 +4132,7 @@ export default function SalesLedgerWorkbench({
       {/* Desktop: table and sticky detail/input pane share a grid. Smaller screens keep
           the existing floating panel; cockpit has its own editor, except when the queue opens. */}
       <main
-        className={`grid grid-cols-1 gap-x-6${sheetActive ? " min-h-0 flex-1 grid-rows-[minmax(0,1fr)]" : " items-start px-4 pt-5 sm:px-6 lg:px-9"}${!sidePanelCollapsed && (lens !== "cockpit" || railView === "queue") ? " xl:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
+        className={`grid grid-cols-1 gap-x-6${sheetActive ? " min-h-0 flex-1 grid-rows-[minmax(0,1fr)]" : " items-start px-4 pt-5 sm:px-6 lg:px-9"}${!sidePanelCollapsed && lens !== "board" && lens !== "alerts" && (lens !== "cockpit" || railView === "queue") ? " xl:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
       >
         <div className={sheetActive ? "flex min-h-0 min-w-0 flex-col" : "min-w-0 space-y-5"}>
         <aside className={lens === "ledger" ? "hidden" : "flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"}>
@@ -3771,36 +4290,7 @@ export default function SalesLedgerWorkbench({
                 ))}
               </div>
             </div>
-          ) : lens === "cockpit" ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[rgba(0,0,0,0.08)] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.02)]" aria-label="선택 월 매출 확도 요약">
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                <span className="text-[12.5px] font-bold text-[#111110]">
-                  {formatMonthLabel(selectedMonth)} 현황
-                  {managerFilter.size > 0 && (
-                    <span className="ml-1.5 font-semibold text-[#084734]">
-                      ({Array.from(managerFilter).map(branchManagerLabel).join(", ")})
-                    </span>
-                  )}
-                </span>
-                <span className="h-3.5 w-px bg-[rgba(0,0,0,0.08)]" aria-hidden />
-                <div className="flex items-center gap-1.5 text-[12px]">
-                  <span className={`font-semibold ${CONFIDENCE_TOKENS.confirmed.textClass}`}>확정</span>
-                  <span className="font-bold tabular-nums text-[#111110]">{sheetRowsPending ? "–" : formatMoney(revMonthConfirmed)}</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-[12px]">
-                  <span className="font-semibold text-[#2563EB]">고확도</span>
-                  <span className="font-bold tabular-nums text-[#111110]">{sheetRowsPending ? "–" : formatMoney(revMonthHighConfidence)}</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-[12px]">
-                  <span className="font-semibold text-[#A8741A]">예정</span>
-                  <span className="font-bold tabular-nums text-[#111110]">{sheetRowsPending ? "–" : formatMoney(revMonthPlanned)}</span>
-                </div>
-              </div>
-              <div className="text-[12px] text-[#615D59]">
-                딜 <span className="font-bold tabular-nums text-[#111110]">{filteredRows.length.toLocaleString("ko-KR")}건</span> · 월 합계 <span className="font-bold tabular-nums text-[#111110]">{sheetRowsPending ? "–" : formatMoney(revMonthTotal)}</span>
-              </div>
-            </div>
-          ) : (
+          ) : lens === "cockpit" || lens === "board" || lens === "alerts" ? null : (
           <div className={`grid gap-3 ${showLedgerInputTiles ? "sm:grid-cols-2 xl:grid-cols-5" : "sm:grid-cols-3"}`}>
             <MetricTile
               label="목표"
@@ -3878,6 +4368,7 @@ export default function SalesLedgerWorkbench({
                   </div>
                 ) : null}
                 <LedgerSheet
+                  tabTitle={sheetTabTitle}
                   columns={sheetColumns}
                   views={sheetViews}
                   allViews={sheetAllViews}
@@ -4760,84 +5251,132 @@ export default function SalesLedgerWorkbench({
               </section>
             )}
 
-            {/* 주차 Forecast 보드(Board-1b 이식) — REV와 같은 filteredRows 모집단(검색·담당자·지역·
-                상품 필터 반영)을 주차 칸반으로 재배열. 카드 클릭은 기존 빠른 작업 레일(행 상세)로
-                연결된다 — 보드 전용 편집 경로를 만들지 않는다. */}
+            {/* 보드(2026-12-04, Cockpit2 시안) — 보기 전용 진행 상황. REV와 같은 filteredRows 모집단(검색·담당자·지역·
+                상품 필터 반영)을 주차 칸으로 재배열한다. 카드를 누르면 읽기 전용 흐름 팝오버만 열린다 — 편집기 · 입력 레일 ·
+                초안 만들기 경로는 없다("보드는 수정 안 됨"). 고치는 일은 "콕핏에서 처리 →"로 콕핏에 넘긴다. */}
             {lens === "board" && (
               <ForecastBoard
                 rows={filteredRows}
                 selectedMonth={selectedMonth}
-                monthOptions={monthOptions}
-                onSelectMonth={setSelectedMonth}
-                onOpenRow={(row) => void loadDealDetail(row)}
-                selectedRowId={selectedRow?.id ?? null}
-                monthlyGoals={monthOptions.map((option) => ({
-                  month: option.value,
-                  goal: revGoalComparable ? monthlySeriesRows.find((row) => row.month === option.value)?.goal ?? null : null,
-                }))}
-                todayMonth={businessMonth}
                 today={businessToday}
+                goal={revComparableGoal}
+                scopeLabel={boardScopeLabel}
                 goalNote={revGoalComparable
                   ? "승인 DSH 목표 · 시트+적용 장부 기준. 미적용 초안은 제외합니다."
                   : "검색·담당자 등 필터 중에는 팀 목표와 모집단이 달라 목표 비교를 생략합니다."}
-                chartLoading={pipeline.loading || summary.loading}
-                chartError={pipeline.error}
+                showOwners={managerFilter.size !== 1}
+                queueCount={openDrafts.filter(draftInLedgerScope).length}
+                carriedKeys={boardCarriedKeys}
+                history={dealMonthHistory}
+                revSheetBaseUrl={revSheetBaseUrl}
+                onOpenCockpit={openCockpitForDeal}
+                selectedRowId={selectedRow?.id ?? null}
+                loading={sheetRowsPending}
               />
             )}
 
-            {/* 콕핏 입력(Cockpit-1c 이식) — 화면을 꽉 채우는 인라인 2-pane. 좌: 내 딜 마스터 리스트,
-                우: 편집기(기존 InputRailSection을 그대로 인라인 배치 — 로직/저장 계약 재사용). 딜 선택은
-                REV·보드와 동일한 loadDealDetail로 draftForm을 채운다(새 편집 경로 없음). 콕핏에서는 우측
-                플로팅 레일·FAB를 렌더하지 않는다(아래 조건에서 lens !== "cockpit"). */}
+            {/* 콕핏(2026-12-04, Cockpit1 시안) — 이번 주 확인 · 다른 달 고치기 · 내 기록 + 오른쪽 요약. 확정 · 다음 주로는 기존 칸
+                저장(onCommitCell → 체크 큐 초안), 금액 고치기 · 새 딜은 기존 콕핏 편집기(CockpitEditor → saveDraft)를 그대로 쓴다 —
+                편집기는 줄 바로 아래에 열린다. 콕핏에서는 우측 플로팅 레일·FAB를 렌더하지 않는다(체크 큐만 예외). */}
             {lens === "cockpit" && (
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-[380px_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)] lg:items-start">
-                <CockpitDealList
-                  rows={filteredRows}
-                  selectedMonth={selectedMonth}
-                  monthOptions={monthOptions}
-                  onSelectMonth={setSelectedMonth}
-                  openDraftCount={openDrafts.length}
-                  onOpenQueue={() => selectRailView("queue")}
-                  selectedRowId={selectedRow?.id ?? null}
-                  onSelectDeal={handleCockpitSelectDeal}
-                  onNewDeal={() => {
-                    setEditingDraftId(null)
-                    setSelectedRow(null)
-                    setDraftForm(defaultDraftForm)
-                  }}
-                />
-                <div ref={cockpitEditorRef} className="min-w-0 scroll-mt-4">
-                <CockpitEditor
-                  editingDraft={editingDraft}
-                  dealContext={
-                    selectedRow
-                      ? {
-                          status: selectedRow.status,
-                          dealType: selectedRow.dealType,
-                          region: selectedRow.region,
-                          productVersion: selectedRow.productVersion,
-                          firstPayment: selectedRow.firstPayment,
-                          contractTarget: selectedRow.contractTarget,
-                        }
-                      : null
-                  }
-                  draftForm={draftForm}
-                  setDraftForm={setDraftForm}
-                  monthOptions={monthOptions}
-                  managerOptions={managerOptions}
-                  draftFormInvalid={draftFormInvalid}
-                  draftSaving={draftSaving}
-                  canCreateEditDraft={canCreateEditDraft}
-                  targetCellLocked={targetCellLocked}
-                  lockedWeeks={weeklyLockMask}
-                  currentMonthAmount={selectedRowMonthTotal}
-                  saveEditedDraft={saveEditedDraft}
-                  cancelDraftEdit={cancelDraftEdit}
-                  saveDraft={saveDraft}
-                  onSwitchToRev={() => selectLens("rev")}
-                />
-                </div>
-              </div>
+              <CockpitWorkspace
+                today={businessToday}
+                rows={filteredRows}
+                monthOptions={monthOptions}
+                weekTodo={cockpitWeekTodo}
+                logItems={cockpitLogItems}
+                openDraftCount={openDrafts.length}
+                revSheetBaseUrl={revSheetBaseUrl}
+                aside={{
+                  monthLabel: formatMonthLabel(selectedMonth),
+                  goal: revComparableGoal,
+                  goalNote: revGoalMutedByFilter ? "필터 중에는 목표와 모집단이 달라 목표 비교를 생략합니다." : null,
+                  confirmed: revMonthConfirmed,
+                  high: revMonthHighConfidence,
+                  expected: revMonthPlanned,
+                  total: revMonthTotal,
+                  loading: sheetRowsPending,
+                }}
+                editor={
+                  <CockpitEditor
+                    editingDraft={editingDraft}
+                    dealContext={
+                      selectedRow
+                        ? {
+                            status: selectedRow.status,
+                            dealType: selectedRow.dealType,
+                            region: selectedRow.region,
+                            productVersion: selectedRow.productVersion,
+                            firstPayment: selectedRow.firstPayment,
+                            contractTarget: selectedRow.contractTarget,
+                          }
+                        : null
+                    }
+                    draftForm={draftForm}
+                    setDraftForm={setDraftForm}
+                    monthOptions={monthOptions}
+                    managerOptions={managerOptions}
+                    draftFormInvalid={draftFormInvalid}
+                    draftSaving={draftSaving}
+                    canCreateEditDraft={canCreateEditDraft}
+                    targetCellLocked={targetCellLocked}
+                    lockedWeeks={weeklyLockMask}
+                    currentMonthAmount={selectedRowMonthTotal}
+                    saveEditedDraft={cockpitSaveEditedDraft}
+                    cancelDraftEdit={cancelDraftEdit}
+                    saveDraft={cockpitSaveDraft}
+                    onSwitchToRev={() => selectLens("rev")}
+                  />
+                }
+                lastSave={cockpitLastSave}
+                focus={cockpitFocus}
+                onOpenEditor={(row, month) => {
+                  setEditingDraftId(null)
+                  onSelectCockpitDeal(row, month)
+                }}
+                onNewDeal={() => {
+                  setEditingDraftId(null)
+                  setSelectedRow(null)
+                  setDraftForm(defaultDraftForm)
+                }}
+                onConfirm={cockpitConfirm}
+                onDefer={cockpitDefer}
+                onUndo={cockpitUndo}
+                directSave={directSave}
+                onOpenQueue={() => selectRailView("queue")}
+                onShowInLedger={(customer, month) => {
+                  setQuery(customer)
+                  setSelectedMonth(month)
+                  selectLens("ledger")
+                }}
+                onOpenBoard={() => selectLens("board")}
+                narrow={!sidePanelCollapsed && railView === "queue"}
+              />
+            )}
+            {/* 알림(2026-12-05) — 보기 전용. 고치는 일은 시트(행 딥링크)와 콕핏("콕핏에서 처리 →" — 보드와 같은 openCockpitForDeal)이다. */}
+            {lens === "alerts" && (
+              <AlertsPanel
+                rowsLoading={sheetRowsPending}
+                weekItems={weekConfirmAlerts}
+                crm={{
+                  items: crmDiffAlerts,
+                  monthTotals: alertsFetched.data?.crm.monthTotals ?? [],
+                  baseAt: alertsFetched.data?.crm.baseAt ?? null,
+                  loading: alertsFetched.loading && !alertsFetched.data,
+                  error: alertsFetched.data?.crm.error ?? (alertsFetched.error ? `요청 실패 — ${alertsFetched.error}` : null),
+                  warnings: alertsFetched.data?.crm.warnings ?? [],
+                }}
+                readAt={alertsFetched.data?.readAt ?? null}
+                managerCounts={alertManagerSummary}
+                selectedManager={scopedManager && scopedManager !== UNMAPPED_BRANCH_MEMBER ? scopedManager : null}
+                onSelectManager={(manager) => { setTeam("ALL"); setManagerFilter(new Set([manager])) }}
+                onShowAll={managerFilter.size > 0 ? () => setManagerFilter(new Set()) : null}
+                revSheetBaseUrl={revSheetBaseUrl}
+                onOpenCockpit={(rowId, month) => {
+                  const row = rowById.get(rowId)
+                  if (row) openCockpitForDeal(row, month)
+                }}
+              />
             )}
             {/* KPI 렌즈는 KR Team 파이프라인 탭으로 흡수됐다(2026-07-16 역할 재배분) — LENSES에서
                 제거됐고 ?lens=kpi는 마운트 시 /admin/branch?tab=pipeline로 리다이렉트된다. */}
@@ -4871,6 +5410,17 @@ export default function SalesLedgerWorkbench({
                   }`}
                 >
                   <span className="pt-0.5">{toast.text}</span>
+                  {toast.link && (
+                    <a
+                      href={toast.link.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex h-6 shrink-0 items-center justify-center gap-1 rounded px-2 underline underline-offset-2 opacity-80 transition hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
+                    >
+                      <ExternalLink aria-hidden className="h-3 w-3" />
+                      {toast.link.label}
+                    </a>
+                  )}
                   {action && (
                     <button
                       type="button"
@@ -4905,7 +5455,8 @@ export default function SalesLedgerWorkbench({
           </div>
         )}
 
-        {sidePanelCollapsed && lens !== "cockpit" && (
+        {/* 보드는 보기 전용이라 빠른 작업(상세 · 입력) 버튼을 두지 않는다 — 체크 큐는 콕핏 · 장부에서 연다. */}
+        {sidePanelCollapsed && lens !== "cockpit" && lens !== "board" && lens !== "alerts" && (
           <button
             type="button"
             onClick={() => setSidePanelCollapsed(false)}
@@ -4933,7 +5484,8 @@ export default function SalesLedgerWorkbench({
             예외로 이 패널을 허용한다 — 큐 진입은 헤더 버튼으로 일원화하고 FAB(위)는 계속 콕핏에서 숨긴다. */}
         {/* 큐 보기는 레일을 flex 열로 둔다 — 레일 높이 안에서 큐 패널이 줄고 큐 목록 혼자 스크롤한다(머리 · 상태 탭 ·
             일괄 띠는 고정, DraftQueue 주석). 상세 · 입력 보기는 예전처럼 레일 전체가 스크롤한다. */}
-        {!sidePanelCollapsed && (lens !== "cockpit" || railView === "queue") && (
+        {/* 보드는 보기 전용 — 상세 · 입력 · 체크 큐 레일을 모두 두지 않는다(큐의 적용 · 수정도 편집이다). */}
+        {!sidePanelCollapsed && lens !== "board" && lens !== "alerts" && (lens !== "cockpit" || railView === "queue") && (
         <aside className={`${railView === "queue" ? "flex flex-col " : ""}fixed inset-x-3 bottom-3 top-auto z-50 max-h-[86dvh] overflow-y-auto rounded-xl border border-[rgba(0,0,0,0.08)] bg-[#FAFAF8] p-2 shadow-[0_24px_70px_rgba(17,17,16,0.22)] sm:inset-x-auto sm:bottom-4 sm:right-4 sm:top-4 sm:w-[min(440px,calc(100vw-2rem))] sm:max-h-[calc(100dvh-2rem)] xl:sticky xl:inset-auto xl:z-10 xl:col-start-2 xl:row-start-1 xl:w-full ${sheetActive ? "xl:top-0 xl:max-h-full xl:self-stretch" : "xl:top-6 xl:max-h-[calc(100dvh-3rem)]"} xl:rounded-none xl:border-0 xl:border-l xl:bg-white xl:p-2.5 xl:shadow-none`} aria-label="선택 매출 작업면">
           <>
           <div className="rounded-lg border border-[rgba(0,0,0,0.08)] bg-white p-1.5">
@@ -5149,9 +5701,30 @@ export default function SalesLedgerWorkbench({
                   {/* 계보(1열 다이어트로 매트릭스 ⓘ 배지에서 이동) — 시트 N행·원천 라벨을 뮤트 라인으로.
                       sheetRow 없는 행(장부 신규 등)은 생략한다. */}
                   {selectedRow.sheetRow != null && (
-                    <p className="mt-1 text-[10px] font-semibold text-[#A39E98]">
-                      {`시트 '2. REV' ${selectedRow.sheetRow}행 · 원천 ${revRowSourceLabel}`}
+                    <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[10px] font-semibold text-[#A39E98]">
+                      <span>{`시트 '${sheetTabTitle}' ${selectedRow.sheetRow}행 · 원천 ${revRowSourceLabel}`}</span>
+                      {sheetHrefForRow(selectedRow.id) ? (
+                        <a
+                          href={sheetHrefForRow(selectedRow.id) ?? undefined}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-0.5 text-[#084734] underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#084734]"
+                        >
+                          <ExternalLink aria-hidden className="h-3 w-3" />
+                          {DIRECT_OPEN_IN_SHEET_LABEL}
+                        </a>
+                      ) : null}
                     </p>
+                  )}
+                  {/* 바로 저장(T-D1) — 시트 행의 속성 칸을 여기서 고친다(펼치기 전에는 한 줄). */}
+                  {directSave && selectedRow.ledgerOrigin === "sheet" && selectedRow.sheetRow != null && (
+                    <DirectAttributeEditor
+                      key={selectedRow.id}
+                      initial={selectedRowAttributes}
+                      lockedReason={directMonthLock(selectedRow, businessMonth) === "other-manager" ? DIRECT_LOCK_MESSAGES["other-manager"] : null}
+                      sheetHref={sheetHrefForRow(selectedRow.id)}
+                      onSave={saveSelectedRowAttributes}
+                    />
                   )}
                   {selectedRow.ledgerOrigin === "draft" && (
                     <div className="mt-3 rounded-lg border border-[#ECD29C] bg-[#FBF1E0] p-3 text-[11.5px] leading-relaxed text-[#7A520F]">
@@ -5381,6 +5954,7 @@ export default function SalesLedgerWorkbench({
               recordErrors={recordErrors}
               sheetWrites={sheetWrites}
               sheetWriteMode={sheetWrite.mode}
+              tabTitle={sheetTabTitle}
               onReload={() => void reloadDrafts()}
               onEdit={editDraft}
               onToggle={toggleDraft}
@@ -5404,5 +5978,6 @@ export default function SalesLedgerWorkbench({
         )}
       </main>
     </div>
+    </LedgerDirectContext.Provider>
   )
 }

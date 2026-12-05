@@ -21,9 +21,9 @@
 //  - 첫 불러오기 중이면 몸통 · 합계를 감추고 '불러오는 중', 시트 행을 못 불러왔으면 표 위 한 줄(partialNotice).
 //  - 대기 초안이 걸린 달의 계는 적용되면 될 금액을 대기 표시(밑줄 · 점)로 보인다(합계 행은 적용분만).
 //  - 2월 W5 는 시트에 없다 — 머리에 필터 메뉴가 없고 칸을 고칠 수 없다. 장부 정정 행의 # 은 "342*".
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { createPortal } from "react-dom"
-import { AlertTriangle, Filter, Lock, Pencil, X } from "lucide-react"
+import { AlertTriangle, ExternalLink, Filter, Lock, Pencil, X } from "lucide-react"
 
 import { isZeroLedgerBucket } from "@/lib/branch/computations/revenue-core"
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
@@ -66,6 +66,9 @@ import {
 import { buildRevMatrixEditContext, RevMatrixWeekCells, SHEET_WEEK_W } from "./RevMatrix"
 import { dominantCellConfidence, type MatrixCellCoord, type MatrixEditorActions, type MatrixPendingDraft } from "./rev-matrix-logic"
 import { formatWeekAmount, type DraftConfidence, type LedgerRevenueRow, type RevMonthlyBucket } from "./shared"
+import { DIRECT_OPEN_IN_SHEET_LABEL } from "./direct-save"
+import { LedgerDirectContext } from "./ledger-direct-context"
+import { DEFAULT_REV_TAB_TITLE } from "./sheet-write-view"
 
 // 열 폭(px). 주차 칸 폭은 칸 컴포넌트와 같은 값(SHEET_WEEK_W)이어야 한다. 비고만 남는 폭을 가져간다.
 // `#` 30 → 40(시트 행 번호 네 자리), 월 계 72 → 80, 지난달·이후 묶음 80 · FY 88(원 단위 8~10자리 — 필터 기획 C-2 가).
@@ -146,6 +149,7 @@ const SheetRow = memo(function SheetRow({
   pendingByCell,
   savingCells = null,
   showRowNumber,
+  tabTitle = DEFAULT_REV_TAB_TITLE,
 }: {
   view: SheetRowView
   columns: SheetColumns
@@ -164,8 +168,12 @@ const SheetRow = memo(function SheetRow({
   savingCells?: ReadonlySet<string> | null
   /** `#` 시트 행 번호 열을 그리나(기본 숨김 — 시트 머리 왼쪽 위 토글). */
   showRowNumber: boolean
+  /** 매출 탭 이름(서버 tabTitle, 없으면 '2. 매출') — 행 번호 툴팁. */
+  tabTitle?: string
 }) {
   const { row } = view
+  // 시트에서 이 행 열기(T-D1 딥링크) — 매출 탭 주소를 알 때만. 고객명 옆 작은 링크(행에 올리면 보인다).
+  const sheetHref = useContext(LedgerDirectContext).sheetHrefOf(row.id)
   const draftRow = row.ledgerOrigin === "draft"
   const rowBg = active ? "[--row-bg:#EAF6F0]" : draftRow ? "[--row-bg:#FFFCF5] hover:[--row-bg:#FBF1E0]" : "[--row-bg:#FFFFFF] hover:[--row-bg:#FAFAF8]"
   // 고칠 수 없는 칸(환불 · 정정 대체 · 없는 주차)은 클릭·더블클릭으로도 편집을 시작하지 않는다 — 방향키 순서(sheetEditableCells)와 같은 판정.
@@ -187,7 +195,7 @@ const SheetRow = memo(function SheetRow({
     : ""
   // `#` = 시트 행 번호(동기화 시점, 필터·정렬과 무관 — 필터 기획 C-1 · D4). 장부에서 넣은 행은 "새", 시트에서 왔는데
   // 번호가 없는 행은 "–"(sheetRowNumberCell — 툴팁 문구도 거기서 정한다).
-  const rowNo = sheetRowNumberCell(row)
+  const rowNo = sheetRowNumberCell(row, tabTitle)
   return (
     <tr className={`group bg-(--row-bg) text-[12px] text-[#31302E] ${rowBg}`}>
       {showRowNumber ? (
@@ -219,6 +227,18 @@ const SheetRow = memo(function SheetRow({
           ) : null}
           {view.mismatchMonths.length > 0 ? (
             <span role="img" aria-label="정합 불일치" title={mismatchTitle} className="shrink-0 text-[#B43E3E]"><AlertTriangle aria-hidden className="h-3 w-3" /></span>
+          ) : null}
+          {sheetHref ? (
+            <a
+              href={sheetHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`${DIRECT_OPEN_IN_SHEET_LABEL} — '${tabTitle}' ${row.sheetRow ?? ""}행`}
+              aria-label={`${row.customer} ${DIRECT_OPEN_IN_SHEET_LABEL}`}
+              className="shrink-0 rounded-sm text-[#615D59] opacity-0 transition hover:text-[#084734] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#084734] group-hover:opacity-100"
+            >
+              <ExternalLink aria-hidden className="h-3 w-3" />
+            </a>
           ) : null}
           {view.lockedConfirmed ? (
             <span role="img" aria-label="전액 확정 · 잠금" title="전액 확정이라 잠긴 행입니다 — 고치려면 고객명을 눌러 정정 입력을 씁니다." className="shrink-0 text-[#615D59]"><Lock aria-hidden className="h-3 w-3" /></span>
@@ -652,6 +672,8 @@ export interface LedgerSheetProps {
   savingCells?: ReadonlyMap<string, ReadonlySet<string>> | null
   /** `#` 시트 행 번호 열의 첫 상태 — 기본 숨김. 화면에서는 시트 머리 왼쪽 위 버튼으로 바꾼다. */
   initialShowRowNumbers?: boolean
+  /** 매출 탭 이름(서버 sheetWrite.tabTitle, 없으면 '2. 매출'). */
+  tabTitle?: string
 }
 
 export default function LedgerSheet({
@@ -674,6 +696,7 @@ export default function LedgerSheet({
   pendingByCell,
   savingCells = null,
   initialShowRowNumbers = false,
+  tabTitle = DEFAULT_REV_TAB_TITLE,
 }: LedgerSheetProps) {
   const pastCols = columns.pastMonths.length === 0 ? 0 : columns.pastPinned ? 1 : columns.pastMonths.length
   const laterCols = columns.laterMonths.length > 0 ? 1 : 0
@@ -686,7 +709,7 @@ export default function LedgerSheet({
     numW + W.customer + W.manager + W.product + W.region + W.contract + W.channel + W.item +
     pastCols * W.past + columns.blocks.length * (W.total + SHEET_WEEK_W * 5) + laterCols * W.later + W.fy + W.note
 
-  // 이번 주 열(D-3) — 기준 달이 오늘(업무일 KST)이 든 달일 때만. 시트 쓰기와 같은 주차 규칙(1·8·15·22·29일).
+  // 이번 주 열(D-3) — 기준 달이 오늘(업무일 KST)이 든 달일 때만. 시트 쓰기와 같은 주차 규칙(월~일 주, lib/branch/sheet-weeks.ts).
   const currentWeekKey = useMemo(() => sheetCurrentWeekKey(columns, today ?? getBusinessDateParts().date), [columns, today])
   const filtering = useMemo(() => sheetFiltersApply(filters, columns), [filters, columns])
   const partial = Boolean(partialNotice) && !loading
@@ -815,7 +838,7 @@ export default function LedgerSheet({
                 type="button"
                 aria-pressed={showRowNumbers}
                 onClick={() => setShowRowNumbers((on) => !on)}
-                title={showRowNumbers ? "시트 행 번호(#) 열 숨기기" : "시트 '2. REV' 행 번호(#) 열 보이기"}
+                title={showRowNumbers ? "시트 행 번호(#) 열 숨기기" : `시트 '${tabTitle}' 행 번호(#) 열 보이기`}
                 className={`h-6 px-2 text-[11px] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#084734] ${
                   showRowNumbers ? "font-semibold text-[#084734]" : "text-[#615D59] hover:text-[#111110]"
                 }`}
@@ -839,7 +862,7 @@ export default function LedgerSheet({
           {/* 열 이름 — 월 "계"와 주차 열은 필터 메뉴 버튼 */}
           <tr>
             {showRowNumbers ? (
-              <th scope="col" title="시트 '2. REV' 행 번호(동기화 시점)" className={`${HEAD} sticky left-0 z-30 bg-[#F6F5F4] text-right font-normal text-[#615D59]`}>#</th>
+              <th scope="col" title={`시트 '${tabTitle}' 행 번호(동기화 시점)`} className={`${HEAD} sticky left-0 z-30 bg-[#F6F5F4] text-right font-normal text-[#615D59]`}>#</th>
             ) : null}
             <th scope="col" className={`${HEAD} sticky z-30 border-l border-l-[#E8E8E4] border-r border-r-[#E8E8E4] bg-[#F6F5F4] text-left font-semibold text-[#31302E]`} style={{ left: numW }}>고객</th>
             {plainHead("manager", "담당", "text-left")}
@@ -954,6 +977,7 @@ export default function LedgerSheet({
                   pendingByCell={pendingByCell}
                   savingCells={savingCells?.get(rowId) ?? null}
                   showRowNumber={showRowNumbers}
+                  tabTitle={tabTitle}
                 />
               )
             })

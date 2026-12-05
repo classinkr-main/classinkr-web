@@ -25,6 +25,10 @@ export async function completeBranchSync(
 ): Promise<CompletedBranchSync> {
   // 잠김(다른 실행이 도는 중)·운영 밖 가드로 건너뛰었으면 아무것도 바뀌지 않았다 — 만료하지 않는다.
   if (result.skipped) return { ...result, outcome: outcomeOf(result) }
+  // 변경 감지로 아무 시트도 읽지 않았다(크론 15분 주기의 대부분) — 미러 · 장부 · CRM 캐시를 만료하면 다음 화면 열기만
+  // 느려진다. 실행 기록 캐시는 startSyncRun/finishSyncRun 이 이미 갱신했다. 일부만 건너뛴 런은 ranSources 가 읽은 부분만
+  // 담고 있어 아래 규칙이 그 부분만 만료한다.
+  if (result.unchanged) return { ...result, outcome: outcomeOf(result) }
 
   // 요청 원천이 아니라 실제로 돌린 부분으로 고른다 — 시트 고정 중이면 요청의 rev 가 dsh(DSH·KPI 만)로 바뀌어 돌았다.
   // REV 미러·장부 임포트·CRM 매출 캐시를 만료하거나 링크 유지보수를 돌리면 바뀌지 않은 것을 다시 계산할 뿐 아니라,
