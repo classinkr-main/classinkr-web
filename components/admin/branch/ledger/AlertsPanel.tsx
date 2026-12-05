@@ -74,7 +74,7 @@ export interface AlertsPanelProps {
 }
 
 const LINK =
-  "whitespace-nowrap text-[13px] font-semibold text-[#084734] underline underline-offset-2 transition hover:text-[#065c41] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734]"
+  "whitespace-nowrap text-[16px] font-semibold text-[#084734] underline underline-offset-2 transition hover:text-[#065c41] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734]"
 const CHIP =
   "inline-flex h-[30px] items-center gap-1.5 rounded-full px-2.5 text-[12.5px] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734]"
 const CHIP_ON = "bg-[#111110] font-bold text-white"
@@ -191,11 +191,11 @@ function CheckMenu({
           title={status ? ALERT_CHECK_STATUS_LABEL[status] : "확인"}
           disabled={busy}
           onClick={() => setOpen((value) => !value)}
-          className={`mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-[5px] border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734] disabled:opacity-60 ${
+          className={`mt-1 inline-flex h-6 w-6 items-center justify-center rounded-[6px] border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734] disabled:opacity-60 ${
             status ? CHECK_BOX_TONE[status] : "border-[#BDB9B2] bg-white hover:border-[#084734]"
           }`}
         >
-          {status ? <CheckStatusIcon status={status} className="h-3.5 w-3.5" /> : null}
+          {status ? <CheckStatusIcon status={status} className="h-4 w-4" /> : null}
         </button>
       ) : (
         <button
@@ -269,14 +269,14 @@ function AlertRow({
   const dim = muted || checked
   return (
     <li className={`border-t border-[#F0F0EC] first:border-t-0 ${dim ? "bg-[#FAFAF8]" : "bg-white"}`}>
-      <div className="flex items-start gap-3 px-4 py-3">
+      <div className="flex items-start gap-3.5 px-5 py-4">
         {check ? <CheckMenu status={check.state?.status ?? null} busy={check.busy} label={title} onSet={check.onSet} /> : <InitialCircle manager={manager} />}
         <div className="min-w-0 flex-1">
-          <p className={`text-[15.5px] leading-snug ${checked ? "text-[#615D59]" : "text-[#111110]"}`}>
+          <p className={`text-[20px] leading-snug ${checked ? "text-[#615D59]" : "text-[#111110]"}`}>
             <b className={checked ? "font-semibold" : undefined}>{title}</b>{" "}
             <span className={`whitespace-nowrap font-semibold tabular-nums ${checked ? "text-[#615D59]" : compareTone}`}>[{compare}]</span>
           </p>
-          <p className="mt-1 text-[13px] text-[#615D59]">
+          <p className="mt-1 text-[18px] text-[#615D59]">
             담당 <b className="text-[#31302E]">{alertManagerName(manager)}</b>
             {check?.state ? (
               <>
@@ -285,8 +285,8 @@ function AlertRow({
               </>
             ) : null}
           </p>
-          <details className="mt-1 text-[13px] text-[#615D59]">
-            <summary className="w-fit cursor-pointer select-none text-[12.5px] font-semibold text-[#615D59] hover:text-[#31302E]">자세히</summary>
+          <details className="mt-1.5 text-[16px] text-[#615D59]">
+            <summary className="w-fit cursor-pointer select-none text-[15px] font-semibold text-[#615D59] hover:text-[#31302E]">자세히</summary>
             <div className="mt-1 flex flex-col gap-1">{children}</div>
           </details>
         </div>
@@ -704,7 +704,7 @@ export function AlertsPanel({
             >
               <header className="flex items-center gap-2.5 border-b border-[#F0F0EC] px-3.5 py-3">
                 <InitialCircle manager={column.raw} />
-                <h3 className="text-[16px] font-bold text-[#111110]">{column.manager}</h3>
+                <h3 className="text-[19px] font-bold text-[#111110]">{column.manager}</h3>
                 <span className="ml-auto text-[12px] tabular-nums text-[#615D59]">
                   <b className={column.checkedCount === column.entries.length ? "text-[#084734]" : "text-[#111110]"}>{column.checkedCount}</b>/{column.entries.length} 확인
                 </span>
@@ -729,16 +729,16 @@ export function AlertsPanel({
         </div>
       ) : (
         /* 시안 E3 — 알림 있는 고객사 × 달, 안 맞는 칸 표시 + 오른쪽 목록 */
-        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
           <section aria-label="알림 표" className="min-w-0 overflow-hidden rounded-xl border border-[#E8E8E4] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-[12.5px] tabular-nums">
+              <table className="w-full border-collapse text-[18px] tabular-nums">
                 <thead>
-                  <tr className="bg-[#FAFAF8] text-[11.5px] text-[#615D59]">
-                    <th scope="col" className="sticky left-0 bg-[#FAFAF8] px-3.5 py-2 text-left font-semibold">고객사</th>
-                    <th scope="col" className="px-2.5 py-2 text-left font-semibold">담당</th>
+                  <tr className="bg-[#FAFAF8] text-[15px] text-[#615D59]">
+                    <th scope="col" className="sticky left-0 bg-[#FAFAF8] px-4 py-3 text-left font-semibold">고객사</th>
+                    <th scope="col" className="px-3 py-3 text-left font-semibold">담당</th>
                     {grid.months.map((month) => (
-                      <th key={month} scope="col" className="px-2.5 py-2 text-right font-semibold">{monthHeader(month)}</th>
+                      <th key={month} scope="col" className="px-3 py-3 text-right font-semibold">{monthHeader(month)}</th>
                     ))}
                   </tr>
                 </thead>
@@ -747,15 +747,15 @@ export function AlertsPanel({
                     const rowUrl = row.sheetRow != null ? revSheetRowUrl(revSheetBaseUrl, row.sheetRow) : null
                     return (
                       <tr key={row.key} className="border-t border-[#F0F0EC]">
-                        <th scope="row" className="sticky left-0 bg-white px-3.5 py-2 text-left font-bold text-[#111110]">
+                        <th scope="row" className="sticky left-0 bg-white px-4 py-3 text-left font-bold text-[#111110]">
                           {rowUrl ? (
                             <a href={rowUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">{row.customer}</a>
                           ) : row.customer}
                         </th>
-                        <td className="px-2.5 py-2 text-[#31302E]">{row.manager}</td>
+                        <td className="px-3 py-3 text-[#31302E]">{row.manager}</td>
                         {grid.months.map((month) => {
                           const marks = row.cells[month] ?? []
-                          if (marks.length === 0) return <td key={month} className="px-2.5 py-2 text-right text-[#A39E98]">—</td>
+                          if (marks.length === 0) return <td key={month} className="px-3 py-3 text-right text-[#A39E98]">—</td>
                           const isDone = (mark: (typeof marks)[number]) => mark.handled || checkedItemKeys.has(mark.key)
                           const crmOpen = marks.some((mark) => mark.kind === "crm" && !isDone(mark))
                           const late = marks.some((mark) => mark.late && !isDone(mark))
@@ -765,7 +765,7 @@ export function AlertsPanel({
                               ? "bg-[#FAFAF8] text-[#615D59]"
                               : "bg-[#FBF1E0] text-[#7A520F] shadow-[inset_0_0_0_1px_#ECD29C]"
                           return (
-                            <td key={month} className={`px-2.5 py-2 text-right font-semibold ${tone}`} title={marks.map((mark) => mark.hint).join("\n")}>
+                            <td key={month} className={`px-3 py-3 text-right font-semibold ${tone}`} title={marks.map((mark) => mark.hint).join("\n")}>
                               {marks.map((mark) => (
                                 <span key={mark.key} className="block whitespace-nowrap">
                                   {mark.text} <span aria-label={mark.kind === "crm" ? "금액 불일치" : "확정 안 됨"}>{mark.kind === "crm" ? "●" : "◐"}</span>
@@ -780,13 +780,13 @@ export function AlertsPanel({
                 </tbody>
               </table>
             </div>
-            <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-[#F0F0EC] px-3.5 py-2 text-[11.5px] text-[#615D59]">
+            <p className="flex flex-wrap gap-x-5 gap-y-1 border-t border-[#F0F0EC] px-4 py-3 text-[15px] text-[#615D59]">
               <span><span className="text-[#B43E3E]">●</span> 금액 불일치(칸 = 매출시트 금액, 마우스를 올리면 CRM과 비교)</span>
               <span><span className="text-[#A8741A]">◐</span> 확정 안 됨(✓ 없음) — 2주 넘으면 빨강</span>
             </p>
           </section>
           <aside aria-label="고칠 것 목록" className="min-w-0 overflow-hidden rounded-xl border border-[#E8E8E4] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
-            <h3 className="border-b border-[#F0F0EC] px-3.5 py-3 text-[14px] font-bold text-[#111110]">
+            <h3 className="border-b border-[#F0F0EC] px-5 py-3.5 text-[19px] font-bold text-[#111110]">
               고칠 것 <span className="tabular-nums text-[#B43E3E]">{openTotal.toLocaleString("ko-KR")}</span>
             </h3>
             <ul>
