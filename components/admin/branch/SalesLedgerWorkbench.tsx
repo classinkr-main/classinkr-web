@@ -191,7 +191,22 @@ const ForecastBoard = dynamic(() => import("./ledger/ForecastBoard").then((m) =>
   ssr: false,
   loading: () => <LoadingPanel label="주차 Forecast 보드를 불러오는 중" />,
 })
+// 알림(렌즈 "alerts", 2026-12-05) — 주차 확정 필요 · CRM과 다름. 보기 전용, 보드와 같은 관례로 지연 로드.
+const AlertsPanel = dynamic(() => import("./ledger/AlertsPanel").then((m) => m.AlertsPanel), {
+  ssr: false,
+  loading: () => <LoadingPanel label="알림을 불러오는 중" />,
+})
 import { RevAuxAnalysisSection } from "./ledger/RevAuxAnalysisSection"
+import {
+  alertManagerCounts,
+  alertsOpenCount,
+  buildWeekConfirmAlerts,
+  matchCrmDiffsToRows,
+  scopeCrmDiffAlerts,
+  type CrmDiffAlert,
+  type WeekConfirmAlert,
+} from "./ledger/alerts-logic"
+import type { BranchAlertsResponse } from "@/lib/branch/parsers/crm-check"
 // 콕핏 · 보드 순수 함수(2026-12-04) — 이번 주 확인 고르기 · 옮기기/되돌리기 계획 · 내 기록 · 딜 달 흐름. 화면 컴포넌트는 지연 로드 그대로.
 import {
   buildCockpitLog,
@@ -549,7 +564,7 @@ interface CellDraftBuild {
 }
 
 function lensFromParam(value: string | null): LedgerLens {
-  return value === "dsh" || value === "rev" || value === "board" || value === "cockpit" ? value : "ledger"
+  return value === "dsh" || value === "rev" || value === "board" || value === "cockpit" || value === "alerts" ? value : "ledger"
 }
 
 export default function SalesLedgerWorkbench({
@@ -1156,7 +1171,8 @@ export default function SalesLedgerWorkbench({
   const selectLens = useCallback((nextLens: LedgerLens) => {
     setLens(nextLens)
     setCockpitFocus(null)
-    if (nextLens === "cockpit" && lens !== "cockpit") {
+    // 콕핏 · 알림은 들어올 때 내 담당으로(알림 문구 규칙 — "담당 매니저 선택이 전체를 거른다, 기본 = 나").
+    if ((nextLens === "cockpit" || nextLens === "alerts") && lens !== nextLens) {
       setTeam("ALL")
       setManagerFilter(new Set(defaultManager ? [defaultManager] : []))
     }
@@ -1383,6 +1399,10 @@ export default function SalesLedgerWorkbench({
   // 전체 응답 타입(CrmCoverageResponse)으로 받아 상태 줄(LedgerStatusRail)의 CRM 칸에도 주입한다 —
   // 스트립 자체 fetch를 생략시켜 같은 화면에서 커버리지 GET이 한 번만 나간다.
   const crmCoverage = useBranchJson<CrmCoverageResponse>("/api/admin/crm/coverage", refreshKey)
+  // 알림 탭(2026-12-05) — 시트 CRM 점검 탭(gid 1900010) 대조 결과. 탭이 보일 때만(전체 사이드바 계정 · ?lens=alerts) 읽는다 —
+  // 탭 배지가 열린 건수를 보이려면 렌즈에 들어가기 전에도 필요하다. 서버가 10분 캐시하고 동기화 뒤 만료한다.
+  const alertsTabShown = lens === "alerts" || fullNav
+  const alertsFetched = useBranchJson<BranchAlertsResponse>("/api/admin/branch/alerts", refreshKey, { enabled: alertsTabShown && urlReady })
   const crmLinkedTargetByKey = useMemo(() => {
     const map = new Map<string, { href: string; label: string }>()
     for (const target of crmCoverage.data?.revAccounts?.linkedTargets ?? []) {
@@ -1959,7 +1979,7 @@ export default function SalesLedgerWorkbench({
   // 고치므로 범위·검색 필터 반영 행 전체(filteredRows) — 여기서 빠진 행은 저장이 무음으로 실패하고,
   // pendingByCell 에서 빠지면 같은 칸 재편집이 PATCH 대신 새 초안이 되어 이중 계상된다.
   // 콕핏(이번 주 확인 · 다음 주로)과 보드(넘어온 것 · 체크 대기 판정)도 접힌 그룹과 무관하게 범위 행 전체를 본다.
-  const cellLookupRows = lens === "ledger" || lens === "cockpit" || lens === "board" ? filteredRows : visibleDealRows
+  const cellLookupRows = lens === "ledger" || lens === "cockpit" || lens === "board" || lens === "alerts" ? filteredRows : visibleDealRows
   const rowById = useMemo(() => {
     const map = new Map<string, LedgerRevenueRow>()
     for (const row of cellLookupRows) map.set(row.id, row)
@@ -3696,6 +3716,19 @@ export default function SalesLedgerWorkbench({
     () => new Set(cockpitWeekTodo.items.filter((item) => item.carried && !item.queued).map((item) => item.key)),
     [cockpitWeekTodo.items],
   )
+  // 알림 탭 — 주차 확정 필요(끝난 주차의 확정 안 된 금액, 이번 달 · 지난달)는 콕핏 · 보드와 같은 범위 행(filteredRows)과 같은
+  // 보드 모델에서 고른다. CRM과 다름은 시트 대조 결과를 장부 행(전체 rows)에 이름 키로 맞춘 뒤 담당 범위 · 검색으로 거른다.
+  const weekConfirmAlerts = useMemo<WeekConfirmAlert[]>(
+    () => (alertsTabShown ? buildWeekConfirmAlerts({ rows: filteredRows, today: businessToday, pendingCell: cockpitPendingCell }) : []),
+    [alertsTabShown, filteredRows, businessToday, cockpitPendingCell],
+  )
+  const crmDiffAlerts = useMemo<CrmDiffAlert[]>(() => {
+    const diffs = alertsFetched.data?.crm.diffs
+    if (!alertsTabShown || !diffs) return []
+    return scopeCrmDiffAlerts(matchCrmDiffsToRows(diffs, rows), managerFilter, deferredQuery)
+  }, [alertsTabShown, alertsFetched.data, rows, managerFilter, deferredQuery])
+  const alertsBadge = alertsOpenCount(weekConfirmAlerts, crmDiffAlerts)
+  const alertManagerSummary = useMemo(() => alertManagerCounts(weekConfirmAlerts, crmDiffAlerts), [weekConfirmAlerts, crmDiffAlerts])
   // 내 기록 범위 — 장부 결재 바 · 체크 큐 일괄과 같은 판정(draftInLedgerScope: 담당 1명이면 그 사람, 아니면 팀). 작성자(created_by)가
   // 아니라 담당 범위로 고른다: 화면이 아는 것은 로그인 계정의 담당자 이름뿐이고 작성자 표기는 서버 계정 이름이라 맞출 수 없다.
   const cockpitInScope = useCallback(
@@ -3922,7 +3955,7 @@ export default function SalesLedgerWorkbench({
       {/* 머리 두 줄(2026-11-23) — 표 위는 이 두 줄이 전부다. 예전 머리줄(브레드크럼·제목·설명)·범위 줄·상태 줄·
           렌즈 탭 줄·요약 띠·묶기·칩·범례는 지우지 않고 "요약·필터 펼치기" 뒤로 접었다. */}
       <LedgerTopBar
-        tabs={lensTabs}
+        tabs={lensTabs.map((tab) => (tab.id === "alerts" ? { ...tab, badge: sheetRowsPending ? null : alertsBadge } : tab))}
         activeTab={lensTabOf(lens)}
         onSelectTab={selectLensTab}
         month={{
@@ -3958,7 +3991,7 @@ export default function SalesLedgerWorkbench({
         snapshotReread={lockView.snapshotReread ? { ...lockView.snapshotReread, onClick: () => void onSnapshotReread(), busy: rereading } : null}
         hw={hwChip}
         // 보드는 보기 전용 — 새 입력 버튼을 두지 않는다(고치는 일은 콕핏 · 장부에서).
-        onNewEntry={lens !== "cockpit" && lens !== "board" ? () => selectRailView("input") : null}
+        onNewEntry={lens !== "cockpit" && lens !== "board" && lens !== "alerts" ? () => selectRailView("input") : null}
         scope={{
           mine: Boolean(defaultManager) && scopedManager === defaultManager,
           all: managerFilter.size === 0,
@@ -4099,7 +4132,7 @@ export default function SalesLedgerWorkbench({
       {/* Desktop: table and sticky detail/input pane share a grid. Smaller screens keep
           the existing floating panel; cockpit has its own editor, except when the queue opens. */}
       <main
-        className={`grid grid-cols-1 gap-x-6${sheetActive ? " min-h-0 flex-1 grid-rows-[minmax(0,1fr)]" : " items-start px-4 pt-5 sm:px-6 lg:px-9"}${!sidePanelCollapsed && lens !== "board" && (lens !== "cockpit" || railView === "queue") ? " xl:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
+        className={`grid grid-cols-1 gap-x-6${sheetActive ? " min-h-0 flex-1 grid-rows-[minmax(0,1fr)]" : " items-start px-4 pt-5 sm:px-6 lg:px-9"}${!sidePanelCollapsed && lens !== "board" && lens !== "alerts" && (lens !== "cockpit" || railView === "queue") ? " xl:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
       >
         <div className={sheetActive ? "flex min-h-0 min-w-0 flex-col" : "min-w-0 space-y-5"}>
         <aside className={lens === "ledger" ? "hidden" : "flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"}>
@@ -4257,7 +4290,7 @@ export default function SalesLedgerWorkbench({
                 ))}
               </div>
             </div>
-          ) : lens === "cockpit" || lens === "board" ? null : (
+          ) : lens === "cockpit" || lens === "board" || lens === "alerts" ? null : (
           <div className={`grid gap-3 ${showLedgerInputTiles ? "sm:grid-cols-2 xl:grid-cols-5" : "sm:grid-cols-3"}`}>
             <MetricTile
               label="목표"
@@ -5320,6 +5353,31 @@ export default function SalesLedgerWorkbench({
                 narrow={!sidePanelCollapsed && railView === "queue"}
               />
             )}
+            {/* 알림(2026-12-05) — 보기 전용. 고치는 일은 시트(행 딥링크)와 콕핏("콕핏에서 처리 →" — 보드와 같은 openCockpitForDeal)이다. */}
+            {lens === "alerts" && (
+              <AlertsPanel
+                rowsLoading={sheetRowsPending}
+                weekItems={weekConfirmAlerts}
+                crm={{
+                  items: crmDiffAlerts,
+                  monthTotals: alertsFetched.data?.crm.monthTotals ?? [],
+                  baseAt: alertsFetched.data?.crm.baseAt ?? null,
+                  loading: alertsFetched.loading && !alertsFetched.data,
+                  error: alertsFetched.data?.crm.error ?? (alertsFetched.error ? `요청 실패 — ${alertsFetched.error}` : null),
+                  warnings: alertsFetched.data?.crm.warnings ?? [],
+                }}
+                readAt={alertsFetched.data?.readAt ?? null}
+                managerCounts={alertManagerSummary}
+                selectedManager={scopedManager && scopedManager !== UNMAPPED_BRANCH_MEMBER ? scopedManager : null}
+                onSelectManager={(manager) => { setTeam("ALL"); setManagerFilter(new Set([manager])) }}
+                onShowAll={managerFilter.size > 0 ? () => setManagerFilter(new Set()) : null}
+                revSheetBaseUrl={revSheetBaseUrl}
+                onOpenCockpit={(rowId, month) => {
+                  const row = rowById.get(rowId)
+                  if (row) openCockpitForDeal(row, month)
+                }}
+              />
+            )}
             {/* KPI 렌즈는 KR Team 파이프라인 탭으로 흡수됐다(2026-07-16 역할 재배분) — LENSES에서
                 제거됐고 ?lens=kpi는 마운트 시 /admin/branch?tab=pipeline로 리다이렉트된다. */}
           </div>
@@ -5398,7 +5456,7 @@ export default function SalesLedgerWorkbench({
         )}
 
         {/* 보드는 보기 전용이라 빠른 작업(상세 · 입력) 버튼을 두지 않는다 — 체크 큐는 콕핏 · 장부에서 연다. */}
-        {sidePanelCollapsed && lens !== "cockpit" && lens !== "board" && (
+        {sidePanelCollapsed && lens !== "cockpit" && lens !== "board" && lens !== "alerts" && (
           <button
             type="button"
             onClick={() => setSidePanelCollapsed(false)}
@@ -5427,7 +5485,7 @@ export default function SalesLedgerWorkbench({
         {/* 큐 보기는 레일을 flex 열로 둔다 — 레일 높이 안에서 큐 패널이 줄고 큐 목록 혼자 스크롤한다(머리 · 상태 탭 ·
             일괄 띠는 고정, DraftQueue 주석). 상세 · 입력 보기는 예전처럼 레일 전체가 스크롤한다. */}
         {/* 보드는 보기 전용 — 상세 · 입력 · 체크 큐 레일을 모두 두지 않는다(큐의 적용 · 수정도 편집이다). */}
-        {!sidePanelCollapsed && lens !== "board" && (lens !== "cockpit" || railView === "queue") && (
+        {!sidePanelCollapsed && lens !== "board" && lens !== "alerts" && (lens !== "cockpit" || railView === "queue") && (
         <aside className={`${railView === "queue" ? "flex flex-col " : ""}fixed inset-x-3 bottom-3 top-auto z-50 max-h-[86dvh] overflow-y-auto rounded-xl border border-[rgba(0,0,0,0.08)] bg-[#FAFAF8] p-2 shadow-[0_24px_70px_rgba(17,17,16,0.22)] sm:inset-x-auto sm:bottom-4 sm:right-4 sm:top-4 sm:w-[min(440px,calc(100vw-2rem))] sm:max-h-[calc(100dvh-2rem)] xl:sticky xl:inset-auto xl:z-10 xl:col-start-2 xl:row-start-1 xl:w-full ${sheetActive ? "xl:top-0 xl:max-h-full xl:self-stretch" : "xl:top-6 xl:max-h-[calc(100dvh-3rem)]"} xl:rounded-none xl:border-0 xl:border-l xl:bg-white xl:p-2.5 xl:shadow-none`} aria-label="선택 매출 작업면">
           <>
           <div className="rounded-lg border border-[rgba(0,0,0,0.08)] bg-white p-1.5">

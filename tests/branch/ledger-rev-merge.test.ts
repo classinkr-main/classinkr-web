@@ -13,8 +13,8 @@ const workbench = readFileSync(join(process.cwd(), "components/admin/branch/Sale
 const topBar = readFileSync(join(process.cwd(), "components/admin/branch/ledger/LedgerTopBar.tsx"), "utf8").replace(/\r\n/g, "\n")
 
 describe("장부·REV 탭 통합", () => {
-  it("탭 줄에서 REV 가 빠지고 순서는 DSH · 장부 · 보드 · 콕핏이다(2026-11-23)", () => {
-    expect(LENS_TABS.map((item) => item.id)).toEqual(["dsh", "ledger", "board", "cockpit"])
+  it("탭 줄에서 REV 가 빠지고 순서는 DSH · 장부 · 보드 · 콕핏 · 알림이다(2026-11-23, 알림 2026-12-05)", () => {
+    expect(LENS_TABS.map((item) => item.id)).toEqual(["dsh", "ledger", "board", "cockpit", "alerts"])
     expect(LENSES.some((item) => item.id === "rev")).toBe(true)
   })
 
@@ -36,6 +36,6 @@ describe("장부·REV 탭 통합", () => {
   })
 
   it("?lens=rev 딥링크는 여전히 rev 렌즈(주차 검수)로 연다", () => {
-    expect(workbench).toContain('value === "dsh" || value === "rev" || value === "board" || value === "cockpit" ? value : "ledger"')
+    expect(workbench).toContain('value === "dsh" || value === "rev" || value === "board" || value === "cockpit" || value === "alerts" ? value : "ledger"')
   })
 })

@@ -10,13 +10,13 @@ import {
 } from "@/components/admin/branch/ledger/ledger-lens-tabs"
 import { hasFullAdminNav } from "@/components/admin/admin-nav-access"
 
-// 장부 머리줄의 렌즈 탭(2026-11-23, 기획 L8) — [DSH | 장부] 순서, 보드·콕핏은 전체 사이드바 계정만.
+// 장부 머리줄의 렌즈 탭(2026-11-23, 기획 L8) — [DSH | 장부] 순서, 보드·콕핏·알림(2026-12-05)은 전체 사이드바 계정만.
 // 숨김은 탭 줄에서만이다: ?lens= 주소로 연 렌즈는 탭 줄에 남는다(현재 위치가 사라지지 않게).
 
 describe("렌즈 탭 — 계정별 노출", () => {
-  it("탭 순서는 DSH · 장부 · 보드 · 콕핏이다", () => {
-    expect(LENS_TAB_ORDER).toEqual(["dsh", "ledger", "board", "cockpit"])
-    expect(Array.from(FULL_NAV_ONLY_LENSES).sort()).toEqual(["board", "cockpit"])
+  it("탭 순서는 DSH · 장부 · 보드 · 콕핏 · 알림이다", () => {
+    expect(LENS_TAB_ORDER).toEqual(["dsh", "ledger", "board", "cockpit", "alerts"])
+    expect(Array.from(FULL_NAV_ONLY_LENSES).sort()).toEqual(["alerts", "board", "cockpit"])
   })
 
   it("간소 계정은 DSH · 장부 둘만 본다", () => {
@@ -26,8 +26,8 @@ describe("렌즈 탭 — 계정별 노출", () => {
     expect(visibleLensTabIds({ fullNav: false, activeLens: "rev" })).toEqual(["dsh", "ledger"])
   })
 
-  it("전체 사이드바 계정은 넷을 다 본다", () => {
-    expect(visibleLensTabIds({ fullNav: true, activeLens: "ledger" })).toEqual(["dsh", "ledger", "board", "cockpit"])
+  it("전체 사이드바 계정은 다섯을 다 본다", () => {
+    expect(visibleLensTabIds({ fullNav: true, activeLens: "ledger" })).toEqual(["dsh", "ledger", "board", "cockpit", "alerts"])
   })
 
   it("간소 계정도 ?lens=board · ?lens=cockpit 로 열면 그 탭이 줄에 남는다", () => {
@@ -35,13 +35,19 @@ describe("렌즈 탭 — 계정별 노출", () => {
     expect(visibleLensTabIds({ fullNav: false, activeLens: "cockpit" })).toEqual(["dsh", "ledger", "cockpit"])
   })
 
+  it("알림 탭 — 간소 계정에는 안 보이고, ?lens=alerts 로 열면 줄에 남는다", () => {
+    expect(visibleLensTabIds({ fullNav: false, activeLens: "ledger" })).not.toContain("alerts")
+    expect(visibleLensTabIds({ fullNav: false, activeLens: "alerts" })).toEqual(["dsh", "ledger", "alerts"])
+    expect(visibleLensTabIds({ fullNav: true, activeLens: "alerts" }).at(-1)).toBe("alerts")
+  })
+
   it("판정은 사이드바와 같은 hasFullAdminNav 다 — SUPER_ADMIN 역할 또는 nav_preset super", () => {
     const tabs = (role: string, preset: string | null) =>
       visibleLensTabIds({ fullNav: hasFullAdminNav({ role, preset }), activeLens: "ledger" })
     expect(tabs("ADMIN", null)).toEqual(["dsh", "ledger"])
     expect(tabs("ADMIN", "sales")).toEqual(["dsh", "ledger"])
-    expect(tabs("ADMIN", "super")).toHaveLength(4)
-    expect(tabs("SUPER_ADMIN", null)).toHaveLength(4)
+    expect(tabs("ADMIN", "super")).toHaveLength(5)
+    expect(tabs("SUPER_ADMIN", null)).toHaveLength(5)
   })
 
   it("선택돼 보일 탭 — rev 와 모르는 값은 장부", () => {
@@ -50,6 +56,7 @@ describe("렌즈 탭 — 계정별 노출", () => {
     expect(lensTabOf("dsh")).toBe("dsh")
     expect(lensTabOf("board")).toBe("board")
     expect(lensTabOf("cockpit")).toBe("cockpit")
+    expect(lensTabOf("alerts")).toBe("alerts")
     expect(lensTabOf("kpi")).toBe("ledger")
   })
 })

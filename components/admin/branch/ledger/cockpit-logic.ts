@@ -8,7 +8,8 @@
 import { CONFIDENCE_TOKENS, type ConfidenceKey } from "@/lib/branch/confidence-tokens"
 import { formatMoney } from "@/lib/branch/ledger-format"
 import { getBusinessDateParts } from "@/lib/business-time"
-import { buildForecastBoardModel } from "./forecast-board-model"
+import { weekIndexOfDate } from "@/lib/branch/sheet-weeks"
+import { buildForecastBoardModel, type ForecastBoardCard } from "./forecast-board-model"
 import type { MatrixPendingDraft } from "./rev-matrix-logic"
 import {
   draftConfidenceFromMetadata,
@@ -25,13 +26,16 @@ import { shiftMonth } from "./workbench-shared"
 // ── 주차 ──────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * 날짜('YYYY-MM-DD', KST 영업일)가 그 달 몇째 주차인가(0~). 장부 주차는 달력 구획이다 — 1–7일 W1 · 8–14일 W2 · 15–21일 W3 ·
- * 22–28일 W4 · 29일~ W5(FORECAST_WEEK_RANGE_LABELS · firstPaymentWeekIndex 와 같은 구획). 시트에 W5 가 없는 달(2월)은 W4.
+ * 날짜('YYYY-MM-DD', KST 영업일)가 그 달 몇째 주차인가(0~). 시트와 같은 월~일 주 규칙이다(lib/branch/sheet-weeks.ts — 시트 읽기 ·
+ * 쓰기 · 건별 시트의 이번 주 열과 같은 함수): W1 = 1일, W2.. = 그 뒤 월요일마다, 마지막 칸이 남은 날을 맡는다.
+ * 시트에 W5 가 없는 달(2월)은 W4. (2026-12-05 — 예전 1 · 8 · 15 · 22 · 29일 구획을 버렸다.)
  */
 export function ledgerWeekIndexOfDate(date: string): number {
-  const day = Number(date.slice(8, 10))
-  const raw = Number.isFinite(day) && day > 0 ? Math.min(4, Math.floor((day - 1) / 7)) : 0
-  return Math.min(raw, ledgerMonthWeekCount(date.slice(0, 7)) - 1)
+  try {
+    return weekIndexOfDate(date, ledgerMonthWeekCount(date.slice(0, 7)))
+  } catch {
+    return 0
+  }
 }
 
 /** "12월 W1" */
@@ -113,6 +117,39 @@ export interface CockpitWeekItem {
   lockReason: string | null
 }
 
+/** 주차 칸 키 `${rowId}::${month}::w${week}` — 콕핏 처리 기록 · 보드 "넘어옴" · 알림 탭이 같은 키를 쓴다. */
+export function weekCellKey(rowId: string, month: string, week: number): string {
+  return `${rowId}::${month}::w${week}`
+}
+
+/** 대기 초안이 그 칸을 이미 확정했거나 0 으로 옮겼다 — 할 일에서 빠진다(체크 대기). */
+export function isPendingHandled(pending: CockpitPendingCell | null | undefined): boolean {
+  return Boolean(pending && (pending.amount <= 0 || pending.confidence === "confirmed"))
+}
+
+/**
+ * 그 달 주차 범위(fromWeek~toWeek, 0-based)에서 확정 안 된 카드 — 보드 모델(buildForecastBoardModel) 그대로라 보드 · 콕핏 ·
+ * 알림 탭이 같은 금액 · 확도를 말한다. 월합계만(주차 미배정) 금액은 주차가 없어 넣지 않는다. 새 산식 없음.
+ */
+export function unconfirmedWeekCards(
+  rows: LedgerRevenueRow[],
+  month: string,
+  fromWeek: number,
+  toWeek: number,
+  today: string,
+): Array<{ month: string; week: number; card: ForecastBoardCard }> {
+  if (toWeek < fromWeek) return []
+  const model = buildForecastBoardModel(rows, month, today)
+  const out: Array<{ month: string; week: number; card: ForecastBoardCard }> = []
+  for (let index = Math.max(0, fromWeek); index <= Math.min(4, toWeek); index += 1) {
+    for (const card of model.columns[index]?.cards ?? []) {
+      if (card.confidence === "confirmed") continue
+      out.push({ month, week: index, card })
+    }
+  }
+  return out
+}
+
 export interface CockpitWeekTodo {
   month: string
   week: number
@@ -137,34 +174,30 @@ export function buildCockpitWeekTodo(input: {
   const items: CockpitWeekItem[] = []
 
   const collect = (scanMonth: string, fromWeek: number, toWeek: number) => {
-    const model = buildForecastBoardModel(input.rows, scanMonth, input.today)
-    for (let index = fromWeek; index <= toWeek; index += 1) {
-      for (const card of model.columns[index]?.cards ?? []) {
-        if (card.confidence === "confirmed") continue
-        const row = rowById.get(card.rowId)
-        if (!row) continue
-        const carried = !(scanMonth === month && index === week)
-        const pending = input.pendingCell?.(card.rowId, scanMonth, index) ?? null
-        items.push({
-          key: `${card.rowId}::${scanMonth}::w${index}`,
-          rowId: card.rowId,
-          customer: card.customer,
-          productCategory: card.productCategory,
-          manager: card.manager,
-          team: card.team,
-          sheetRow: card.sheetRow,
-          month: scanMonth,
-          week: index,
-          amount: card.amount,
-          confidence: card.confidence,
-          carried,
-          when: carried ? `${cockpitWeekLabel(scanMonth, index)} → ${current}` : current,
-          memo: row.draftNote?.trim() ? row.draftNote.trim() : null,
-          pending,
-          queued: Boolean(pending && (pending.amount <= 0 || pending.confidence === "confirmed")),
-          lockReason: input.lockReason?.(row, scanMonth) ?? null,
-        })
-      }
+    for (const { card, week: index } of unconfirmedWeekCards(input.rows, scanMonth, fromWeek, toWeek, input.today)) {
+      const row = rowById.get(card.rowId)
+      if (!row) continue
+      const carried = !(scanMonth === month && index === week)
+      const pending = input.pendingCell?.(card.rowId, scanMonth, index) ?? null
+      items.push({
+        key: weekCellKey(card.rowId, scanMonth, index),
+        rowId: card.rowId,
+        customer: card.customer,
+        productCategory: card.productCategory,
+        manager: card.manager,
+        team: card.team,
+        sheetRow: card.sheetRow,
+        month: scanMonth,
+        week: index,
+        amount: card.amount,
+        confidence: card.confidence,
+        carried,
+        when: carried ? `${cockpitWeekLabel(scanMonth, index)} → ${current}` : current,
+        memo: row.draftNote?.trim() ? row.draftNote.trim() : null,
+        pending,
+        queued: isPendingHandled(pending),
+        lockReason: input.lockReason?.(row, scanMonth) ?? null,
+      })
     }
   }
 

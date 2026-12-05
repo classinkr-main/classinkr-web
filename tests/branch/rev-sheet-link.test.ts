@@ -1,7 +1,8 @@
 // 매출시트('2. 매출' 탭) 링크 — 콕핏 · 보드의 "시트에서 확인 ↗"(2026-12-04).
 import { describe, expect, it } from "vitest"
 
-import { REV_SHEET_TAB_GID, revSheetRowUrl, revSheetTabUrl } from "@/lib/branch/rev-sheet-link"
+import { CRM_CHECK_SHEET_TAB_GID, REV_SHEET_TAB_GID, revSheetRowUrl, revSheetTabUrl, sheetTabUrlWithGid } from "@/lib/branch/rev-sheet-link"
+import { BRANCH_SHEET_GIDS } from "@/lib/branch/sheet-tabs"
 
 const ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789-ab"
 
@@ -22,6 +23,30 @@ describe("revSheetTabUrl — 시트 ID → '2. 매출' 탭 URL", () => {
     expect(revSheetTabUrl("short")).toBeNull()
     expect(revSheetTabUrl("abc/def?x=1&y=2-xxxxxxxx")).toBeNull()
     expect(revSheetTabUrl('1AbCdEfGhIj"onmouseover=')).toBeNull()
+  })
+})
+
+describe("탭 gid — 다른 탭(CRM 점검)으로", () => {
+  it("revSheetTabUrl 에 tabGid 를 주면 그 탭", () => {
+    expect(CRM_CHECK_SHEET_TAB_GID).toBe(BRANCH_SHEET_GIDS.crm)
+    expect(revSheetTabUrl(ID, CRM_CHECK_SHEET_TAB_GID)).toBe(`https://docs.google.com/spreadsheets/d/${ID}/edit#gid=1900010`)
+    expect(revSheetTabUrl(ID, 0)).toBe(`https://docs.google.com/spreadsheets/d/${ID}/edit#gid=0`)
+    expect(revSheetTabUrl(ID, -1)).toBeNull()
+    expect(revSheetTabUrl(ID, 1.5)).toBeNull()
+  })
+
+  it("sheetTabUrlWithGid — 서버가 넘긴 '2. 매출' 탭 URL 의 gid 만 바꾼다(화면은 시트 ID 를 모른다)", () => {
+    const base = revSheetTabUrl(ID)
+    expect(sheetTabUrlWithGid(base, CRM_CHECK_SHEET_TAB_GID)).toBe(revSheetTabUrl(ID, CRM_CHECK_SHEET_TAB_GID))
+    // 행 링크도 같은 도우미로 — CRM 점검 탭의 그 줄.
+    expect(revSheetRowUrl(sheetTabUrlWithGid(base, CRM_CHECK_SHEET_TAB_GID), 24)).toBe(`https://docs.google.com/spreadsheets/d/${ID}/edit#gid=1900010&range=A24`)
+  })
+
+  it("탭 URL 이 없거나 우리가 만든 모양이 아니면 null", () => {
+    expect(sheetTabUrlWithGid(null, CRM_CHECK_SHEET_TAB_GID)).toBeNull()
+    expect(sheetTabUrlWithGid("https://example.com/edit#gid=1", CRM_CHECK_SHEET_TAB_GID)).toBeNull()
+    expect(sheetTabUrlWithGid(`${revSheetTabUrl(ID)}&range=A3`, CRM_CHECK_SHEET_TAB_GID)).toBeNull()
+    expect(sheetTabUrlWithGid(revSheetTabUrl(ID), Number.NaN)).toBeNull()
   })
 })
 

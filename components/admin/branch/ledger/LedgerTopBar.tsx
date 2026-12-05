@@ -292,7 +292,8 @@ export function SnapshotRereadControl({
 
 export interface LedgerTopBarProps {
   // ── 1줄
-  tabs: Array<{ id: LensTabId; label: string; title?: string }>
+  /** badge — 탭 글자 옆 건수(알림 탭의 열린 것). 0 · 없음이면 숨긴다. */
+  tabs: Array<{ id: LensTabId; label: string; title?: string; badge?: number | null }>
   activeTab: LensTabId
   onSelectTab: (id: LensTabId) => void
   /** 월 이동 — 건별 시트·주차 검수가 기준 달로 쓴다. */
@@ -432,6 +433,14 @@ export default function LedgerTopBar({
                 className={`${SEG_BUTTON} px-3.5 text-[13px] ${selected ? "bg-[#084734] font-semibold text-white focus-visible:outline-white" : "text-[#31302E] hover:bg-[#F6F5F4]"}`}
               >
                 {tab.label}
+                {tab.badge ? (
+                  <span
+                    aria-label={`${tab.badge}건`}
+                    className={`ml-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-bold tabular-nums ${selected ? "bg-white text-[#084734]" : "bg-[#FBF1E0] text-[#7A520F]"}`}
+                  >
+                    {tab.badge > 99 ? "99+" : tab.badge}
+                  </span>
+                ) : null}
               </button>
             )
           })}

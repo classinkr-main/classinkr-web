@@ -1,0 +1,281 @@
+// 장부 "알림" 탭(렌즈 "alerts", 2026-12-05) 순수 함수 — 주차 확정이 필요한 것 · CRM과 다른 것.
+// 화면은 ledger/AlertsPanel.tsx. 기획: docs/active/rev-sheet-sync-alerts-plan-2026-12-04.md §3.5(시안 D · 알림 문구 규칙).
+//
+// "무조건 매출시트가 우선" — 이 탭은 읽기만 한다. 시트 · DB 에 쓰지 않고, 고치는 일은 링크(시트 그 행 · 콕핏)로 넘긴다.
+//  1. 주차 확정 필요: 화면이 가진 행에서, 끝난 주차(오늘 KST 가 든 주차보다 앞, 이번 달 · 지난달)의 확정 안 된 금액.
+//     카드 금액 · 확도는 보드 모델 그대로(cockpit-logic.unconfirmedWeekCards) — 새 산식 없음. 주차는 시트와 같은 월~일 규칙.
+//  2. CRM과 다름: 시트 CRM 대조 탭(gid 1900010)이 이미 계산한 고객별 차이(GET /api/admin/branch/alerts). 앱은 다시 계산하지 않는다.
+
+import type { ConfidenceKey } from "@/lib/branch/confidence-tokens"
+import { normalizedAccountKey } from "@/lib/branch/account-key"
+import { normalizeBranchMemberName } from "@/lib/branch/member-names"
+import type { CrmCheckDiff } from "@/lib/branch/parsers/crm-check"
+import { branchManagerMatches } from "@/lib/branch/personal-scope"
+import {
+  cockpitWeekLabel,
+  isPendingHandled,
+  ledgerWeekIndexOfDate,
+  nextLedgerWeek,
+  unconfirmedWeekCards,
+  weekCellKey,
+  type CockpitPendingCell,
+} from "./cockpit-logic"
+import type { LedgerRevenueRow, RevProductCategory } from "./shared"
+import { shiftMonth } from "./workbench-shared"
+
+// ── 주차 확정 필요 ────────────────────────────────────────────────────────────────────────────────
+
+export interface WeekConfirmAlert {
+  /** weekCellKey — `${rowId}::${month}::w${week}` */
+  key: string
+  rowId: string
+  customer: string
+  productCategory: Exclude<RevProductCategory, "all">
+  manager: string | null
+  team: string | null
+  /** '2. 매출' 탭 행 번호 — 없으면(장부에만 있는 새 행) null. */
+  sheetRow: number | null
+  month: string
+  /** 0~4 */
+  week: number
+  /** "11월 W4" */
+  weekLabel: string
+  amount: number
+  confidence: ConfidenceKey
+  /** 그 주차 뒤로 지나간 주차 칸 수(오늘이 든 주차까지). 1 = 바로 지난 주. */
+  overdueWeeks: number
+}
+
+/** 한 주차에서 다른 주차까지 몇 칸인가(장부 주차 칸 기준 — 2월은 W4 다음이 다음 달 W1). to 가 앞이면 0. 최대 12칸. */
+export function ledgerWeekSlotsBetween(from: { month: string; week: number }, to: { month: string; week: number }): number {
+  if (from.month > to.month || (from.month === to.month && from.week >= to.week)) return 0
+  let cursor = from
+  for (let step = 1; step <= 12; step += 1) {
+    cursor = nextLedgerWeek(cursor.month, cursor.week)
+    if (cursor.month > to.month || (cursor.month === to.month && cursor.week >= to.week)) return step
+  }
+  return 12
+}
+
+/** "지난 주에 확정 안 됨" · "2주째 미뤄짐" */
+export function overdueLabel(overdueWeeks: number): string {
+  return overdueWeeks <= 1 ? "지난 주에 확정 안 됨" : `${overdueWeeks}주째 미뤄짐`
+}
+
+/**
+ * 주차 확정이 필요한 것 — 끝난 주차(오늘이 든 주차보다 앞)의 확정 안 된 금액, 이번 달과 지난달만.
+ *  - 이번 달: W1 ~ (이번 주 - 1). 이번 주는 아직 안 끝났다(콕핏 "이번 주 확인"이 맡는다).
+ *  - 지난달: 모든 주차(2월이면 시트에 없는 W5 칸 값까지 — 콕핏과 같은 범위).
+ *  - 대기 초안이 이미 확정했거나 옮긴 칸(pendingCell)은 뺀다 — 체크 큐에 올라 있다.
+ * 정렬: 담당 → 오래 미뤄진 것 → 큰 금액.
+ */
+export function buildWeekConfirmAlerts(input: {
+  rows: LedgerRevenueRow[]
+  today: string
+  pendingCell?: (rowId: string, month: string, week: number) => CockpitPendingCell | null
+}): WeekConfirmAlert[] {
+  const month = input.today.slice(0, 7)
+  const current = { month, week: ledgerWeekIndexOfDate(input.today) }
+  const previous = shiftMonth(month, -1)
+  const found = [
+    ...unconfirmedWeekCards(input.rows, previous, 0, 4, input.today),
+    ...unconfirmedWeekCards(input.rows, month, 0, current.week - 1, input.today),
+  ]
+  const items: WeekConfirmAlert[] = []
+  for (const { card, month: cardMonth, week } of found) {
+    if (isPendingHandled(input.pendingCell?.(card.rowId, cardMonth, week))) continue
+    items.push({
+      key: weekCellKey(card.rowId, cardMonth, week),
+      rowId: card.rowId,
+      customer: card.customer,
+      productCategory: card.productCategory,
+      manager: card.manager,
+      team: card.team,
+      sheetRow: card.sheetRow,
+      month: cardMonth,
+      week,
+      weekLabel: cockpitWeekLabel(cardMonth, week),
+      amount: card.amount,
+      confidence: card.confidence,
+      overdueWeeks: Math.max(1, ledgerWeekSlotsBetween({ month: cardMonth, week }, current)),
+    })
+  }
+  items.sort(
+    (a, b) =>
+      managerSortKey(a.manager).localeCompare(managerSortKey(b.manager), "ko") ||
+      b.overdueWeeks - a.overdueWeeks ||
+      b.amount - a.amount ||
+      a.customer.localeCompare(b.customer, "ko"),
+  )
+  return items
+}
+
+// ── CRM과 다름 ──────────────────────────────────────────────────────────────────────────────────
+
+export interface CrmDiffAlert extends CrmCheckDiff {
+  /** `crm::<탭 행>` */
+  key: string
+  /** 매칭한 장부 행(고객 이름 정규화 키) — 없으면 null(시트 행 링크를 숨긴다). */
+  rowId: string | null
+  sheetRow: number | null
+  /** 그 줄에 확인 메모가 붙어 있다 — 누군가 보고 있다("확인 중"). 배지 수에서 뺀다. */
+  handled: boolean
+}
+
+type MatchRow = Pick<LedgerRevenueRow, "id" | "customer" | "manager" | "sheetRow" | "monthlyPayments">
+
+/**
+ * CRM 대조 줄 → 장부 행. 고객 이름은 장부가 고객을 묶는 키(normalizedAccountKey)로 맞춘다. 한 고객에 행이 여럿(제품별)이면
+ * 같은 담당 → 그 달 금액이 있는 행 → 시트 위쪽 행 순. 시트 행 번호가 있는 행만 링크가 된다.
+ */
+export function matchCrmDiffsToRows(diffs: readonly CrmCheckDiff[], rows: readonly MatchRow[]): CrmDiffAlert[] {
+  const byKey = new Map<string, MatchRow[]>()
+  for (const row of rows) {
+    const key = normalizedAccountKey(row.customer)
+    if (!key) continue
+    const list = byKey.get(key)
+    if (list) list.push(row)
+    else byKey.set(key, [row])
+  }
+  return diffs.map((diff) => {
+    const candidates = byKey.get(normalizedAccountKey(diff.customer)) ?? []
+    const score = (row: MatchRow) =>
+      (diff.manager && branchManagerMatches(row.manager, diff.manager) ? 4 : 0) +
+      (diff.month && Number(row.monthlyPayments?.[diff.month] ?? 0) !== 0 ? 2 : 0) +
+      (row.sheetRow != null ? 1 : 0)
+    const best = candidates
+      .slice()
+      .sort((a, b) => score(b) - score(a) || (a.sheetRow ?? Number.MAX_SAFE_INTEGER) - (b.sheetRow ?? Number.MAX_SAFE_INTEGER))[0]
+    return {
+      ...diff,
+      key: `crm::${diff.tabRow}`,
+      rowId: best?.id ?? null,
+      sheetRow: best?.sheetRow ?? null,
+      handled: diff.memo != null,
+    }
+  })
+}
+
+/**
+ * 담당 범위 · 검색으로 거른다. managers 가 비면 전체. query 는 공백으로 나눈 낱말이 모두 고객 · 담당 · 구분 어딘가에 있어야 한다.
+ * 정렬: 담당 → 아직 아무도 안 본 것 먼저 → 차이 큰 순.
+ */
+export function scopeCrmDiffAlerts(items: readonly CrmDiffAlert[], managers: ReadonlySet<string>, query = ""): CrmDiffAlert[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  return items
+    .filter((item) => managers.size === 0 || Array.from(managers).some((manager) => branchManagerMatches(item.manager, manager)))
+    .filter((item) => {
+      if (tokens.length === 0) return true
+      const hay = [item.customer, item.manager ?? "", item.kind ?? ""].join(" ").toLowerCase()
+      return tokens.every((token) => hay.includes(token))
+    })
+    .sort(
+      (a, b) =>
+        managerSortKey(a.manager).localeCompare(managerSortKey(b.manager), "ko") ||
+        Number(a.handled) - Number(b.handled) ||
+        Math.abs(b.diff ?? 0) - Math.abs(a.diff ?? 0) ||
+        a.customer.localeCompare(b.customer, "ko"),
+    )
+}
+
+// ── 요약 · 묶음 ─────────────────────────────────────────────────────────────────────────────────
+
+const NO_MANAGER = "담당 없음"
+
+function managerSortKey(manager: string | null | undefined): string {
+  return normalizeBranchMemberName(manager) ?? "￿"
+}
+
+/** 화면에 보일 담당 이름 — 별칭은 정규 이름으로, 비면 "담당 없음". */
+export function alertManagerName(manager: string | null | undefined): string {
+  return normalizeBranchMemberName(manager) ?? NO_MANAGER
+}
+
+/** 머리글자 원 — 한글 이름은 첫 글자, 영문은 첫 글자 대문자. */
+export function managerInitial(manager: string | null | undefined): string {
+  const name = normalizeBranchMemberName(manager)
+  if (!name) return "?"
+  return Array.from(name)[0]!.toUpperCase()
+}
+
+export interface AlertManagerCount {
+  /** alertManagerName 결과 */
+  manager: string
+  /** 원래 값(담당 범위로 거를 때 쓴다) — 담당 없음이면 null */
+  raw: string | null
+  week: number
+  crm: number
+  /** 확인 메모가 없는 CRM 줄 수 */
+  crmOpen: number
+}
+
+/** 담당별 건수 — 많은 순(같으면 이름 순). */
+export function alertManagerCounts(week: readonly WeekConfirmAlert[], crm: readonly CrmDiffAlert[]): AlertManagerCount[] {
+  const map = new Map<string, AlertManagerCount>()
+  const at = (manager: string | null) => {
+    const name = alertManagerName(manager)
+    let entry = map.get(name)
+    if (!entry) {
+      entry = { manager: name, raw: normalizeBranchMemberName(manager), week: 0, crm: 0, crmOpen: 0 }
+      map.set(name, entry)
+    }
+    return entry
+  }
+  for (const item of week) at(item.manager).week += 1
+  for (const item of crm) {
+    const entry = at(item.manager)
+    entry.crm += 1
+    if (!item.handled) entry.crmOpen += 1
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => b.week + b.crm - (a.week + a.crm) || a.manager.localeCompare(b.manager, "ko"),
+  )
+}
+
+/** 탭 배지 — 지금 범위에서 열린 것(주차 확정 필요 + 아무도 안 본 CRM 차이). */
+export function alertsOpenCount(week: readonly WeekConfirmAlert[], crm: readonly CrmDiffAlert[]): number {
+  return week.length + crm.filter((item) => !item.handled).length
+}
+
+/** 담당별로 묶는다(입력 순서 유지 — 위 정렬이 담당 순이다). */
+export function groupAlertsByManager<T extends { manager: string | null }>(items: readonly T[]): Array<{ manager: string; items: T[] }> {
+  const groups: Array<{ manager: string; items: T[] }> = []
+  const index = new Map<string, number>()
+  for (const item of items) {
+    const name = alertManagerName(item.manager)
+    const at = index.get(name)
+    if (at == null) {
+      index.set(name, groups.length)
+      groups.push({ manager: name, items: [item] })
+    } else {
+      groups[at].items.push(item)
+    }
+  }
+  return groups
+}
+
+// ── 문구 ────────────────────────────────────────────────────────────────────────────────────────
+
+/** 'YYYY-MM' → "11월". 못 읽은 달은 원문(없으면 "달 모름"). */
+export function alertMonthLabel(month: string | null, raw = ""): string {
+  if (month && /^\d{4}-\d{2}$/.test(month)) return `${Number(month.slice(5, 7))}월`
+  return raw.trim() || "달 모름"
+}
+
+/** CRM 기준 시각 원문 "2026-12-04 15:50" → "12/4 15:50". 모양이 다르면 원문. */
+export function crmBaseAtLabel(baseAt: string | null): string | null {
+  if (!baseAt) return null
+  const match = /(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?:[ T]+(\d{1,2}):(\d{2}))?/.exec(baseAt)
+  if (!match) return baseAt.trim() || null
+  const day = `${Number(match[2])}/${Number(match[3])}`
+  return match[4] != null ? `${day} ${match[4].padStart(2, "0")}:${match[5]}` : day
+}
+
+/** ISO 시각 → KST "HH:mm". 읽을 수 없으면 null. */
+export function kstClockLabel(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  const time = Date.parse(iso)
+  if (!Number.isFinite(time)) return null
+  const kst = new Date(time + 9 * 60 * 60 * 1000)
+  return `${String(kst.getUTCHours()).padStart(2, "0")}:${String(kst.getUTCMinutes()).padStart(2, "0")}`
+}

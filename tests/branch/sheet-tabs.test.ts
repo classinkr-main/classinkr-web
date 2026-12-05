@@ -39,6 +39,16 @@ describe("sheet-tabs — 순수 규칙", () => {
     expect(nominalBranchRange("rev")).toBe("'2. 매출'!A1:DF1000")
     expect(nominalBranchRange("dsh")).toBe("'1. 대시보드'!A1:W300")
     expect(nominalBranchRange("kpi")).toBe("'3. KPI'!A1:AL200")
+    // CRM 대조 탭(장부 "알림" 탭) — A~L 만(N~S 메모 입력 칸은 읽지 않는다).
+    expect(nominalBranchRange("crm")).toBe("'4 CRM점검'!A1:L1000")
+  })
+
+  it("CRM 점검 탭 — gid 1900010 으로 찾고, 없으면 옛 이름 '4. CRM'", () => {
+    const renamed = V2_TABS.map((t) => (t.sheetId === 1900010 ? { ...t, title: "4 CRM점검" } : t))
+    expect(resolveBranchTab(renamed, "crm", {})).toMatchObject({ sheetId: 1900010, title: "4 CRM점검", range: "'4 CRM점검'!A1:L1000", resolvedBy: "gid" })
+    const moved = V2_TABS.map((t) => (t.sheetId === 1900010 ? { ...t, sheetId: 42 } : t))
+    expect(resolveBranchTab(moved, "crm", {})).toMatchObject({ sheetId: 42, title: "4. CRM", resolvedBy: "title" })
+    expect(() => resolveBranchTab(V2_TABS.filter((t) => t.sheetId !== 1900010), "crm", {})).toThrow(BranchSheetTabMissingError)
   })
 
   it("탭 이름의 작은따옴표는 두 번 쓴다", () => {

@@ -38,11 +38,14 @@ function sheetRow(overrides: Partial<LedgerRevenueRow> & { id: string; customer:
   } as LedgerRevenueRow
 }
 
-describe("주차 — 달력 구획(1–7 · 8–14 · 15–21 · 22–28 · 29~)", () => {
+describe("주차 — 시트와 같은 월~일 주(W1 = 1일, W2.. = 그 뒤 월요일마다 · lib/branch/sheet-weeks)", () => {
   it("날짜 → 그 달 주차", () => {
+    // 2026-12: 시작일 1 · 7 · 14 · 21 · 28(12/7 이 월요일). 예전 1 · 8 · 15 · 22 · 29 구획이 아니다.
     expect(ledgerWeekIndexOfDate("2026-12-01")).toBe(0)
-    expect(ledgerWeekIndexOfDate("2026-12-07")).toBe(0)
+    expect(ledgerWeekIndexOfDate("2026-12-06")).toBe(0)
+    expect(ledgerWeekIndexOfDate("2026-12-07")).toBe(1)
     expect(ledgerWeekIndexOfDate("2026-12-08")).toBe(1)
+    expect(ledgerWeekIndexOfDate("2026-12-21")).toBe(3)
     expect(ledgerWeekIndexOfDate("2026-12-22")).toBe(3)
     expect(ledgerWeekIndexOfDate("2026-12-31")).toBe(4)
   })

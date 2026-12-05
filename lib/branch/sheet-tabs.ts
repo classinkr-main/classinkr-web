@@ -8,7 +8,7 @@
 // 읽기 함수(캐시·재시도·gid 검증)는 lib/branch/google-sheets.ts 의 readBranchTab 이다. 시트 쓰기(sheet-writeback)는
 // 따로 범위를 가진다.
 
-export type BranchSheetTabKey = "rev" | "dsh" | "kpi"
+export type BranchSheetTabKey = "rev" | "dsh" | "kpi" | "crm"
 
 /** 탭 gid(sheetId) 기본값 — 스프레드시트 URL 의 `#gid=` 값. 이름이 바뀌어도 그대로다. */
 export const BRANCH_SHEET_GIDS = {
@@ -20,11 +20,17 @@ export const BRANCH_SHEET_GIDS = {
   kpi: 871290965,
   /** '3. 수정필요' — 다른 매니저의 확인용 탭. 앱은 읽기 전용(지금은 읽지 않음). */
   fixNeeded: 1900002,
-  /** '4. CRM' — 읽기 전용(지금은 읽지 않음). */
+  /** '4 CRM점검'(옛 '4. CRM') — NEO 수금 대조. 읽기 전용 — 장부 "알림" 탭이 읽는다(lib/branch/read-crm-check.ts). */
   crm: 1900010,
   /** '5. 수정이력' — 읽기 전용(지금은 읽지 않음). */
   editLog: 1900007,
 } as const
+
+/**
+ * CRM 대조 탭 읽기(lib/branch/read-crm-check.ts)의 캐시 태그 — 동기화가 시트를 읽고 끝나면 만료한다(lib/server/sync-cache-tags.ts).
+ * 여기 두는 까닭: 캐시 묶음 모듈이 시트 읽기 모듈(googleapis)을 끌어오지 않게.
+ */
+export const BRANCH_SHEET_CRM_CHECK_CACHE_TAG = "branch-sheet-crm-check"
 
 export interface BranchSheetTabSpec {
   key: BranchSheetTabKey
@@ -46,6 +52,8 @@ export const BRANCH_SHEET_TABS: Record<BranchSheetTabKey, BranchSheetTabSpec> = 
   rev: { key: "rev", label: "매출(REV)", gid: BRANCH_SHEET_GIDS.rev, gidEnv: "BRANCH_REV_SHEET_GID", titleCandidates: ["2. 매출", "2. REV"], cells: "A1:DF1000" },
   dsh: { key: "dsh", label: "대시보드(DSH)", gid: BRANCH_SHEET_GIDS.dsh, gidEnv: "BRANCH_DSH_SHEET_GID", titleCandidates: ["1. 대시보드", "1. DSH"], cells: "A1:W300" },
   kpi: { key: "kpi", label: "KPI", gid: BRANCH_SHEET_GIDS.kpi, gidEnv: "BRANCH_KPI_SHEET_GID", titleCandidates: ["3. KPI"], cells: "A1:AL200" },
+  // CRM 대조 탭(2026-12-05 '4 CRM점검') — A~L 만 읽는다: A~G 월별 상세 · I~L 그 줄의 확인 메모. N~S 는 메모 입력 칸이라 읽지 않는다.
+  crm: { key: "crm", label: "CRM 점검", gid: BRANCH_SHEET_GIDS.crm, gidEnv: "BRANCH_CRM_SHEET_GID", titleCandidates: ["4 CRM점검", "4. CRM"], cells: "A1:L1000" },
 }
 
 type EnvLike = Record<string, string | undefined>

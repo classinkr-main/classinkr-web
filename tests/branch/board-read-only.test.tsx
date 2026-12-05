@@ -98,9 +98,9 @@ describe("보드 배선 — 편집 핸들러가 걸려 있지 않다(소스 스�
     }
   })
 
-  it("보드에서는 새 입력 버튼 · 빠른 작업(FAB) · 레일(상세 · 입력 · 체크 큐)을 두지 않는다", () => {
-    expect(workbench).toContain('onNewEntry={lens !== "cockpit" && lens !== "board" ? () => selectRailView("input") : null}')
-    expect(workbench).toContain('{sidePanelCollapsed && lens !== "cockpit" && lens !== "board" && (')
-    expect(workbench).toContain('{!sidePanelCollapsed && lens !== "board" && (lens !== "cockpit" || railView === "queue") && (')
+  it("보드 · 알림에서는 새 입력 버튼 · 빠른 작업(FAB) · 레일(상세 · 입력 · 체크 큐)을 두지 않는다", () => {
+    expect(workbench).toContain('onNewEntry={lens !== "cockpit" && lens !== "board" && lens !== "alerts" ? () => selectRailView("input") : null}')
+    expect(workbench).toContain('{sidePanelCollapsed && lens !== "cockpit" && lens !== "board" && lens !== "alerts" && (')
+    expect(workbench).toContain('{!sidePanelCollapsed && lens !== "board" && lens !== "alerts" && (lens !== "cockpit" || railView === "queue") && (')
   })
 })
