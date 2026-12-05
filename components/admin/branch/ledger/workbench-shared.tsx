@@ -36,7 +36,7 @@ import {
   type RevWeekPoint,
 } from "./shared"
 
-type LedgerLens = "ledger" | "dsh" | "rev" | "board" | "cockpit" | "alerts"
+type LedgerLens = "ledger" | "dsh" | "rev" | "board" | "cockpit"
 type RailView = "detail" | "input" | "queue"
 type RevSortKey = "customer" | "product" | "manager" | "team" | "region" | "month" | "revenue" | "annual" | "origin"
 type RevSortDirection = "asc" | "desc"
@@ -164,7 +164,6 @@ const LENSES: Array<{ id: LedgerLens; label: string; description: string }> = [
   { id: "rev", label: "REV", description: "주차·목표 수치 검수와 행 상세" },
   { id: "board", label: "보드", description: "주차 Forecast 칸반 · 확정/고확도/예정 카드 검수" },
   { id: "cockpit", label: "콕핏", description: "내 딜 목록 → 우측 빠른 입력에서 주차별 확도 (콕핏 입력)" },
-  { id: "alerts", label: "알림", description: "주차 확정이 필요한 것 · CRM 수금과 다른 것 — 보기 전용, 고치는 곳은 시트 · 콕핏" },
 ]
 // 탭 줄에 보이는 렌즈(2026-10-26 장부·REV 통합). REV 는 탭이 아니라 장부 탭 안의 "주차 검수" 보기다 —
 // 렌즈 값(rev)·?lens=rev 딥링크는 그대로 두고, 탭 줄에서만 장부 탭 하나로 보인다.

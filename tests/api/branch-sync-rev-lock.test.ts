@@ -141,7 +141,7 @@ describe("GET /api/cron/sync-branch — 시트 고정 뒤", () => {
     const body = await response.json()
 
     expect(response.status).toBe(200)
-    expect(runAll).toHaveBeenCalledWith({ trigger: "cron", onlyIfChanged: true })
+    expect(runAll).toHaveBeenCalledWith({ trigger: "cron" })
     expect(body.outcome).toBe("done")
     expect(runBranchRevLinkMaintenance).not.toHaveBeenCalled()
     expect(expiredTags()).toEqual(expect.arrayContaining(["branch-dsh", "branch-hw"]))

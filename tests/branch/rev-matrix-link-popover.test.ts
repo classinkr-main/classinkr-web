@@ -87,8 +87,7 @@ describe("1열 다이어트 — 딜행·그룹 소계행은 이름+서브라인+
   it("계보(시트 N행·원천)는 우측 레일 행 상세 헤더 아래 뮤트 라인으로 이동, sheetRow 없으면 생략", () => {
     const source = read(workbenchPath)
     expect(source).toContain("{selectedRow.sheetRow != null && (")
-    // 탭 이름은 서버 tabTitle(없으면 '2. 매출') — 2026-12-04 '2. REV' 에서 바뀜.
-    expect(source).toContain("시트 '${sheetTabTitle}' ${selectedRow.sheetRow}행 · 원천 ${revRowSourceLabel}")
+    expect(source).toContain("시트 '2. REV' ${selectedRow.sheetRow}행 · 원천 ${revRowSourceLabel}")
   })
 
   it("우측 레일(상세 단계)의 미연결 배지는 원클릭 직행 링크를 유지한다(팝오버 아님)", () => {

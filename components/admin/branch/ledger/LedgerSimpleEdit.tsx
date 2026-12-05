@@ -14,7 +14,6 @@ import {
   type ApplySheetOutcome,
   type SheetHint,
   type SheetWriteMode,
-  DEFAULT_REV_TAB_TITLE,
 } from "./sheet-write-view"
 
 // 장부(A안) 입력·수정 — 칸 안에서 바로(금액 + 확도 글자 띠 예·고·확) + 시안 3(확인·반영을 하단 한 줄로).
@@ -355,9 +354,9 @@ export interface ApprovalOutcome {
 }
 
 /** 반영 확인 문구 — 시트 쓰기가 켜져 있으면 시트와 장부에 함께 쓴다고 말한다. */
-export function approvalConfirmText(count: number, total: number, sheetWriteMode: SheetWriteMode, tabTitle: string = DEFAULT_REV_TAB_TITLE): string {
+export function approvalConfirmText(count: number, total: number, sheetWriteMode: SheetWriteMode): string {
   return sheetWriteMode === "on"
-    ? `${count}건 · ¥${cnyExact(total)}을 시트(${tabTitle})와 장부에 반영합니다`
+    ? `${count}건 · ¥${cnyExact(total)}을 시트(2. REV)와 장부에 반영합니다`
     : `${count}건 · ¥${cnyExact(total)}을 장부에 반영합니다`
 }
 
@@ -407,7 +406,7 @@ function writeApprovalBarCollapsed(collapsed: boolean) {
 export function ApprovalBar({ drafts, serverQueue, sheetWriteMode = "off", applyBusy = false, onCheck, onApply, onShowAll }: {
   drafts: LedgerDraft[]
   serverQueue: boolean
-  /** REV 시트 쓰기 스위치 — on 이면 확인 문구가 시트(매출 탭)와 장부에 반영한다고 말한다. */
+  /** REV 시트 쓰기 스위치 — on 이면 확인 문구가 시트(2. REV)와 장부에 반영한다고 말한다. */
   sheetWriteMode?: SheetWriteMode
   /** F-20: 다른 곳(큐 일괄·줄 적용)에서 반영 요청이 나가 있다(훅 applyBusy) — 버튼을 잠그고 "반영 중…"으로 보인다. */
   applyBusy?: boolean

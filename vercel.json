@@ -37,7 +37,7 @@
     },
     {
       "path": "/api/cron/sync-branch",
-      "schedule": "*/15 0-13 * * *"
+      "schedule": "0 0,4,8 * * *"
     },
     {
       "path": "/api/cron/sync-branch-insights",

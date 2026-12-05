@@ -1,9 +1,9 @@
 import "server-only"
 
 import { unstable_cache } from "next/cache"
-import { readBranchTab, envSheetId } from "@/lib/branch/google-sheets"
-import { parseDsh, type DshOutput } from "@/lib/branch/parsers/dsh"
-import { parseKpiBlocks, type KpiBlocks } from "@/lib/branch/parsers/kpi"
+import { readRangeWithFormat, envSheetId } from "@/lib/branch/google-sheets"
+import { parseDsh, DSH_RANGE, type DshOutput } from "@/lib/branch/parsers/dsh"
+import { parseKpiBlocks, KPI_RANGE, type KpiBlocks } from "@/lib/branch/parsers/kpi"
 import { getActiveImportRunInfo, readDshFromActiveImport, readKpiBlocksFromActiveImport } from "@/lib/repositories/sales-ledger-imports"
 import {
   BRANCH_DSH_CACHE_TAG,
@@ -18,16 +18,15 @@ import {
 // 시트 접근이 끊겨도 summary/kpi/insights가 마지막 스냅샷으로 계속 응답한다.
 // 시트 편집 반영 시점도 "요청당 60초 재읽기"가 아니라 "마지막 동기화"로 바뀐다 —
 // SyncStatusBar의 시트-신선도 경고(sheetModifiedAt vs lastSync)가 그 간극을 알린다.
-// ③은 탭을 이름이 아니라 gid 로 찾는다('1. 대시보드'·'3. KPI' — lib/branch/sheet-tabs.ts). 탭이 없으면 "시트 구조 변경"으로 던진다.
 
 const readLiveDsh = unstable_cache(
-  async (fiscalYear: number) => parseDsh((await readBranchTab(envSheetId("dashboard"), "dsh")).grid, fiscalYear),
+  async (fiscalYear: number) => parseDsh(await readRangeWithFormat(envSheetId("dashboard"), DSH_RANGE), fiscalYear),
   ["branch-dsh-live-fallback"],
   { revalidate: 60, tags: [BRANCH_DSH_CACHE_TAG] },
 )
 
 const readLiveKpiBlocks = unstable_cache(
-  async () => parseKpiBlocks((await readBranchTab(envSheetId("dashboard"), "kpi")).grid),
+  async () => parseKpiBlocks(await readRangeWithFormat(envSheetId("dashboard"), KPI_RANGE)),
   ["branch-kpi-live-fallback"],
   { revalidate: 60, tags: [BRANCH_KPI_CACHE_TAG] },
 )

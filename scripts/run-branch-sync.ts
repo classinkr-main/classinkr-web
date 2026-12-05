@@ -33,8 +33,7 @@ async function main() {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, { auth: { persistSession: false } })
 
   // Lazy-import parsers (they don't depend on server-only)
-  const { parseRev } = await import("../lib/branch/parsers/rev.ts" as string)
-  const { resolveBranchTab, toSheetTabMetas } = await import("../lib/branch/sheet-tabs.ts" as string)
+  const { parseRev, REV_RANGE } = await import("../lib/branch/parsers/rev.ts" as string)
   const { parseInbound, parseOutbound, parseStock, parseSalesMonthly, HW_RANGES } = await import("../lib/branch/parsers/hw.ts" as string)
   const { fyOf, fiscalYearOfYm } = await import("../lib/branch/fiscal.ts" as string)
   const { planSyncParts, syncRunSourceFor } = await import("../lib/branch/sync/sync-parts.ts" as string)
@@ -94,11 +93,8 @@ async function main() {
     // REV — 계획에 rev 가 있을 때만(시트 고정 중에는 --rev-snapshot-reread 없이는 건너뛴다).
     let revCount = 0
     if (readRev) {
-      // 탭은 이름이 아니라 gid 로 찾는다('2. 매출', 옛 '2. REV' — lib/branch/sheet-tabs.ts). 없으면 "시트 구조 변경"으로 던진다.
-      const meta = await sheets.spreadsheets.get({ spreadsheetId: dashId, fields: "sheets.properties(sheetId,title)" })
-      const revTab = resolveBranchTab(toSheetTabMetas(meta.data.sheets), "rev")
-      console.log(`\n→ Reading REV ${revTab.range} (gid ${revTab.sheetId}, ${revTab.resolvedBy})…`)
-      const revGrid = await readWithFormat(dashId, revTab.range)
+      console.log(`\n→ Reading REV ${REV_RANGE}…`)
+      const revGrid = await readWithFormat(dashId, REV_RANGE)
       console.log(`  rows=${revGrid.length}`)
       const revRows = parseRev(revGrid, { refFy: revRefFy }).map((p: Record<string, unknown>) => ({
         sheet_row: p.sheet_row, customer_name: p.customer_name, branch_contact: p.branch_contact,

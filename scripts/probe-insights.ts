@@ -21,9 +21,8 @@ async function main() {
   })
   const sheets = google.sheets({ version: "v4", auth })
 
-  const { parseDsh } = await import("../lib/branch/parsers/dsh.ts" as string)
-  const { parseKpi } = await import("../lib/branch/parsers/kpi.ts" as string)
-  const { resolveBranchTab, toSheetTabMetas } = await import("../lib/branch/sheet-tabs.ts" as string)
+  const { parseDsh, DSH_RANGE } = await import("../lib/branch/parsers/dsh.ts" as string)
+  const { parseKpi, KPI_RANGE } = await import("../lib/branch/parsers/kpi.ts" as string)
   const { fyOf } = await import("../lib/branch/fiscal.ts" as string)
   const { buildInsightInput } = await import("../lib/branch/insights/input-builder.ts" as string)
 
@@ -43,10 +42,8 @@ async function main() {
 
   const dashId = process.env.GOOGLE_BRANCH_DASHBOARD_SHEET_ID!
   const refFy = fyOf(new Date())
-  // 탭은 gid 로 찾는다(lib/branch/sheet-tabs.ts — '1. 대시보드'·'3. KPI').
-  const tabs = toSheetTabMetas((await sheets.spreadsheets.get({ spreadsheetId: dashId, fields: "sheets.properties(sheetId,title)" })).data.sheets)
-  const dsh = parseDsh(await readWithFormat(dashId, resolveBranchTab(tabs, "dsh").range), refFy)
-  const kpi = parseKpi(await readWithFormat(dashId, resolveBranchTab(tabs, "kpi").range))
+  const dsh = parseDsh(await readWithFormat(dashId, DSH_RANGE), refFy)
+  const kpi = parseKpi(await readWithFormat(dashId, KPI_RANGE))
   const { data: deals } = await sb.from("branch_rev_deals").select("*")
   const { data: events } = await sb.from("public_events").select("*")
   const eventsTransformed = (events ?? []).map((e) => ({ title: e.title, startsAt: e.starts_at, location: e.location }))

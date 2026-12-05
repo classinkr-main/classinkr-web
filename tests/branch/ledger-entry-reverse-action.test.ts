@@ -129,7 +129,7 @@ describe("적용 초안 안전망 — 상쇄된 draft를 대체 표시에서 제
     const source = workbenchSource()
     const start = source.indexOf("const ledgerOverlay = useMemo(")
     expect(start).toBeGreaterThan(-1)
-    const block = source.slice(start, source.indexOf("const sheetRowById = useMemo", start))
+    const block = source.slice(start, source.indexOf("const rows = ledgerOverlay.rows", start))
     expect(block).toContain("reversedDraftIds,")
     expect(block).toMatch(/\[sheetRows, ledgerEntries, drafts, reversedDraftIds, [^\]]*\]/)
   })

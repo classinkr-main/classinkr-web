@@ -197,11 +197,6 @@ export interface DraftSaveResult {
   /** 웨이브 7 2단(I4): 서버 검증 거부(400) 문구 그대로(예: "감액은 장부 가감으로 처리하세요…") —
       큐 강등·로컬 폴백 없이 이 문구만 노출한다. */
   validationMessage?: string
-  /**
-   * 바로 저장(T-D1)으로 시트에 바로 썼을 때의 결과 — 있으면 큐 문구("체크 큐에서 검수") 대신 이것을 말한다.
-   * ok: 시트에 들어갔다 · queued: 시트 쓰기가 꺼져 예전 큐로 들어갔다 · message: 서버 문구(거절이면 그대로).
-   */
-  directOutcome?: { ok: boolean; queued?: boolean; message: string }
 }
 
 // M9-2 — DraftSaveResult → 저장 인라인 피드백({kind, text}) 매핑 SSOT. 콕핏 편집기·입력 레일의
@@ -212,12 +207,6 @@ export interface DraftSaveResult {
 export function resultToDraftFeedback(
   result: DraftSaveResult,
 ): { kind: "success" | "error" | "warning"; text: string } {
-  if (result.directOutcome) {
-    // 바로 저장(T-D1) — 시트에 바로 썼거나(성공) 거절됐다(서버 문구 그대로). 꺼짐이면 예전 큐로 들어갔다.
-    const outcome = result.directOutcome
-    if (outcome.queued) return { kind: "success", text: "시트 쓰기가 꺼져 있어 체크 큐에 넣었습니다 — 체크 큐에서 반영하면 장부에 들어갑니다." }
-    return outcome.ok ? { kind: "success", text: outcome.message || "시트에 저장했습니다." } : { kind: "error", text: outcome.message }
-  }
   if (result.conflict) {
     // 낙관적 잠금 충돌(409) — 이번 수정 미반영, 큐 해당 초안은 서버 현재본으로 새로고침됨.
     return { kind: "error", text: DRAFT_CONFLICT_MESSAGE }

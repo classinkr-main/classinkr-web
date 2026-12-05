@@ -30,8 +30,7 @@ describe("pendingMonthAmount — 미확정분 안에서만 예정 몫을 뗀다"
 describe("nextPendingTransition — 가장 이른 예정 칸의 주차·시작일", () => {
   it("여러 달 중 가장 이른 시작일, 월 합계 칸은 week 0 = 1일", () => {
     const source = { pending_weeks: { "2026-10": [5, 4], "2026-11": [0] } }
-    // 월~일 주(lib/branch/sheet-weeks.ts) — 2026-10-01 은 목요일이라 w4 는 19일(월)에 시작한다.
-    expect(nextPendingTransition(source, ["2026-11", "2026-10"])).toEqual({ week: 4, start: "2026-10-19" })
+    expect(nextPendingTransition(source, ["2026-11", "2026-10"])).toEqual({ week: 4, start: "2026-10-22" })
     expect(nextPendingTransition(source, ["2026-11"])).toEqual({ week: 0, start: "2026-11-01" })
     expect(nextPendingTransition({ pending_weeks: null }, ["2026-10"])).toBeNull()
   })
@@ -68,7 +67,7 @@ describe("파서 → 캐논 → 예정 분해 왕복", () => {
     expect(pending).toBe(46970)
     expect(split.expected - pending).toBe(900)
     expect(split.confirmed + split.highConfidence + split.expected).toBe(total)
-    expect(nextPendingTransition(deal, ["2026-10"])).toEqual({ week: 4, start: "2026-10-19" })
+    expect(nextPendingTransition(deal, ["2026-10"])).toEqual({ week: 4, start: "2026-10-22" })
   })
 })
 

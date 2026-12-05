@@ -1,6 +1,6 @@
 // 코덱스 감사 성능 3건(2026-07-24) 회귀 방지 — 렌더 하네스가 없어 소스 스캔 관례를 따른다
 // (input-rail-weekly-split.test.ts와 동일 관례).
-//  1) 콕핏(CockpitWorkspace·CockpitEditor — 2026-12-04 예전 CockpitDealList 를 대신)·입력 레일(InputRailSection)은 기본 화면
+//  1) 콕핏 2-pane(CockpitDealList·CockpitEditor)·입력 레일(InputRailSection)은 기본 화면
 //     (REV 렌즈 + 접힌 레일)에서 렌더되지 않는다 — DshNumericGrid 관례대로 dynamic 지연 로드.
 //  2) KPI fetch는 우측 레일 "행 상세"의 담당자 KPI 박스에만 쓰인다 — 레일 열림 + detail +
 //     행 선택일 때만 시작한다(마운트 즉시 fetch 금지).
@@ -19,9 +19,9 @@ function read(path: string) {
 }
 
 describe("콕핏·입력 레일 지연 로드(dynamic)", () => {
-  it("InputRailSection·CockpitWorkspace·CockpitEditor는 정적 import가 아니라 dynamic이다", () => {
+  it("InputRailSection·CockpitDealList·CockpitEditor는 정적 import가 아니라 dynamic이다", () => {
     const source = read(workbenchPath)
-    for (const name of ["InputRailSection", "CockpitWorkspace", "CockpitEditor"]) {
+    for (const name of ["InputRailSection", "CockpitDealList", "CockpitEditor"]) {
       expect(source).toContain(`const ${name} = dynamic(() => import("./ledger/${name}").then((m) => m.${name})`)
       expect(source).not.toContain(`import { ${name} } from "./ledger/${name}"`)
     }

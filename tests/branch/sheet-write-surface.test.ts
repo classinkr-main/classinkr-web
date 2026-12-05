@@ -29,10 +29,7 @@ const SHEETS_WRITE_ALLOWED = [
   "scripts/assign-rev-row-ids.ts",
 ]
 
-const STRUCTURAL_RE = /\b(?:insertDimension|deleteDimension|copyPaste|cutPaste|moveDimension)\b/
-const STRUCTURAL_ALLOWED = ["lib/branch/sheet-writeback/new-row.ts"]
-
-const APPLY_CALL_RE =/\bapplyBranchSalesLedgerDraft(?:IfUnchanged)?\s*\(/
+const APPLY_CALL_RE = /\bapplyBranchSalesLedgerDraft(?:IfUnchanged)?\s*\(/
 const APPLY_CALL_ALLOWED = [
   "lib/branch/sheet-writeback/apply-service.ts",
   "lib/repositories/branch-sales-ledger-drafts.ts", // 정의
@@ -97,17 +94,6 @@ describe("시트 쓰기 표면 래칫", () => {
   it("applyBranchSalesLedgerDraft(IfUnchanged)( 호출은 반영 서비스와 정의 파일에만 — 라우트는 서비스를 거친다", () => {
     const offenders = matching(APPLY_CALL_RE).filter((file) => !APPLY_CALL_ALLOWED.includes(file))
     expect(offenders).toEqual([])
-  })
-
-  // 양방향 싱크 P2-1(2026-12-04): 새 고객 행 끼우기는 행 구조를 바꾸는 요청(insertDimension)과 수식 복사(copyPaste)를 쓴다.
-  // 그 요청을 만드는 곳은 new-row.ts 하나뿐이고(허용 목록 검사 assertNewRowRequestsAllowed 도 같은 파일), 보내는 곳은
-  // sheets-client.ts insertRowAndReadBack 하나다. 다른 파일이 행·열 구조 요청을 만들기 시작하면 여기서 잡는다.
-  it("행·열 구조 요청(insertDimension·deleteDimension·copyPaste·cutPaste·moveDimension)은 new-row.ts 에만", () => {
-    const offenders = matching(STRUCTURAL_RE).filter((file) => !STRUCTURAL_ALLOWED.includes(file))
-    expect(offenders).toEqual([])
-    expect(matching(STRUCTURAL_RE)).toEqual(STRUCTURAL_ALLOWED)
-    expect(STRUCTURAL_RE.test("{ insertDimension: { range } }")).toBe(true)
-    expect(STRUCTURAL_RE.test("copyPaste: {")).toBe(true)
   })
 
   it("판정 정규식이 실제 호출 꼴을 잡는다", () => {

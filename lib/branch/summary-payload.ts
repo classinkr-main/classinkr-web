@@ -19,7 +19,6 @@ import { confirmedMonthAmount } from "@/lib/branch/computations/rev-confirmed"
 import { listMembersByTeam } from "@/lib/branch/computations/pacing"
 import { summarizeCampaigns } from "@/lib/branch/computations/campaigns"
 import { getRecentSyncRuns } from "@/lib/repositories/branch-sync"
-import { BRANCH_SYNC_RUN_HISTORY_WINDOW } from "@/lib/branch/sync/schedule"
 import { latestRevSyncRun } from "@/lib/branch/data-source-freshness"
 import { currentRevSheetLock, revSheetLockView } from "@/lib/branch/rev-sheet-lock"
 import { computeSyncFailureStreak, isPermissionError, type SyncSourceKey } from "@/lib/branch/sync/failure-streak"
@@ -296,7 +295,7 @@ export async function buildBranchSummaryPayload(query: BranchSummaryPayloadQuery
   const [dshResult, kpi, ledgerRevenue, campaigns, runs, events, sheetFreshness, syncHealthRuns] = await Promise.all([
     readDshWithSource(fy), readKpi(fy, period, periodDate), readLedgerRevenueDeals({ fiscalYear: fy, now: currentDate }), summarizeCampaigns(currentDate), getRecentSyncRuns(3), listCachedPublicEvents().catch(() => []),
     skipSheetFreshness ? Promise.resolve<SheetFreshnessResult>({ modifiedTime: null, failed: false }) : readSheetFreshness(),
-    getRecentSyncRuns(BRANCH_SYNC_RUN_HISTORY_WINDOW),
+    getRecentSyncRuns(60),
   ])
   const revResult = { source: ledgerRevenue.source }
   const sheetModifiedAt = sheetFreshness.modifiedTime
@@ -320,8 +319,7 @@ export async function buildBranchSummaryPayload(query: BranchSummaryPayloadQuery
   const lastRun = runs[0]
   // 소스별 동기화 건강 상태 — lastSync는 "마지막 런" 시각이라 실패한 런도 "방금"으로 보인다.
   // 크론 알림과 같은 판정(computeSyncFailureStreak)으로 마지막 성공·연속 실패 일수를 싣는다.
-  // 최근 600런(캐시, BRANCH_SYNC_RUN_HISTORY_WINDOW)이면 15분 크론(하루 56런)으로 약 10일을 덮고, 넘치면 truncated로 드러난다.
-  // 예전 60런은 하루 남짓이라 "N일째 실패"가 2일에서 멈췄다.
+  // 최근 60런(캐시)이면 하루 3회 크론 + 재시도로 약 3주를 덮고, 넘치면 truncated로 드러난다.
   const syncHealth = buildSyncHealth(syncHealthRuns)
   // REV 를 실제로 읽은 마지막 성공 런(all·rev) — 시트 고정 뒤 DSH·하드웨어만 읽는 런과 REV 임포트를 비교하지 않는다(design-1 F8).
   const { lastRevSync, lastRevSyncStartedAt } = latestRevSyncRun(syncHealthRuns)

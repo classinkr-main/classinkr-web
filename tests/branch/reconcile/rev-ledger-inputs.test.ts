@@ -30,7 +30,7 @@ describe("parseReconcileInputs", () => {
     const { ledger: _ledger, ...sheetOnly } = sampleFile()
     void _ledger
     const text = serializeReconcileInputs(sheetOnly)
-    expect(parseReconcileInputs(text, { sheet: true, ledger: false }).sheet?.range).toBe("'2. 매출'!A1:DF1000")
+    expect(parseReconcileInputs(text, { sheet: true, ledger: false }).sheet?.range).toBe("'2. REV'!A1:CZ1000")
     expect(() => parseReconcileInputs(text, { sheet: false, ledger: true })).toThrow("입력 파일 형식이 아닙니다 — --format=inputs-json 으로 만든 파일만 읽는다 (ledger 가 없음)")
   })
 

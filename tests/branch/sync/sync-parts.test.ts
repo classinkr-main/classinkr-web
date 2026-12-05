@@ -1,8 +1,19 @@
-// 동기화 부분 매핑(시트 고정 D5)·실행 기록 값·KST 회계연도(F-26) — 순수 함수. 크론 일정 문구(F-47)는 schedule.test.ts.
+// 동기화 부분 매핑(시트 고정 D5)·실행 기록 값·KST 회계연도(F-26)·크론 일정 문구(F-47) — 순수 함수.
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+
 import { describe, expect, it } from "vitest"
 
 import { resolveRevSheetLock } from "@/lib/branch/rev-sheet-lock"
 import { businessFy, fiscalYearOfYm } from "@/lib/branch/fiscal"
+import {
+  BRANCH_SYNC_CRON_PATH,
+  BRANCH_SYNC_CRON_SCHEDULE_UTC,
+  BRANCH_SYNC_KST_HOURS,
+  BRANCH_SYNC_KST_MINUTE,
+  formatBranchSyncSchedule,
+  kstTimesOfDailyCron,
+} from "@/lib/branch/sync/schedule"
 import { planSyncParts, syncRunSourceFor } from "@/lib/branch/sync/sync-parts"
 
 const ACTIVE = resolveRevSheetLock("2026-12-01", "2026-12-05")
@@ -80,5 +91,28 @@ describe("KST 업무일 회계연도(F-26)", () => {
     expect(businessFy(new Date("2027-03-31T14:59:00Z"))).toBe(2026)
     expect(businessFy(new Date("2027-03-31T15:05:00Z"))).toBe(2027)
     expect(businessFy(new Date("2026-11-30T15:05:00Z"))).toBe(2026)
+  })
+})
+
+describe("크론 일정 문구(F-47)", () => {
+  it("vercel.json 의 sync-branch 일정이 상수와 같다 — 09·13·17시(KST)", () => {
+    const vercel = JSON.parse(readFileSync(join(process.cwd(), "vercel.json"), "utf8")) as {
+      crons: Array<{ path: string; schedule: string }>
+    }
+    const entry = vercel.crons.find((cron) => cron.path === BRANCH_SYNC_CRON_PATH)
+    expect(entry?.schedule).toBe(BRANCH_SYNC_CRON_SCHEDULE_UTC)
+    expect(kstTimesOfDailyCron(entry!.schedule)).toEqual({ minute: BRANCH_SYNC_KST_MINUTE, hours: [...BRANCH_SYNC_KST_HOURS] })
+    expect(BRANCH_SYNC_KST_HOURS).toEqual([9, 13, 17])
+  })
+
+  it("화면 문구", () => {
+    expect(formatBranchSyncSchedule()).toBe("매일 09·13·17시(KST)")
+    expect(formatBranchSyncSchedule([9, 13], 30)).toBe("매일 09:30·13:30(KST)")
+  })
+
+  it("매일이 아닌 크론은 다루지 않는다", () => {
+    expect(kstTimesOfDailyCron("0 0 * * 1-5")).toBeNull()
+    expect(kstTimesOfDailyCron("*/5 * * * *")).toBeNull()
+    expect(kstTimesOfDailyCron("0 15,23 * * *")).toEqual({ minute: 0, hours: [0, 8] })
   })
 })

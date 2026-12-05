@@ -229,52 +229,6 @@ describe("시트 쓰기 흡수(ADR-011) — 시트가 이미 읽은 정정은 �
   })
 })
 
-describe("양방향 싱크(valueLivesInSheet, P1-8) — 값은 시트 칸에만, 장부 항목을 시트 값 위에 얹지 않는다", () => {
-  const stale = sheetRow({ syncedAt: "2026-11-29T09:00:00.000Z" })
-  const written = { "d-1": { status: "written", writtenAt: "2026-11-29T10:00:00.000Z" } }
-
-  it("시트에 안 쓴 정정·새 행(장부에만 남은 값)은 세지 않는다 — 시트 값 그대로", () => {
-    const result = overlay({
-      sheetRows: [stale],
-      ledgerEntries: [entry(), entry({ id: "e-new", draftId: "d-new", entryType: "manual-new", sourceDealId: undefined, customer: "예시학원7", amount: 9_000 })],
-      valueLivesInSheet: true,
-    })
-    expect(result.appliedRows).toEqual([])
-    expect(monthSum(result.rows, "2026-11")).toBe(30_000)
-    // 꺼짐(지금 동작)이면 정정이 그 달을 대체하고 새 행을 더한다.
-    const off = overlay({ sheetRows: [stale], ledgerEntries: [entry(), entry({ id: "e-new", draftId: "d-new", entryType: "manual-new", sourceDealId: undefined, customer: "예시학원7", amount: 9_000 })] })
-    expect(monthSum(off.rows, "2026-11")).toBe(35_000 + 9_000)
-  })
-
-  it("시트에 쓰고 확인한 정정은 가진 행이 그 쓰기를 못 본 동안(흡수 전)만 그 (행, 달)을 바꾼다 — 더하지 않는다", () => {
-    const result = overlay({ sheetRows: [stale], ledgerEntries: [entry()], sheetWrites: written, lastRevSyncStartedAt: "2026-11-29T21:00:00.000Z", valueLivesInSheet: true })
-    expect(monthSum(result.rows, "2026-11")).toBe(35_000)
-    expect(result.overrides.get("line-1")).toEqual(new Set(["2026-11"]))
-  })
-
-  it("바로 저장(metadata.saveMode direct) 항목·적용 초안은 쓰기 모드와 상관없이 얹지 않는다", () => {
-    const direct = overlay({
-      sheetRows: [stale],
-      ledgerEntries: [entry({ metadata: { confidence: "expected", week: "month", saveMode: "direct" } })],
-      drafts: [draft({ id: "d-direct", metadata: { confidence: "expected", week: "w2", saveMode: "direct" } })],
-    })
-    expect(direct.appliedRows).toEqual([])
-    expect(monthSum(direct.rows, "2026-11")).toBe(30_000)
-  })
-
-  it("서버 합치기(mergeLedgerIntoDeals)도 같은 규칙", () => {
-    const deal = {
-      id: "line-1", sheet_row: 12, customer_name: "예시학원1", branch_contact: null, team: "BD", manager: "예시A",
-      deal_type: "Direct", status: "Renew", first_payment: "2025-05-01", product_version: "ClassIn 연간", region: "서울",
-      importance: null, note: null, contract_target: 120_000,
-      monthly_payments: { "2026-11": 30_000 }, monthly_red: { "2026-11": true }, monthly_confirmed: { "2026-11": 10_000 }, monthly_high_conf: { "2026-11": 20_000 },
-      raw: { rowId: ROW_ID_1, weeklyPayments: { "2026-11": [10_000, 20_000, 0, 0, 0] } }, synced_at: "2026-11-29T09:00:00.000Z",
-    } as BranchRevDeal
-    const merged = mergeLedgerIntoDeals([deal], { ledgerEntries: [entry({ id: "e-new", draftId: "d-new", entryType: "manual-new", sourceDealId: undefined, customer: "예시학원7", amount: 9_000 })], valueLivesInSheet: true, todayYm: "2026-11-30" })
-    expect(merged.deals).toHaveLength(1)
-  })
-})
-
 describe("로컬 초안 · 범위(months · team)", () => {
   it("local- 초안은 적용 상태여도 더하지 않는다", () => {
     const result = overlay({ sheetRows: [], drafts: [draft({ id: "local-1" }), draft({ id: "d-ok" })] })

@@ -10,7 +10,7 @@ import type { FormattedCell } from "@/lib/branch/google-sheets"
 import type { LedgerOverlayDraft, LedgerOverlayEntry, LedgerOverlaySheetWrite } from "@/lib/branch/ledger-overlay"
 import type { BranchRevDeal } from "@/lib/repositories/branch-deals"
 
-/** 시트 REV('2. 매출', 옛 '2. REV')를 한 번 읽은 그리드 — 동기화(syncRev)와 같은 범위·같은 칸 모양. */
+/** 시트 '2. REV' 를 한 번 읽은 그리드 — 동기화(syncRev)와 같은 범위·같은 칸 모양. */
 export interface ReconcileSheetInput {
   grid: FormattedCell[][]
   /** 읽은 범위(A1) — 잘림 판정에 쓴다. */

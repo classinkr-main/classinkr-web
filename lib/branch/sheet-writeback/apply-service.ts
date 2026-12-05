@@ -40,8 +40,6 @@ import {
   isBranchSalesLedgerDraftsNotReadyError,
   isBranchSalesLedgerDuplicateActiveCorrectionError,
   isBranchSalesLedgerNonPositiveAmountError,
-  reverseBranchSalesLedgerEntryByDraftId,
-  updateBranchSalesLedgerDraft,
   type BranchSalesLedgerDraft,
 } from "@/lib/repositories/branch-sales-ledger-drafts"
 import {
@@ -54,37 +52,12 @@ import {
   type SheetWriteRecord,
   type SheetWriteStatus,
 } from "@/lib/repositories/branch-sales-ledger-sheet-writes"
-import { insertBranchRevDealFromSheetRow, updateBranchRevDealFromSheetRow } from "@/lib/repositories/branch-deals"
-import type { BranchPipelineRevenueRow } from "@/lib/branch/pipeline-rows"
 
 import { currentSheetWriteMode, REV_WRITE_MAX_DRAFTS, REV_WRITE_TARGET, type SheetWriteMode } from "./config"
 import { sheetWriteBlocksReverse } from "./ledger-rules"
-import { parsedSheetRowById, pipelineRowForDeal } from "./mirror-row"
 import { SHEET_WRITE_MESSAGES, type SheetWriteCode } from "./messages"
-import { colToA1, isRevLayoutError, resolveRevLayout, type RevLayout } from "./layout"
-import {
-  attributeCellRequest,
-  isAttributeEditDraft,
-  parseAttributeMap,
-  planAttributeWrites,
-  sheetAttributesOf,
-  writableAttributeCols,
-  type AttributeKey,
-} from "./attributes"
-import { newRowContext, planNewRowInsert, verifyNewRow } from "./new-row"
-import { isValidRowId } from "./row-id"
-import {
-  isOwnRow,
-  liveCell,
-  liveRowId,
-  liveText,
-  planDraftWrites,
-  planHasClear,
-  type DraftForWrite,
-  type DraftPlan,
-  type LiveGrid,
-  type WriteDraftPlan,
-} from "./plan"
+import type { RevLayout } from "./layout"
+import { planDraftWrites, type DraftForWrite, type DraftPlan, type LiveGrid, type WriteDraftPlan } from "./plan"
 import { buildUpdateCellsRequests } from "./requests"
 import { clashingEntryDraftIds, draftsBlockedByRowCorrection, snapshotRowId } from "./row-correction"
 import {
@@ -92,10 +65,7 @@ import {
   batchUpdateAndReadBack,
   classifyGoogleError,
   classifyGoogleWriteError,
-  insertRowAndReadBack,
   readLiveGrid,
-  readRowDropdowns,
-  writeAttributesAndReadBack,
 } from "./sheets-client"
 import { restoreRequestsForShift, verifyWrites } from "./verify"
 
@@ -106,23 +76,6 @@ export interface ApplyItemResult {
   draft?: BranchSalesLedgerDraft
   error?: string
   sheet: { code: SheetWriteCode; message: string }
-  /**
-   * 시트에 반영된 뒤(written·already_written·no_change) 되읽은 그 행을 동기화 파서로 읽어 미러(branch_rev_deals)를 바꾼 결과 —
-   * GET /api/admin/branch/pipeline 의 rows 한 행과 같은 모양(id 는 화면이 들고 있는 초안의 sourceDealId). 미러 갱신이
-   * 실패했거나 행을 못 찾으면 없다(다음 동기화가 맞춘다). conflict 거절이면 지금 시트 값의 행이다.
-   * sheetAttributes 는 그 행 A~L 속성 칸 글자(미러 칼럼에 없는 Remark·Scale·Branch 포함).
-   */
-  deal?: DirectDealRow
-}
-
-export type DirectDealRow = BranchPipelineRevenueRow & { sheetAttributes?: Partial<Record<AttributeKey, string>> }
-
-export interface ApplyOptions {
-  /**
-   * T-D2: 이 이름(정규 매니저명)의 행만 시트에 쓴다 — 시트 Manager 칸(라이브)으로 본다. null·생략이면 제한 없음(관리자).
-   * 다른 사람 행은 not_own_row(409).
-   */
-  ownerManager?: string | null
 }
 
 const NOT_CHECKED_MESSAGE = "체크 완료 초안만 적용할 수 있습니다."
@@ -168,7 +121,6 @@ async function applyAppOnly(id: string, actor: string, code: SheetWriteCode): Pr
 export async function applyLedgerDraftsWithSheetWrite(
   ids: string[],
   actor: string,
-  opts: ApplyOptions = {},
 ): Promise<{ mode: SheetWriteMode; results: ApplyItemResult[] }> {
   const mode = currentSheetWriteMode()
   if (mode === "off") {
@@ -178,7 +130,7 @@ export async function applyLedgerDraftsWithSheetWrite(
     for (const id of ids) results.push(await applyAppOnly(id, actor, "disabled"))
     return { mode, results }
   }
-  return { mode, results: await applyWithSheetWrite(ids, actor, opts) }
+  return { mode, results: await applyWithSheetWrite(ids, actor) }
 }
 
 /** 다른 반영 요청이 방금(CONCURRENT_APPLY_WINDOW_MS 안) 반영한 초안인가. */
@@ -304,8 +256,6 @@ function toDraftForWrite(draft: BranchSalesLedgerDraft): DraftForWrite {
     amount: draft.amount,
     currency: draft.currency,
     customer: draft.customer,
-    manager: draft.manager,
-    team: draft.team,
     sourceSnapshot: draft.sourceSnapshot ?? {},
     metadata: draft.metadata ?? {},
     updatedAt: draft.updatedAt,
@@ -362,51 +312,20 @@ type ProceedingPlan = Extract<DraftPlan, { action: "write" | "skip_write" | "noo
  * 같은 (딜, 월)에 활성 정정(manual-edit) 항목이 이미 있는 초안 — 장부 반영 RPC 가 유일성 인덱스(23505)로 실패할 것이
  * 확실하다. 자기 자신에게서 나온 항목은 세지 않는다. sourceDealId 가 없는 초안은 인덱스 대상이 아니다.
  */
-async function draftsWithActiveCorrection(
-  drafts: BranchSalesLedgerDraft[],
-): Promise<{ blocked: Set<string>; supersede: Map<string, string[]> }> {
+async function draftsWithActiveCorrection(drafts: BranchSalesLedgerDraft[]): Promise<Set<string>> {
   const candidates = drafts.filter((draft) => Boolean(draft.sourceDealId))
-  const supersede = new Map<string, string[]>()
-  if (candidates.length === 0) return { blocked: new Set(), supersede }
+  if (candidates.length === 0) return new Set()
   const entries = await findActiveManualEditEntries(
     candidates.map((draft) => ({ sourceDealId: draft.sourceDealId as string, month: draft.month })),
   )
-  // 양방향 싱크(2026-12-04): 쓴 뒤 미러 행을 그 자리에서 바꾸므로(딜 id 유지) 같은 칸을 다시 고치면 앞 정정이 같은 (딜, 월)에
-  // 남아 있다. 앞 정정이 시트에 쓴 것(값은 시트 칸에 있고 장부 항목은 감사 기록)이면 막지 않고, 장부 반영 직전에 그 항목을
-  // "대체됨"으로 상쇄한다(supersede). 시트에 쓰지 않은 정정(꺼짐 때 장부에만 남은 값)은 지금처럼 막는다.
-  const clashing = [...new Set(entries.map((entry) => entry.draftId).filter((id): id is string => Boolean(id)))]
-  const sheetWritten = new Set<string>()
-  if (clashing.length > 0) {
-    try {
-      for (const [draftId, record] of await latestSheetWritesByDraftIds(clashing)) {
-        if (sheetWriteBlocksReverse(record.status, record.code) || record.code === "no_change") sheetWritten.add(draftId)
-      }
-    } catch (e) {
-      if (!isSheetWritesNotReadyError(e)) throw e
-    }
-  }
   const blocked = new Set<string>()
   for (const draft of candidates) {
-    const clashes = entries.filter(
+    const clash = entries.some(
       (entry) => entry.sourceDealId === draft.sourceDealId && entry.month === draft.month && entry.draftId !== draft.id,
     )
-    if (clashes.length === 0) continue
-    if (clashes.every((entry) => entry.draftId && sheetWritten.has(entry.draftId))) {
-      supersede.set(draft.id, clashes.map((entry) => entry.draftId as string))
-    } else {
-      blocked.add(draft.id)
-    }
+    if (clash) blocked.add(draft.id)
   }
-  return { blocked, supersede }
-}
-
-const SUPERSEDED_REASON_PREFIX = "시트 쓰기로 대체됨 — 새 초안 "
-
-/** 앞 정정(시트에 쓴 것)을 상쇄한다 — 새 정정이 같은 (딜, 월)에 들어가기 직전. 실패는 던진다(장부 반영을 하지 않는다). */
-async function supersedeSheetWrittenEntries(draftId: string, previousDraftIds: string[], actor: string): Promise<void> {
-  for (const previous of previousDraftIds) {
-    await reverseBranchSalesLedgerEntryByDraftId(previous, actor, `${SUPERSEDED_REASON_PREFIX}${draftId}`)
-  }
+  return blocked
 }
 
 /**
@@ -433,7 +352,7 @@ async function restoreShifted(
         restorable.flatMap((item) => item.requests),
         layout,
         undefined,
-        { allowClear: true, allowRed: true, tabTitle: before.title || undefined },
+        { allowClear: true },
       )
     } catch (e) {
       failure = `restore_failed: ${errorText(e)}`
@@ -445,7 +364,7 @@ async function restoreShifted(
   }))
 }
 
-async function applyWithSheetWrite(ids: string[], actor: string, opts: ApplyOptions): Promise<ApplyItemResult[]> {
+async function applyWithSheetWrite(ids: string[], actor: string): Promise<ApplyItemResult[]> {
   const unique = [...new Set(ids)]
   const inScope = unique.slice(0, REV_WRITE_MAX_DRAFTS)
   const results = new Map<string, ApplyItemResult>()
@@ -454,8 +373,6 @@ async function applyWithSheetWrite(ids: string[], actor: string, opts: ApplyOpti
   }
 
   const editDrafts: BranchSalesLedgerDraft[] = []
-  const newRowDrafts: BranchSalesLedgerDraft[] = []
-  const attributeDrafts: BranchSalesLedgerDraft[] = []
   for (const id of inScope) {
     let draft: BranchSalesLedgerDraft | null
     try {
@@ -471,36 +388,24 @@ async function applyWithSheetWrite(ids: string[], actor: string, opts: ApplyOpti
       results.set(id, { id, ok: true, status: 200, draft, sheet: sheet(code) })
       continue
     }
-    // 감사 전용 초안(바로 저장의 칸 비우기·속성 칸 — 장부에 금액을 적지 않는다)은 체크 없이(draft) 시트에만 쓴다.
-    if (!draft || (draft.status !== "checked" && !(draft.status === "draft" && isAuditOnlyDraft(draft)))) {
+    if (!draft || draft.status !== "checked") {
       results.set(id, { id, ok: false, status: 409, error: NOT_CHECKED_MESSAGE, sheet: sheet("not_applied") })
       continue
     }
     if (draft.kind === "new-row") {
-      newRowDrafts.push(draft)
-      continue
-    }
-    if (isAttributeEditDraft(draft.metadata)) {
-      attributeDrafts.push(draft)
+      results.set(id, await applyAppOnly(id, actor, "new_row_app_only"))
       continue
     }
     editDrafts.push(draft)
   }
 
   if (editDrafts.length > 0) {
-    for (const result of await applyEditDrafts(editDrafts, actor, opts)) results.set(result.id, result)
-  }
-  // 새 행·속성 칸은 행 구조(끼우기)·다른 열을 건드리므로 주차 칸 배치와 따로, 한 건씩 보낸다.
-  if (newRowDrafts.length > 0) {
-    for (const result of await applyNewRowDrafts(newRowDrafts, actor, opts)) results.set(result.id, result)
-  }
-  if (attributeDrafts.length > 0) {
-    for (const result of await applyAttributeDrafts(attributeDrafts, actor, opts)) results.set(result.id, result)
+    for (const result of await applyEditDrafts(editDrafts, actor)) results.set(result.id, result)
   }
   return ids.map((id) => results.get(id) as ApplyItemResult)
 }
 
-async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string, opts: ApplyOptions): Promise<ApplyItemResult[]> {
+async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string): Promise<ApplyItemResult[]> {
   const batchId = globalThis.crypto.randomUUID()
   const byId = new Map(drafts.map((draft) => [draft.id, draft]))
   const results = new Map<string, ApplyItemResult>()
@@ -532,7 +437,6 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string, 
   const { plans, layout, layoutError } = planDraftWrites(live, drafts.map(toDraftForWrite), {
     today,
     refFy: fiscalYearOfYm(today),
-    ownerManager: opts.ownerManager ?? null,
   })
   if (layoutError) console.error(LOG_LABEL, "시트 머리 구조 이상", layoutError)
 
@@ -542,21 +446,10 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string, 
   for (const plan of refused) {
     results.set(plan.draftId, { id: plan.draftId, ok: false, status: 409, error: SHEET_WRITE_MESSAGES[plan.code], sheet: sheet(plan.code) })
   }
-  // conflict(시트가 먼저 바뀜)이면 지금 시트 값으로 미러 행을 바꿔 돌려준다 — 화면이 새 값을 보이고 다시 입력을 기다린다.
-  for (const plan of refused) {
-    if (plan.code !== "conflict") continue
-    const draft = byId.get(plan.draftId)!
-    const rowId = snapshotRowId(draft.sourceSnapshot)
-    if (!rowId) continue
-    const deal = await refreshMirrorRow(live, rowId, draft.sourceDealId ?? null, today)
-    if (deal) results.set(plan.draftId, { ...results.get(plan.draftId)!, deal })
-  }
 
   let proceeding = plans.filter(
     (plan): plan is ProceedingPlan => plan.action === "write" || plan.action === "skip_write" || plan.action === "noop",
   )
-  /** 장부 반영 직전에 상쇄할 앞 정정(시트에 쓴 것) — 초안 id → 앞 초안 id 들 */
-  const supersedes = new Map<string, string[]>()
 
   // 같은 딜·월에 활성 정정이 이미 있으면 장부 반영은 유일성 제약(딜·월당 활성 정정 1건)에 걸린다 — 시트를 먼저 쓰고
   // 장부에서 실패하면 시트만 바뀐 채 남으므로, 시트에 쓰기 전에 멈춘다. 확인 자체가 실패하면 쓰지 않는다(fail closed).
@@ -565,12 +458,8 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string, 
     let rowBlocked: Set<string>
     let blocked: Set<string>
     try {
-      // 감사 전용 초안(칸 비우기 — 장부에 적지 않는다)은 장부 유일성 검사 대상이 아니다.
-      const ledgerBound = proceeding.map((plan) => byId.get(plan.draftId)!).filter((draft) => !isAuditOnlyDraft(draft))
-      rowBlocked = await draftsWithActiveRowCorrection(ledgerBound)
-      const dealCheck = await draftsWithActiveCorrection(ledgerBound)
-      blocked = dealCheck.blocked
-      for (const [draftId, previous] of dealCheck.supersede) supersedes.set(draftId, previous)
+      rowBlocked = await draftsWithActiveRowCorrection(proceeding.map((plan) => byId.get(plan.draftId)!))
+      blocked = await draftsWithActiveCorrection(proceeding.map((plan) => byId.get(plan.draftId)!))
     } catch (e) {
       console.error(LOG_LABEL, "활성 정정 확인 실패 — 시트에 쓰지 않음", e)
       const translated = isBranchSalesLedgerDraftsNotReadyError(e)
@@ -624,16 +513,11 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string, 
   }
 
   const writePlans = proceeding.filter((plan): plan is WriteDraftPlan => plan.action === "write")
-  let afterGrid: LiveGrid | null = null
   if (writePlans.length > 0 && layout) {
     let after: LiveGrid | null = null
     try {
       const requests = buildUpdateCellsRequests(writePlans, REV_WRITE_TARGET.sheetId)
-      // 칸 비우기(같은 달 옮기기)가 든 계획이 있을 때만 allowClear — 계획은 baseline 이 live 와 같을 때만 비우기를 만든다.
-      after = await batchUpdateAndReadBack(REV_WRITE_TARGET.spreadsheetId, requests, layout, undefined, {
-        tabTitle: live.title || undefined,
-        allowClear: writePlans.some(planHasClear),
-      })
+      after = await batchUpdateAndReadBack(REV_WRITE_TARGET.spreadsheetId, requests, layout)
     } catch (e) {
       // 쓰기 단계 분류는 classifyGoogleWriteError — 바로 앞 읽기가 성공했으니 403·보호 범위는 "시트 잠김"(sheet_locked, 409,
       // 다시 눌러도 같다). 시트 고정 스위치가 켜지면 이 갈래까지 오지 않는다(모드 off).
@@ -651,7 +535,6 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string, 
     }
 
     if (after) {
-      afterGrid = after
       const verified = verifyWrites(after, writePlans, layout)
       const shifted: WriteDraftPlan[] = []
       for (const [index, outcome] of verified.entries()) {
@@ -705,14 +588,7 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string, 
   for (const { draftId, code } of toApply) {
     const attempt = attempts.get(draftId)
     const writtenAt = new Date().toISOString()
-    if (isAuditOnlyDraft(byId.get(draftId)!)) {
-      results.set(draftId, await finishAuditOnly(byId.get(draftId)!, attempt, code, actor))
-      continue
-    }
     try {
-      // 같은 (딜, 월)의 앞 정정이 시트에 쓴 것이면 먼저 "대체됨"으로 상쇄한다(장부 유일성 — 값은 이미 시트 칸에 있다).
-      const previous = supersedes.get(draftId)
-      if (previous?.length) await supersedeSheetWrittenEntries(draftId, previous, actor)
       const applied = await applyBranchSalesLedgerDraftIfUnchanged(draftId, actor, byId.get(draftId)!.updatedAt)
       if (!applied) {
         // 동시에 들어온 다른 반영 요청이 그사이 장부에 적었다(F-20) — 장부 기록 실패가 아니다. 시트는 이미 의도한 값이다.
@@ -760,376 +636,5 @@ async function applyEditDrafts(drafts: BranchSalesLedgerDraft[], actor: string, 
     }
   }
 
-  // 미러 즉시 갱신(P1-7) — 시트에 반영된 행을 되읽은 그리드(쓴 것은 after, 이미 쓰였거나 바꿀 것 없으면 live)에서 동기화와
-  // 같은 파서로 읽어 branch_rev_deals 그 행을 바꾼다. 실패는 경고만(시트·장부는 이미 맞다 — 다음 동기화가 맞춘다).
-  const readBack = afterGrid ?? live
-  for (const plan of proceeding) {
-    const result = results.get(plan.draftId)
-    if (!result?.ok) continue
-    const draft = byId.get(plan.draftId)!
-    const rowId = plan.action === "noop" ? snapshotRowId(draft.sourceSnapshot) : plan.rowId
-    if (!rowId) continue
-    const grid = plan.action === "write" ? readBack : live
-    const deal = await refreshMirrorRow(grid, rowId, draft.sourceDealId ?? null, today)
-    if (deal) results.set(plan.draftId, { ...result, deal })
-  }
-
   return drafts.map((draft) => results.get(draft.id) as ApplyItemResult)
-}
-
-/**
- * 되읽은 그리드의 그 행(Row ID)을 동기화 파서(parsers/rev.ts parseRevWithStats)로 읽어 미러 한 행을 바꾸고, 파이프라인
- * 행 모양(GET /api/admin/branch/pipeline rows 한 행)으로 돌려준다. id 는 화면이 들고 있는 딜 id(초안 sourceDealId —
- * 액티브 임포트 모드면 branch_rev_lines.id)로 맞춘다. 못 하면 null.
- */
-async function refreshMirrorRow(
-  grid: LiveGrid,
-  rowId: string,
-  displayId: string | null,
-  today: string,
-  mode: "update" | "insert" = "update",
-): Promise<DirectDealRow | null> {
-  const parsedRow = parsedSheetRowById(grid, rowId, today)
-  if (!parsedRow) return null
-  try {
-    const deal = mode === "insert"
-      ? await insertBranchRevDealFromSheetRow(rowId, parsedRow)
-      : await updateBranchRevDealFromSheetRow({ rowId, fallbackDealId: displayId }, parsedRow)
-    if (!deal) return null
-    return { ...pipelineRowForDeal(deal, displayId), sheetAttributes: sheetAttributesOf(grid, parsedRow.sheet_row - 1) }
-  } catch (e) {
-    console.warn(LOG_LABEL, "미러 행 갱신 실패 — 다음 동기화가 맞춘다", rowId, e)
-    return null
-  }
-}
-
-/** 감사 전용 초안 — 바로 저장의 칸 비우기(금액 0)·속성 칸. 장부(branch_sales_ledger_entries)에 금액을 적지 않는다. */
-export function isAuditOnlyDraft(draft: Pick<BranchSalesLedgerDraft, "kind" | "amount" | "metadata">): boolean {
-  return draft.kind === "edit-row" && (isAttributeEditDraft(draft.metadata) || draft.amount === 0)
-}
-
-/**
- * 감사 전용 초안 마무리 — 시트에 쓴 것은 감사 행(written)이 기록이고, 초안은 큐에 남지 않게 cancelled + metadata.directResult
- * 로 닫는다(금액 0 은 DB CHECK 상 checked·applied 가 될 수 없다). 초안 갱신 실패는 경고만 — 시트는 이미 맞다.
- */
-async function finishAuditOnly(
-  draft: BranchSalesLedgerDraft,
-  attempt: SheetWriteRecord | undefined,
-  code: "written" | "already_written" | "no_change",
-  actor: string,
-): Promise<ApplyItemResult> {
-  await updateBestEffort(attempt, { status: "written", code, writtenAt: new Date().toISOString() })
-  let closed: BranchSalesLedgerDraft = draft
-  try {
-    const updated = await updateBranchSalesLedgerDraft(
-      draft.id,
-      { status: "cancelled", metadata: { ...(draft.metadata ?? {}), directResult: code } },
-      actor,
-    )
-    if (updated.outcome === "updated") closed = updated.draft
-  } catch (e) {
-    console.warn(LOG_LABEL, "감사 전용 초안 닫기 실패", draft.id, e)
-  }
-  return { id: draft.id, ok: true, status: 200, draft: closed, sheet: sheet(code) }
-}
-
-/** 장부 반영(new-row 항목) — 실패 분류는 주차 칸 경로와 같다. */
-async function applyLedgerAfterSheet(
-  draft: BranchSalesLedgerDraft,
-  attempt: SheetWriteRecord | undefined,
-  code: "written" | "already_written",
-  actor: string,
-): Promise<ApplyItemResult> {
-  const writtenAt = new Date().toISOString()
-  try {
-    const applied = await applyBranchSalesLedgerDraftIfUnchanged(draft.id, actor, draft.updatedAt)
-    if (!applied) {
-      const concurrent = await concurrentlyAppliedDraft(draft.id)
-      if (concurrent) {
-        await updateBestEffort(attempt, { status: "written", code: "already_written", writtenAt })
-        return { id: draft.id, ok: true, status: 200, draft: concurrent, sheet: sheet("already_written") }
-      }
-      await updateBestEffort(attempt, { status: "written", code: "db_apply_failed", writtenAt, error: NOT_CHECKED_MESSAGE })
-      return { id: draft.id, ok: false, status: 500, error: SHEET_WRITE_MESSAGES.db_apply_failed, sheet: sheet("db_apply_failed") }
-    }
-    let entryId: string | null = null
-    try {
-      entryId = await findLedgerEntryIdByDraftId(draft.id)
-    } catch (e) {
-      console.warn(LOG_LABEL, "장부 항목 id 조회 실패(감사 행 entry_id 생략)", draft.id, e)
-    }
-    await updateBestEffort(attempt, { status: "written", code, writtenAt, entryId })
-    return { id: draft.id, ok: true, status: 200, draft: applied, sheet: sheet(code) }
-  } catch (e) {
-    const changed = isBranchSalesLedgerDraftChangedError(e)
-    console.error(LOG_LABEL, "시트 반영 뒤 장부 기록 실패", draft.id, e)
-    const failCode: SheetWriteCode = changed ? "draft_changed" : "db_apply_failed"
-    await updateBestEffort(attempt, { status: "written", code: failCode, writtenAt, error: errorText(e) })
-    return { id: draft.id, ok: false, status: changed ? 409 : 500, error: SHEET_WRITE_MESSAGES[failCode], sheet: sheet(failCode) }
-  }
-}
-
-function writeFailure(e: unknown): { code: SheetWriteCode; status: SheetWriteStatus; httpStatus: number } {
-  const code: SheetWriteCode = e instanceof Error && e.message === "not_allowed" ? "not_allowed" : classifyGoogleWriteError(e)
-  const status: SheetWriteStatus = code === "outcome_unknown" ? "unknown" : "failed"
-  return { code, status, httpStatus: code === "outcome_unknown" ? 202 : code === "sheet_error" ? 502 : 409 }
-}
-
-type LiveRead = { ok: true; live: LiveGrid } | { ok: false; code: SheetWriteCode; error: unknown }
-
-async function readLiveForWrite(): Promise<LiveRead> {
-  try {
-    assertWriteTarget(REV_WRITE_TARGET.spreadsheetId)
-  } catch (e) {
-    console.error(LOG_LABEL, "쓰기 대상 불일치 — GOOGLE_BRANCH_DASHBOARD_SHEET_ID 확인", e)
-    return { ok: false, code: "not_allowed", error: e }
-  }
-  try {
-    return { ok: true, live: await readLiveGrid(REV_WRITE_TARGET.spreadsheetId) }
-  } catch (e) {
-    console.error(LOG_LABEL, "시트 다시 읽기 실패", e)
-    return { ok: false, code: classifyGoogleError(e) === "sheet_permission" ? "sheet_permission" : "sheet_error", error: e }
-  }
-}
-
-function simpleAttempt(
-  draft: BranchSalesLedgerDraft,
-  batchId: string,
-  actor: string,
-  status: SheetWriteStatus,
-  code: SheetWriteCode,
-  located?: { rowId: string; rowIndex: number; cells: unknown[] },
-  error?: string | null,
-): SheetWriteAttemptInsert {
-  return {
-    draftId: draft.id,
-    batchId,
-    status,
-    code,
-    rowId: located?.rowId ?? null,
-    sheetRow: located ? located.rowIndex + 1 : null,
-    month: draft.month,
-    cells: (located?.cells ?? []) as SheetWriteAttemptInsert["cells"],
-    actor,
-    error: error ?? null,
-  }
-}
-
-async function insertSendingAttempt(row: SheetWriteAttemptInsert): Promise<SheetWriteRecord | null> {
-  try {
-    const [record] = await insertSheetWriteAttempts([row])
-    return record ?? null
-  } catch (e) {
-    console.error(LOG_LABEL, "감사 행 기록 실패 — 시트에 쓰지 않음", e)
-    return null
-  }
-}
-
-function failRead(drafts: BranchSalesLedgerDraft[], read: Extract<LiveRead, { ok: false }>, batchId: string, actor: string): Promise<ApplyItemResult[]> {
-  const status = read.code === "not_allowed" ? 409 : 502
-  return recordBestEffort(
-    drafts.map((draft) => simpleAttempt(draft, batchId, actor, read.code === "not_allowed" ? "refused" : "failed", read.code, undefined, errorText(read.error))),
-  ).then(() => drafts.map((draft) => ({ id: draft.id, ok: false, status, error: SHEET_WRITE_MESSAGES[read.code], sheet: sheet(read.code) })))
-}
-
-/**
- * 새 고객 행 끼우기(P2-1) — 초안마다 한 번씩(쓰기·되읽기 1). 다음 초안은 되읽은 그리드를 기준으로 계획한다(행이 밀렸다).
- * 확인된 것만 장부(manual-new 항목 — 감사 기록)에 적고, 미러에 그 행을 넣는다.
- */
-async function applyNewRowDrafts(drafts: BranchSalesLedgerDraft[], actor: string, opts: ApplyOptions): Promise<ApplyItemResult[]> {
-  const batchId = globalThis.crypto.randomUUID()
-  const read = await readLiveForWrite()
-  if (!read.ok) return failRead(drafts, read, batchId, actor)
-  let live = read.live
-  const today = getBusinessDateParts().date
-  const refFy = fiscalYearOfYm(today)
-  const results: ApplyItemResult[] = []
-  for (const draft of drafts) {
-    const plan = planNewRowInsert(live, toDraftForWrite(draft), {
-      today,
-      refFy,
-      ownerManager: opts.ownerManager ?? null,
-      sheetId: REV_WRITE_TARGET.sheetId,
-    })
-    if (plan.action === "refuse") {
-      await recordBestEffort([simpleAttempt(draft, batchId, actor, "refused", plan.code)])
-      results.push({ id: draft.id, ok: false, status: 409, error: SHEET_WRITE_MESSAGES[plan.code], sheet: sheet(plan.code) })
-      continue
-    }
-    const cells = plan.action === "insert" ? plan.cells : []
-    const attempt = await insertSendingAttempt(
-      simpleAttempt(draft, batchId, actor, "sending", plan.action === "insert" ? "written" : "already_written", {
-        rowId: plan.rowId,
-        rowIndex: plan.rowIndex,
-        cells,
-      }),
-    )
-    if (!attempt) {
-      results.push({ id: draft.id, ok: false, status: 500, error: AUDIT_FAILED_MESSAGE, sheet: sheet("not_applied") })
-      continue
-    }
-    let code: "written" | "already_written" = "already_written"
-    if (plan.action === "insert") {
-      const layout = resolveRevLayout(live.header, refFy)
-      if (isRevLayoutError(layout)) {
-        await updateBestEffort(attempt, { status: "failed", code: "layout_changed" })
-        results.push({ id: draft.id, ok: false, status: 409, error: SHEET_WRITE_MESSAGES.layout_changed, sheet: sheet("layout_changed") })
-        continue
-      }
-      let after: LiveGrid
-      try {
-        after = await insertRowAndReadBack(
-          REV_WRITE_TARGET.spreadsheetId,
-          plan.requests,
-          newRowContext(live, layout, plan, REV_WRITE_TARGET.sheetId),
-          undefined,
-          { tabTitle: live.title || undefined },
-        )
-      } catch (e) {
-        const failure = writeFailure(e)
-        console.error(LOG_LABEL, "새 행 끼우기 실패", failure.code, e)
-        await updateBestEffort(attempt, { status: failure.status, code: failure.code, error: errorText(e) })
-        results.push({ id: draft.id, ok: false, status: failure.httpStatus, error: SHEET_WRITE_MESSAGES[failure.code], sheet: sheet(failure.code) })
-        continue
-      }
-      live = after
-      if (verifyNewRow(after, plan, layout) == null) {
-        console.error(LOG_LABEL, "새 행 확인 불일치 — 행은 시트에 남아 있다(감사 행으로 사람 확인)", draft.id)
-        await updateBestEffort(attempt, { status: "failed", code: "verify_mismatch" })
-        results.push({ id: draft.id, ok: false, status: 502, error: SHEET_WRITE_MESSAGES.verify_mismatch, sheet: sheet("verify_mismatch") })
-        continue
-      }
-      code = "written"
-    }
-    const result = await applyLedgerAfterSheet(draft, attempt, code, actor)
-    if (!result.ok) {
-      results.push(result)
-      continue
-    }
-    const deal = await refreshMirrorRow(live, plan.rowId, null, today, "insert")
-    results.push(deal ? { ...result, deal } : result)
-  }
-  return results
-}
-
-/** 행 찾기(속성 칸) — sheetBaseline.rowId 가 있으면 그것으로, 없으면 고객(A) 글자 + sourceSheetRow 로. 못 찾으면 거절 코드. */
-function locateRowForAttributes(
-  live: LiveGrid,
-  draft: BranchSalesLedgerDraft,
-  rowIdCol: number | null,
-): { rowIndex: number } | { code: SheetWriteCode } {
-  const rowId = snapshotRowId(draft.sourceSnapshot)
-  const customer = draft.customer.trim()
-  if (rowId && rowIdCol != null) {
-    const matches: number[] = []
-    for (let rowIndex = 2; rowIndex < live.rows.length; rowIndex += 1) {
-      if (liveRowId(live, rowIndex, rowIdCol) === rowId) matches.push(rowIndex)
-    }
-    if (matches.length === 0) return { code: "row_not_found" }
-    if (matches.length > 1) return { code: "row_id_duplicate" }
-    if (liveText(liveCell(live, matches[0], 0)) !== customer) return { code: "identity_changed" }
-    return { rowIndex: matches[0] }
-  }
-  const byCustomer: number[] = []
-  for (let rowIndex = 2; rowIndex < live.rows.length; rowIndex += 1) {
-    if (liveText(liveCell(live, rowIndex, 0)) === customer) byCustomer.push(rowIndex)
-  }
-  if (byCustomer.length === 1) return { rowIndex: byCustomer[0] }
-  const hinted = draft.sourceSheetRow != null ? draft.sourceSheetRow - 1 : null
-  if (hinted != null && byCustomer.includes(hinted)) return { rowIndex: hinted }
-  return { code: byCustomer.length === 0 ? "row_not_found" : "row_id_duplicate" }
-}
-
-/** 속성 칸 쓰기(P2-2) — 초안마다 한 번씩. 감사 전용(장부에 금액 없음): 성공하면 초안을 cancelled + directResult 로 닫는다. */
-async function applyAttributeDrafts(drafts: BranchSalesLedgerDraft[], actor: string, opts: ApplyOptions): Promise<ApplyItemResult[]> {
-  const batchId = globalThis.crypto.randomUUID()
-  const read = await readLiveForWrite()
-  if (!read.ok) return failRead(drafts, read, batchId, actor)
-  let live = read.live
-  const today = getBusinessDateParts().date
-  const results: ApplyItemResult[] = []
-  for (const draft of drafts) {
-    const refuse = async (code: SheetWriteCode) => {
-      await recordBestEffort([simpleAttempt(draft, batchId, actor, "refused", code)])
-      results.push({ id: draft.id, ok: false, status: 409, error: SHEET_WRITE_MESSAGES[code], sheet: sheet(code) })
-    }
-    if (live.sheetId !== REV_WRITE_TARGET.sheetId) {
-      await refuse("not_allowed")
-      continue
-    }
-    const layout = resolveRevLayout(live.header, fiscalYearOfYm(today))
-    if (isRevLayoutError(layout)) {
-      await refuse("layout_changed")
-      continue
-    }
-    const attributes = parseAttributeMap(draft.metadata?.attributes)
-    const rawBefore = draft.sourceSnapshot?.attributesBefore
-    const before = rawBefore == null ? null : parseAttributeMap(rawBefore)
-    if (!attributes || (rawBefore != null && !before)) {
-      await refuse("attribute_not_writable")
-      continue
-    }
-    const located = locateRowForAttributes(live, draft, layout.rowIdCol)
-    if ("code" in located) {
-      await refuse(located.code)
-      continue
-    }
-    const { rowIndex } = located
-    if (opts.ownerManager != null && !isOwnRow(live, rowIndex, opts.ownerManager)) {
-      await refuse("not_own_row")
-      continue
-    }
-    const dropdowns = live.title ? await readRowDropdowns(REV_WRITE_TARGET.spreadsheetId, live.title, rowIndex) : null
-    const planned = planAttributeWrites(live, rowIndex, attributes, before, dropdowns, colToA1)
-    if (!planned.ok) {
-      await refuse(planned.code)
-      continue
-    }
-    const rowId = layout.rowIdCol != null ? liveRowId(live, rowIndex, layout.rowIdCol) : null
-    const cells = planned.writes.map((write) => ({
-      a1: `${write.a1Col}${rowIndex + 1}`,
-      row: rowIndex,
-      col: write.col,
-      key: write.key,
-      before: write.before,
-      after: write.after,
-      validated: write.validated,
-    }))
-    const attempt = await insertSendingAttempt(
-      simpleAttempt(draft, batchId, actor, "sending", planned.writes.length > 0 ? "written" : "no_change", rowId && isValidRowId(rowId) ? { rowId, rowIndex, cells } : undefined),
-    )
-    if (!attempt) {
-      results.push({ id: draft.id, ok: false, status: 500, error: AUDIT_FAILED_MESSAGE, sheet: sheet("not_applied") })
-      continue
-    }
-    if (planned.writes.length > 0) {
-      let after: LiveGrid
-      try {
-        after = await writeAttributesAndReadBack(
-          REV_WRITE_TARGET.spreadsheetId,
-          planned.writes.map((write) => attributeCellRequest(REV_WRITE_TARGET.sheetId, rowIndex, write.col, write.after)),
-          { sheetId: REV_WRITE_TARGET.sheetId, rowIndex, writableCols: writableAttributeCols(live.header) },
-          undefined,
-          { tabTitle: live.title || undefined },
-        )
-      } catch (e) {
-        const failure = writeFailure(e)
-        console.error(LOG_LABEL, "속성 칸 쓰기 실패", failure.code, e)
-        await updateBestEffort(attempt, { status: failure.status, code: failure.code, error: errorText(e) })
-        results.push({ id: draft.id, ok: false, status: failure.httpStatus, error: SHEET_WRITE_MESSAGES[failure.code], sheet: sheet(failure.code) })
-        continue
-      }
-      const sameRow = !rowId || (layout.rowIdCol != null && liveRowId(after, rowIndex, layout.rowIdCol) === rowId)
-      if (!sameRow || planned.writes.some((write) => liveText(liveCell(after, rowIndex, write.col)) !== write.after)) {
-        await updateBestEffort(attempt, { status: "failed", code: "verify_mismatch" })
-        results.push({ id: draft.id, ok: false, status: 502, error: SHEET_WRITE_MESSAGES.verify_mismatch, sheet: sheet("verify_mismatch") })
-        continue
-      }
-      live = after
-    }
-    const result = await finishAuditOnly(draft, attempt, planned.writes.length > 0 ? "written" : "no_change", actor)
-    const deal = rowId && isValidRowId(rowId) ? await refreshMirrorRow(live, rowId, draft.sourceDealId ?? null, today) : null
-    results.push(deal ? { ...result, deal } : result)
-  }
-  return results
 }

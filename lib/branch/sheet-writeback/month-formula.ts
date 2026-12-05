@@ -6,10 +6,8 @@
 //
 // 해석하는 꼴(공백·$ 허용): `=A3+B3+…`, `=SUM(A3:E3)`, `=SUM(A3,B3)`, 둘의 + 조합. 그 밖(빼기·상수·
 // 다른 행·여러 행 범위·같은 칸 두 번)은 해석하지 않는다(null) — 해석 못 하는 합계 수식은 불규칙으로 본다.
-// v2: 주차 칸 사이에 ✓(체크박스) 칸이 끼어 `=SUM(BK3:BU3)` 처럼 범위가 ✓ 칸까지 덮을 수 있다. SUM 은 불리언(체크박스)을
-// 건너뛰므로 그 달 ✓ 칸만 더 덮는 것은 규칙적인 합계로 본다(그 밖의 칸을 더 덮으면 여전히 불규칙). 실측은 사본 시험에서 한다.
 
-import { a1LettersToCol, checkboxColsOf, colToA1, type RevLayout } from "./layout"
+import { a1LettersToCol, colToA1, type RevLayout } from "./layout"
 
 const CELL_RE = /^\$?([A-Za-z]{1,3})\$?(\d+)$/
 
@@ -111,8 +109,7 @@ export function checkMonthFormulas(
     if (!formula) return { ok: false, code: "month_formula_irregular", month: block.ym }
     const refs = formulaRefs(formula, row1)
     const expected = new Set(block.weekCols.map((col) => `${colToA1(col)}${row1}`))
-    const tolerated = new Set(checkboxColsOf(layout, block).map((col) => `${colToA1(col)}${row1}`))
-    if (!refs || [...expected].some((ref) => !refs.has(ref)) || [...refs].some((ref) => !expected.has(ref) && !tolerated.has(ref))) {
+    if (!refs || refs.size !== expected.size || [...expected].some((ref) => !refs.has(ref))) {
       return { ok: false, code: "month_formula_irregular", month: block.ym }
     }
   }

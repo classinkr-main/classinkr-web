@@ -1,10 +1,8 @@
 import type { FormattedCell } from "@/lib/branch/google-sheets"
 import { normalizeBranchMemberName } from "@/lib/branch/member-names"
 import { isUnparsedSheetAmount, sheetCellAmount } from "@/lib/branch/sheet-number"
-import { nominalBranchRange } from "@/lib/branch/sheet-tabs"
 
-// 문구용 범위('1. 대시보드'!A1:W300 — 옛 '1. DSH'). 실제 읽기는 탭을 gid 로 찾는다(lib/branch/sheet-tabs.ts).
-export const DSH_RANGE = nominalBranchRange("dsh")
+export const DSH_RANGE = "'1. DSH'!A1:W300"
 // Real DSH layout: A=team-label (mostly empty), B=section, C=cat, D=new/renew, E=direct/channel,
 // F=Year, G-J=Q1-Q4, K-V=months 4..3, W=Ratio
 export const DSH_COLS = { section: 1, annual: 5, q1: 6, q4: 9, monthStart: 10 } as const

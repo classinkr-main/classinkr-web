@@ -1,7 +1,5 @@
 import type { FormattedCell } from "@/lib/branch/google-sheets"
-// '4. 지역 매출' 탭은 v2 시트(2026-12-04 재구성)에 없다. 읽기는 실패하고 data-quality 라우트가 "원천 없음"으로 알린다.
 export const SEG_RANGE = "'4. 지역 매출'!A1:AM100"
-export const SEG_MISSING_MESSAGE = "매출 시트에 '4. 지역 매출' 탭이 없어 지역(SEG) 점검(DQ-11)을 건너뜁니다 — 지역 수치는 비어 있는 것이 아니라 원천이 없습니다."
 export interface SegRow { region: string; goal: number; status: number }
 
 export function parseSeg(grid: FormattedCell[][]): SegRow[] {

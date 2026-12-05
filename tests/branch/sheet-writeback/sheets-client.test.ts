@@ -76,24 +76,20 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs())
 
 describe("readLiveGrid", () => {
-  it("gid 로 탭 이름을 찾고(메타) 그 이름으로 좁은 fields·마감 signal·재시도 없이 칸을 읽어 LiveGrid 로 바꾼다", async () => {
+  it("좁은 fields·마감 signal·재시도 없음으로 한 번 읽고 LiveGrid 로 바꾼다", async () => {
     get.mockResolvedValue({ data: apiSpreadsheet() })
     const grid = await readLiveGrid(TARGET)
-    expect(get).toHaveBeenCalledTimes(2)
-    const [metaParams, metaOptions] = get.mock.calls[0]
-    expect(metaParams).toEqual({ spreadsheetId: TARGET, fields: "sheets(properties(sheetId,title))" })
-    expect(metaOptions).toMatchObject({ retry: false, timeout: 8000 })
-    const [params, options] = get.mock.calls[1]
+    expect(get).toHaveBeenCalledTimes(1)
+    const [params, options] = get.mock.calls[0]
     expect(params).toEqual({
       spreadsheetId: TARGET,
-      ranges: ["'2. REV'!A1:DF1000"],
+      ranges: ["'2. REV'!A1:CZ1000"],
       includeGridData: true,
       fields:
-        "sheets(properties(sheetId,title),data(rowData(values(effectiveValue,userEnteredValue,formattedValue,effectiveFormat(backgroundColor,textFormat(foregroundColor))))))",
+        "sheets(properties(sheetId,title),data(rowData(values(effectiveValue,userEnteredValue,formattedValue,effectiveFormat(textFormat(foregroundColor))))))",
     })
     expect(options).toMatchObject({ retry: false, timeout: 8000 })
     expect(options.signal).toBeInstanceOf(AbortSignal)
-    expect(grid.formatted?.[2]?.[0]).toMatchObject({ value: "가나학원" })
 
     expect(grid.title).toBe("2. REV")
     expect(grid.sheetId).toBe(SHEET_ID)
@@ -115,15 +111,14 @@ describe("readLiveGrid", () => {
 describe("batchUpdateAndReadBack", () => {
   it("허용된 요청을 한 번 보내고 되읽은 그리드를 돌려준다", async () => {
     batchUpdate.mockResolvedValue({ data: { updatedSpreadsheet: apiSpreadsheet() } })
-    const grid = await batchUpdateAndReadBack(TARGET, requests(), layout(), undefined, { tabTitle: "2. 매출" })
-    expect(get).not.toHaveBeenCalled() // 탭 이름을 넘기면 다시 찾지 않는다
+    const grid = await batchUpdateAndReadBack(TARGET, requests(), layout())
     expect(batchUpdate).toHaveBeenCalledTimes(1)
     const [params, options] = batchUpdate.mock.calls[0]
     expect(params.spreadsheetId).toBe(TARGET)
     expect(params.requestBody).toEqual({
       requests: requests(),
       includeSpreadsheetInResponse: true,
-      responseRanges: ["'2. 매출'!A1:DF1000"],
+      responseRanges: ["'2. REV'!A1:CZ1000"],
       responseIncludeGridData: true,
     })
     expect(options).toMatchObject({ retry: false, timeout: 8000 })

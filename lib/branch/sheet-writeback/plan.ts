@@ -2,7 +2,7 @@
 //
 // 판정 순서(초안마다, 하나라도 걸리면 그 초안은 쓰지 않는다):
 //   new-row → app_only(시트 쓰기 대상 아님)
-//   탭 sheetId(gid)가 REV_WRITE_TARGET 와 다름 → not_allowed(탭 이름은 보지 않는다 — v2 개명) / 머리 구조 이상 → layout_changed
+//   탭 title·sheetId 가 REV_WRITE_TARGET 와 다름 → not_allowed / 머리 구조 이상 → layout_changed
 //   baseline 없음 → no_baseline / 행 ID 없음 → no_row_id / 행 ID 0행 → row_not_found · 2행+ → row_id_duplicate
 //   A열 고객 바뀜 → identity_changed / 그 달 블록 없음 → month_not_in_sheet
 //   baseline 과 live 주차 칸이 다름 → (live 가 이미 의도한 결과면 already_written, 아니면 conflict)
@@ -10,12 +10,10 @@
 //   월 합계 수식 불규칙 → month_formula_irregular / 같은 (행 ID, 달) 두 건 → 늦게 고친 것만, 나머지 conflict
 //   바꿀 칸 없음 → noop(code no_change — 시트에 쓴 것이 없으므로 장부 되돌리기를 막지 않는다)
 
-import type { FormattedCell } from "@/lib/branch/google-sheets"
-import { isOwnManager } from "./ownership"
-
 import { REV_WRITE_TARGET } from "./config"
 import {
   parseDraftConfidence,
+  weekColorForConfidence,
   weekColorOf,
   type DraftConfidenceLike,
   type RgbColor,
@@ -25,7 +23,7 @@ import { parseSheetBaseline, type SheetBaselineV1 } from "./baseline"
 import { colToA1, isRevLayoutError, resolveRevLayout, type RevLayout, type RevMonthBlock } from "./layout"
 import type { SheetWriteCode } from "./messages"
 import { checkMonthFormulas } from "./month-formula"
-import { planWeekWrites, writableColorForConfidence, type WeekWrite } from "./target"
+import { planWeekWrites, type WeekWrite } from "./target"
 
 export interface LiveCell {
   value: number | null
@@ -40,11 +38,6 @@ export interface LiveGrid {
   header: Array<string | number | null>
   /** grid index 0 = sheet row 1 */
   rows: LiveCell[][]
-  /**
-   * 같은 응답을 동기화 파서(parsers/rev.ts parseRevWithStats)가 읽는 꼴로 바꾼 것 — 쓴 행을 미러에 바로 넣을 때 동기화와 같은
-   * 파서로 읽어 확도가 같게 한다(sheets-client.ts 가 채운다). 테스트 그리드처럼 없을 수 있다.
-   */
-  formatted?: FormattedCell[][]
 }
 
 export interface DraftForWrite {
@@ -54,9 +47,6 @@ export interface DraftForWrite {
   amount: number
   currency: string
   customer: string
-  /** 새 행(P2-1)이 시트 Manager·Team 칸에 쓰는 값 — 기존 행 쓰기는 보지 않는다. */
-  manager?: string
-  team?: string
   sourceSnapshot: Record<string, unknown>
   metadata: Record<string, unknown>
   /** 같은 (행 ID, 달) 초안이 한 배치에 둘 이상일 때 늦게 고친 것만 쓴다. 없으면 배열 순서(뒤가 늦음). */
@@ -102,24 +92,6 @@ export function liveText(cell: LiveCell): string {
   return (cell.text ?? (cell.value != null ? String(cell.value) : "")).trim()
 }
 
-const META_REGION_END = 13 // A~M(속성·Sum)
-const MANAGER_HEADERS = new Set(["manager", "owner", "담당", "담당자"])
-
-/** 2행 머리에서 Manager 칸(0-based). 속성 영역(A~M)에서만 찾는다. 없으면 -1. */
-export function managerColumn(header: ReadonlyArray<string | number | null>): number {
-  for (let col = 0; col < Math.min(header.length, META_REGION_END); col += 1) {
-    if (MANAGER_HEADERS.has(String(header[col] ?? "").trim().toLowerCase())) return col
-  }
-  return -1
-}
-
-/** 그 행의 시트 Manager 칸이 owner 와 같은 사람인가(별칭·대소문자 무시 — branchManagerMatches). */
-export function isOwnRow(live: LiveGrid, rowIndex: number, owner: string): boolean {
-  const col = managerColumn(live.header)
-  if (col < 0) return false
-  return isOwnManager(liveText(liveCell(live, rowIndex, col)), owner)
-}
-
 /** 칸에 숫자 말고 글자만 있으면(예: "TBD") 덮지 않는다. */
 function hasNonNumericText(cell: LiveCell): boolean {
   return cell.value == null && liveText(cell) !== ""
@@ -141,14 +113,14 @@ function sameWeeks(
   return a.every((week, index) => week.value === b[index].value && (week.value === 0 || week.color === b[index].color))
 }
 
-export function draftWeekly(metadata: Record<string, unknown>): number[] | null {
+function draftWeekly(metadata: Record<string, unknown>): number[] | null {
   const weekly = metadata.weekly
   if (!Array.isArray(weekly) || weekly.length !== 5) return null
   if (!weekly.every((value) => typeof value === "number" && Number.isFinite(value))) return null
   return weekly.some((value) => value > 0) ? (weekly as number[]) : null
 }
 
-export function draftWeeklyConfidence(metadata: Record<string, unknown>): Array<DraftConfidenceLike | null> | null {
+function draftWeeklyConfidence(metadata: Record<string, unknown>): Array<DraftConfidenceLike | null> | null {
   const raw = metadata.weeklyConfidence
   if (!Array.isArray(raw) || raw.length !== 5) return null
   const states = raw.map((value) => (value == null ? null : parseDraftConfidence(value)))
@@ -157,26 +129,19 @@ export function draftWeeklyConfidence(metadata: Record<string, unknown>): Array<
 }
 
 /** metadata.weeklyConfidenceTouched — 주차별로 확도를 직접 골랐는지(5칸 불리언). 모양이 틀리면 null(주차 표시 없음). */
-export function draftWeeklyConfidenceTouched(metadata: Record<string, unknown>): boolean[] | null {
+function draftWeeklyConfidenceTouched(metadata: Record<string, unknown>): boolean[] | null {
   const raw = metadata.weeklyConfidenceTouched
   if (!Array.isArray(raw) || raw.length !== 5 || !raw.every((value) => typeof value === "boolean")) return null
   return raw as boolean[]
 }
 
 /** metadata.week 의 주차 토큰("w1".."w5") → 0-based. "month"·없음·그 밖은 null(월 칸 수정). */
-export function draftWeekToken(metadata: Record<string, unknown>): number | null {
+function draftWeekToken(metadata: Record<string, unknown>): number | null {
   const match = typeof metadata.week === "string" ? /^w([1-5])$/.exec(metadata.week.trim()) : null
   return match ? Number(match[1]) - 1 : null
 }
 
-/** 바로 저장의 칸 비우기 표지(metadata.clear — "month" 또는 "w1".."w5") → target.ts clear. 그 밖은 null. */
-export function draftClear(metadata: Record<string, unknown>): "month" | number | null {
-  if (metadata.clear === "month") return "month"
-  const match = typeof metadata.clear === "string" ? /^w([1-5])$/.exec(metadata.clear.trim()) : null
-  return match ? Number(match[1]) - 1 : null
-}
-
-export function draftFirstPayment(draft: DraftForWrite): string | null {
+function draftFirstPayment(draft: DraftForWrite): string | null {
   const candidates = [
     (draft.sourceSnapshot.row as Record<string, unknown> | undefined)?.firstPayment,
     draft.sourceSnapshot.firstPayment,
@@ -198,18 +163,6 @@ function plannedCells(
   return writes.map((write) => {
     const col = block.weekCols[write.weekIndex]
     const before = beforeOf(write.weekIndex)
-    if (write.clear) {
-      // 칸 비우기(같은 달 옮기기의 원래 칸) — 값 없음 + 검정 글자. 요청은 값 없는 userEnteredValue(allowClear 로만 통과).
-      return {
-        a1: `${colToA1(col)}${rowIndex + 1}`,
-        row: rowIndex,
-        col,
-        before,
-        after: { value: null, color: "k" as WeekColor },
-        writeValue: true,
-        writeColor: true,
-      }
-    }
     const writeValue = write.value != null
     // 빈 칸에 값을 쓸 때는 숨은 색을 덮으려고 색을 늘 함께 쓴다.
     const fillsEmpty = writeValue && (before.value == null || before.value === 0)
@@ -227,11 +180,6 @@ function plannedCells(
   })
 }
 
-/** 계획에 칸 비우기가 있는가 — 보낼 때 허용 목록에 allowClear 를 켠다. */
-export function planHasClear(plan: WriteDraftPlan): boolean {
-  return plan.cells.some((cell) => cell.writeValue && cell.after.value == null)
-}
-
 /** 의도한 결과(after)를 baseline 위에 그대로 얹었을 때의 주차 칸. */
 function applyWrites(
   weeks: Array<{ value: number; color: WeekColor }>,
@@ -242,11 +190,6 @@ function applyWrites(
   for (const write of writes) {
     const target = next[write.weekIndex]
     if (!target) continue
-    if (write.clear) {
-      target.value = 0
-      target.color = "k"
-      continue
-    }
     const fillsEmpty = write.value != null && target.value === 0
     if (write.value != null) target.value = write.value
     if (write.color != null) target.color = write.color
@@ -269,7 +212,6 @@ function evaluateEditDraft(
   rowIdIndex: Map<string, number[]>,
   draft: DraftForWrite,
   today: string,
-  ownerManager: string | null,
 ): { plan: DraftPlan; key: string | null } {
   const refuse = (code: SheetWriteCode, key: string | null = null) => ({
     plan: { draftId: draft.id, action: "refuse" as const, code },
@@ -288,8 +230,6 @@ function evaluateEditDraft(
   const rowIndex = matches[0]
 
   if (liveText(liveCell(live, rowIndex, 0)) !== baseline.customer) return refuse("identity_changed", key)
-  // T-D2: 매니저는 자기 행만 — 시트 Manager 칸(라이브)으로 본다. 칸을 못 찾으면 막는다(fail closed).
-  if (ownerManager != null && !isOwnRow(live, rowIndex, ownerManager)) return refuse("not_own_row", key)
 
   const block = layout.monthBlocks.find((candidate) => candidate.ym === draft.month)
   if (!block) return refuse("month_not_in_sheet", key)
@@ -297,7 +237,7 @@ function evaluateEditDraft(
 
   const current = liveWeeks(live, rowIndex, block)
   const confidence = parseDraftConfidence(draft.metadata.confidence) ?? "expected"
-  const fallbackColor = writableColorForConfidence(confidence)
+  const fallbackColor = weekColorForConfidence(confidence)
   const planInput = {
     month: draft.month,
     draftAmount: draft.amount,
@@ -309,7 +249,6 @@ function evaluateEditDraft(
     firstPayment: draftFirstPayment(draft),
     today,
     draftWeek: draftWeekToken(draft.metadata),
-    clear: draftClear(draft.metadata),
   }
 
   // baseline 에 그 달 값이 없었으면(weeks []) 칸 수는 live 로 정하고 값은 전부 0 이었던 것으로 본다.
@@ -401,9 +340,9 @@ function isLater(a: EvaluatedDraft, b: EvaluatedDraft): boolean {
 export function planDraftWrites(
   live: LiveGrid,
   drafts: DraftForWrite[],
-  opts: { today: string; refFy: number; ownerManager?: string | null },
+  opts: { today: string; refFy: number },
 ): { layoutError?: string; layout?: RevLayout; plans: DraftPlan[] } {
-  const targetMatches = live.sheetId === REV_WRITE_TARGET.sheetId
+  const targetMatches = live.title === REV_WRITE_TARGET.tabTitle && live.sheetId === REV_WRITE_TARGET.sheetId
   const resolved = targetMatches ? resolveRevLayout(live.header, opts.refFy) : null
   const layoutError = resolved && isRevLayoutError(resolved) ? resolved.detail : undefined
   const layout = resolved && !isRevLayoutError(resolved) ? resolved : undefined
@@ -415,7 +354,7 @@ export function planDraftWrites(
     }
     if (!targetMatches) return { draft, order, key: null, plan: { draftId: draft.id, action: "refuse", code: "not_allowed" } }
     if (!layout) return { draft, order, key: null, plan: { draftId: draft.id, action: "refuse", code: "layout_changed" } }
-    const { plan, key } = evaluateEditDraft(live, layout, rowIdIndex, draft, opts.today, opts.ownerManager ?? null)
+    const { plan, key } = evaluateEditDraft(live, layout, rowIdIndex, draft, opts.today)
     return { draft, order, plan, key }
   })
 

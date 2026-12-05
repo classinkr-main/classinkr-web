@@ -1,5 +1,5 @@
 /**
- * 매출 탭('2. 매출', 옛 '2. REV' — gid 957802439 로 찾는다) 숨김 "Row ID" 열 일괄 부여 — 장부 반영 때 시트 쓰기(ADR-011·ADR-012)가 행을 찾는 열쇠를 만든다.
+ * '2. REV' 숨김 "Row ID" 열(CG) 일괄 부여 — 장부 반영 때 시트 쓰기(ADR-011)가 행을 찾는 열쇠를 만든다.
  *
  * 실행:
  *   npm run rev:row-ids                      # 미리보기(기본) — 시트에 쓰지 않는다
@@ -32,7 +32,6 @@ import {
   assertApplyTarget,
   assertRowIdRequestsAllowed,
   describeRowIdRequests,
-  findRevSheet,
   gridRangeA1,
   gridReadRange,
   planRowIdAssignment,
@@ -92,16 +91,14 @@ async function readSnapshot(sheets: sheets_v4.Sheets, spreadsheetId: string): Pr
     },
     { timeout: READ_TIMEOUT_MS, retry: false },
   )
-  // 탭은 gid 로 찾는다 — 이름은 바뀔 수 있다('2. REV' → '2. 매출'). 칸 읽기 범위에는 지금 이름을 붙인다.
-  const metaSheet = findRevSheet(meta.data)
-  const tabTitle = metaSheet?.properties?.title ?? ""
+  const metaSheet = meta.data.sheets?.find((sheet) => sheet.properties?.title === REV_WRITE_TARGET.tabTitle)
   const rowCount = metaSheet?.properties?.gridProperties?.rowCount ?? 0
   const columnCount = metaSheet?.properties?.gridProperties?.columnCount ?? 0
-  if (!metaSheet || !tabTitle || rowCount <= 0 || columnCount <= 0) return snapshotFromResponses(spreadsheetId, meta.data, null)
+  if (!metaSheet || rowCount <= 0 || columnCount <= 0) return snapshotFromResponses(spreadsheetId, meta.data, null)
   const grid = await sheets.spreadsheets.get(
     {
       spreadsheetId,
-      ranges: [gridReadRange(rowCount, columnCount, tabTitle)],
+      ranges: [gridReadRange(rowCount, columnCount)],
       includeGridData: true,
       fields: "sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue)),columnMetadata(hiddenByUser)))",
     },

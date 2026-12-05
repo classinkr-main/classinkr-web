@@ -58,16 +58,14 @@ function baseCase(rows: FixtureRow[] = BASE_ROWS, today = AS_OF) {
 }
 
 describe("T1 같음 — 시트 = 장부 DB, 장부 항목 없음", () => {
-  it("주차 확인 열을 금액에서 제외하고 쓰기 머리 검사도 ✓ 칸을 받는다(v2, G-5)", () => {
+  it("주차 확인 열을 금액에서 제외하고 쓰기 검사는 그대로 적용한다", () => {
     const { grid, deals } = baseCase()
     const col = grid[1].findIndex(c => c?.value === "w1") + 1
     expect(col).toBeGreaterThan(1)
     for (const [index, row] of grid.entries()) row.splice(col, 0, { value: index === 1 ? "✓" : "TRUE", bg: null })
     const report = run(sheetInput(grid), ledgerInput(deals))
     expect(report.status).toBe("same")
-    const layout = resolveRevLayout(grid[1].map(c => c?.value ?? null), 2026)
-    expect(layout).not.toHaveProperty("error")
-    expect(layout).toHaveProperty("checkboxCols", [col])
+    expect(resolveRevLayout(grid[1].map(c => c?.value ?? null), 2026)).toHaveProperty("error", "layout_changed")
   })
 
   it("모든 칸 차이 0, 건별 차이 없음, same · 종료 코드 0", () => {
@@ -258,12 +256,12 @@ describe("T9 시간 경과 — 빨간 예정 칸은 읽는 날에 확정이 된�
     expect(report.status).toBe("same")
   })
 
-  it("12/1 에 읽으면 w1 만 확정, w3 ¥200 은 12/14(월 — 월~일 주의 w3 시작)에 저절로 확정(autoPromote)", () => {
+  it("12/1 에 읽으면 w1 만 확정, w3 ¥200 은 12/15 에 저절로 확정(autoPromote)", () => {
     const report = run(sheetInput(grid), ledgerInput(deals), { asOf: "2026-12-01" })
     expect(cell(report, "예시C", "2026-12", "confirmed")).toMatchObject({ sheet: 100, ledger: 100, deltaTime: 0 })
     expect(cell(report, "예시C", "2026-12", "expected")).toMatchObject({ sheet: 200, ledger: 200, deltaTime: 0 })
     expect(report.checks.autoPromote.cells).toEqual([
-      expect.objectContaining({ customer: "예시학원9", month: "2026-12", amount: 200, when: "2026-12-14", reason: "red_week" }),
+      expect.objectContaining({ customer: "예시학원9", month: "2026-12", amount: 200, when: "2026-12-15", reason: "red_week" }),
     ])
     expect(report.checks.stuckAfterLock.rows).toEqual([])
   })
@@ -276,7 +274,7 @@ describe("T9 시간 경과 — 빨간 예정 칸은 읽는 날에 확정이 된�
     expect(cell(report, "예시C", "2026-12", "expected")).toMatchObject({ sheet: 200, ledger: 0, deltaTime: -200 })
     expect(cell(report, "예시C", "2026-12", "total")).toMatchObject({ delta: 0, deltaTime: 0 })
     const rollover = report.rowDiffs.find((diff) => diff.cause === "pending_rollover")!
-    expect(rollover.detail).toContain("w3(12-14 시작)")
+    expect(rollover.detail).toContain("w3(12-15 시작)")
     // 시간 경과만으로는 잠금을 막지 않는다
     expect(report.status).toBe("explained")
   })

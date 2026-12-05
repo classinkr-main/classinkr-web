@@ -40,8 +40,8 @@ describe("branch ledger DB-first route wiring", () => {
     expect(dshKpiHelper).toContain("readBranchKpiMirror")
     expect(dshKpiHelper).toContain("if (imported) return imported")
     expect(dshKpiHelper).toContain("if (mirror) return mirror")
-    expect(dshKpiHelper).toContain("parseDsh((await readBranchTab(envSheetId(\"dashboard\"), \"dsh\")).grid")
-    expect(dshKpiHelper).toContain("parseKpiBlocks((await readBranchTab(envSheetId(\"dashboard\"), \"kpi\")).grid")
+    expect(dshKpiHelper).toContain("parseDsh(await readRangeWithFormat")
+    expect(dshKpiHelper).toContain("parseKpiBlocks(await readRangeWithFormat")
   })
 
   it("loads DSH, KPI, and REV from active imports before using fallback in KPI route", () => {

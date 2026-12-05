@@ -227,8 +227,6 @@ export const SCHEMA_CONTRACT_MIGRATIONS = [
   "supabase/migrations/20261126_internal_team_contacts.sql",
   "supabase/migrations/20261203101555_blog_post_visibility.sql",
   "supabase/migrations/20261203101556_blog_draft_reviews.sql",
-  // 장부 알림 탭 매니저 확인(2026-12-05). 미적용이면 확인 표시가 각자 브라우저에만 남는다(warning).
-  "supabase/migrations/20261205_branch_ledger_alert_checks.sql",
 ] as const
 
 export const SCHEMA_PROBES: SchemaProbe[] = [
@@ -1140,16 +1138,6 @@ export const SCHEMA_PROBES: SchemaProbe[] = [
     severity: "warning",
     impact:
       "시트 쓰기 스위치(BRANCH_REV_SHEET_WRITE_ENABLED)가 꺼져 있으면 영향 없다. 켜져 있으면 감사 행을 못 남겨 시트 쓰기가 전부 500으로 막힌다(장부·시트는 그대로).",
-  },
-  {
-    kind: "table",
-    table: "branch_ledger_alert_checks",
-    label: "매출 장부 알림 탭 — 매니저 확인(체크) 기록",
-    columns: ["alert_key", "status", "fingerprint", "manager", "checked_by", "checked_by_user_id", "checked_at"],
-    migration: "supabase/migrations/20261205_branch_ledger_alert_checks.sql",
-    severity: "warning",
-    impact:
-      "없으면 알림 탭의 확인 표시가 각자 브라우저에만 저장된다(다른 사람에게 안 보임). 알림 자체와 시트 · 장부 숫자는 그대로다.",
   },
   {
     kind: "rpc",

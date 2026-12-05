@@ -13,7 +13,7 @@ const finishSyncRun = vi.fn(async () => undefined)
 const findActiveSyncRun = vi.fn(async (): Promise<{ id: string; started_at: string } | null> => null)
 
 vi.mock("server-only", () => ({}))
-vi.mock("@/lib/branch/sync/sync-rev", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/branch/sync/sync-rev")>()), syncRev, syncDshKpi }))
+vi.mock("@/lib/branch/sync/sync-rev", () => ({ syncRev, syncDshKpi }))
 vi.mock("@/lib/branch/sync/sync-hw", () => ({ syncHw }))
 vi.mock("@/lib/repositories/sales-ledger-rev-import", () => ({ recaptureActiveRevImport }))
 vi.mock("@/lib/repositories/branch-sync", () => ({ startSyncRun, finishSyncRun, findActiveSyncRun }))

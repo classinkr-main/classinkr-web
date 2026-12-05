@@ -30,8 +30,6 @@ import { SHEET_WRITE_MESSAGES } from "@/lib/branch/sheet-writeback/messages"
 const MONTH = "2026-10"
 const TODAY = "2026-10-23"
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-
 function row(partial: Partial<LedgerRevenueRow> = {}): LedgerRevenueRow {
   return {
     id: "deal-1",
@@ -141,17 +139,10 @@ function simulate(steps: Step[], hint: NonNullable<LedgerCellEditApi["sheetHint"
 }
 
 describe("키·저장 — block 이면 Enter 저장 안 함, touched 는 확도 키·띠만", () => {
-  it("block(지난 달 칸)이면 Enter 를 눌러도 저장하지 않는다", () => {
-    // 이번 달의 지난 주는 쓸 수 있다(T-D3) — 막히는 것은 지난 달 이전 칸이다. 11월에 10월 칸을 고치면 past_week.
-    const result = simulate([{ type: "type", value: "7,000" }, { type: "key", key: "Enter" }], realHint("2026-11-05"))
+  it("block(지난 주차)이면 Enter 를 눌러도 저장하지 않는다", () => {
+    const result = simulate([{ type: "type", value: "7,000" }, { type: "key", key: "Enter" }], realHint("2026-10-29"))
     expect(result.commits).toEqual([])
     expect(result.blocked).toEqual([SHEET_WRITE_MESSAGES.past_week])
-  })
-
-  it("이번 달의 지난 주차 칸은 막지 않는다(10/29 에 10월 W4 값을 고친다)", () => {
-    const result = simulate([{ type: "type", value: "7,000" }, { type: "key", key: "Enter" }], realHint("2026-10-29"))
-    expect(result.blocked).toEqual([])
-    expect(result.commits).toEqual([{ amount: 7000, confidence: "expected", confidenceTouched: false }])
   })
 
   it("같은 입력도 꺼짐이면(힌트 없음) 지금처럼 저장한다", () => {
@@ -162,21 +153,13 @@ describe("키·저장 — block 이면 Enter 저장 안 함, touched 는 확도 
   it("금액만 바꾸면 touched=false, 확도 키를 누르면 touched=true 로 저장한다", () => {
     expect(simulate([{ type: "type", value: "7000" }, { type: "key", key: "Enter" }], realHint()).commits)
       .toEqual([{ amount: 7000, confidence: "expected", confidenceTouched: false }])
-    expect(simulate([{ type: "type", value: "7000" }, { type: "key", key: "h" }, { type: "key", key: "Enter" }], realHint()).commits)
-      .toEqual([{ amount: 7000, confidence: "high-confidence", confidenceTouched: true }])
-    // 한글 자판(ㅗ)·띠 클릭도 같은 "직접 고름"이다.
-    expect(simulate([{ type: "key", key: "ㅗ" }, { type: "key", key: "Enter" }], realHint()).commits)
-      .toEqual([{ amount: 5000, confidence: "high-confidence", confidenceTouched: true }])
+    expect(simulate([{ type: "type", value: "7000" }, { type: "key", key: "c" }, { type: "key", key: "Enter" }], realHint()).commits)
+      .toEqual([{ amount: 7000, confidence: "confirmed", confidenceTouched: true }])
+    // 한글 자판(ㅊ)·띠 클릭도 같은 "직접 고름"이다.
+    expect(simulate([{ type: "key", key: "ㅊ" }, { type: "key", key: "Enter" }], realHint()).commits)
+      .toEqual([{ amount: 5000, confidence: "confirmed", confidenceTouched: true }])
     expect(simulate([{ type: "band", value: "high-confidence" }, { type: "key", key: "Enter" }], realHint()).commits)
       .toEqual([{ amount: 5000, confidence: "high-confidence", confidenceTouched: true }])
-  })
-
-  it("확정을 직접 고르면(C · ㅊ) 막는다 — 앱은 빨강을 쓰지 않는다(확정은 시트 ✓ 로만)", () => {
-    for (const key of ["c", "ㅊ"]) {
-      const result = simulate([{ type: "type", value: "7000" }, { type: "key", key }, { type: "key", key: "Enter" }], realHint())
-      expect(result.commits).toEqual([])
-      expect(result.blocked).toEqual([SHEET_WRITE_MESSAGES.confirm_in_sheet])
-    }
   })
 
   it("선택 상자 위·조합키의 글자는 확도가 아니다(touched 그대로)", () => {
@@ -218,9 +201,8 @@ function draft(id: string, status: LedgerDraft["status"], amount: number): Ledge
 }
 
 describe("ApprovalBar — 확인 문구·결과 줄", () => {
-  it("켜짐이면 시트(매출 탭)와 장부에, 꺼짐이면 지금 문구 — 탭 이름은 서버 tabTitle, 없으면 '2. 매출'", () => {
-    expect(approvalConfirmText(2, 12345, "on")).toBe("2건 · ¥12,345을 시트(2. 매출)와 장부에 반영합니다")
-    expect(approvalConfirmText(2, 12345, "on", "2. 매출(v3)")).toBe("2건 · ¥12,345을 시트(2. 매출(v3))와 장부에 반영합니다")
+  it("켜짐이면 시트(2. REV)와 장부에, 꺼짐이면 지금 문구", () => {
+    expect(approvalConfirmText(2, 12345, "on")).toBe("2건 · ¥12,345을 시트(2. REV)와 장부에 반영합니다")
     expect(approvalConfirmText(2, 12345, "off")).toBe("2건 · ¥12,345을 장부에 반영합니다")
   })
 
@@ -326,8 +308,7 @@ describe("DraftQueue — 행 배지·사유 한 줄(sheetWrites)", () => {
     expect(html.match(/data-sheet-write-badge="/g) ?? []).toHaveLength(2)
     expect(html).toMatch(/<span data-sheet-write-badge="success"[^>]*>시트 반영됨<\/span>/)
     expect(html).toMatch(/<span data-sheet-write-badge="danger"[^>]*>실패<\/span>/)
-    // 문구에 괄호가 있어(「(팀장 확인)」) 정규식 특수 문자를 이스케이프해 비교한다.
-    expect(html).toMatch(new RegExp(`<p data-sheet-write-reason="true"[^>]*>${escapeRegExp(SHEET_WRITE_MESSAGES.past_week)}</p>`))
+    expect(html).toMatch(new RegExp(`<p data-sheet-write-reason="true"[^>]*>${SHEET_WRITE_MESSAGES.past_week}</p>`))
     expect(html.match(/data-sheet-write-reason/g) ?? []).toHaveLength(1)
   })
 

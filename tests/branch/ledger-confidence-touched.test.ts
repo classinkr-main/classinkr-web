@@ -52,7 +52,7 @@ describe("매트릭스 칸 커밋 — cellDraftConfidenceTouched", () => {
       mergedWeekly: null,
     })
     expect(touched).toEqual({ confidenceTouched: false, weeklyConfidenceTouched: null })
-    expect(plan({ baselineWeeks: [b(10000), k(), k(), k(), k()], draftAmount: 12000, confidenceTouched: touched.confidenceTouched }))
+    expect(plan({ baselineWeeks: [r(10000), k(), k(), k(), k()], draftAmount: 12000, confidenceTouched: touched.confidenceTouched }))
       .toEqual({ ok: true, writes: [{ weekIndex: 0, value: 12000, color: null }], note: "시트 W1에 씁니다" })
   })
 
@@ -222,10 +222,12 @@ describe("레일·콕핏 — 폼에서 확도 버튼을 누른 칸만 고른 것
       .toEqual({ ok: true, writes: [{ weekIndex: 4, value: 2500, color: null }], note: "시트 W5에 씁니다" })
     // 예전처럼 시드를 고른 것으로 실으면, 이번 달 지난 주는 색 쓰기가 허용되므로(2026-10-23 결정) 손대지 않은
     // W2 빨강(확정)을 검정(예정)으로 다시 칠한다 — 고른 칸만 싣는 이 수정이 그래서 필요하다.
-    // 양방향 싱크(T-D4, 2026-12-04)부터 값 있는 빨간(확정) 칸은 앱이 손대지 않는다 — 시드를 고른 것으로 실으면 W2 색 쓰기가
-    // 확정 칸에 닿아 초안 전체가 confirmed_cell 로 막힌다(예전에는 빨강을 검정으로 다시 칠했다).
     expect(plan({ ...input, confidenceTouched: true, draftWeeklyConfidenceTouched: [true, true, true, true, true] }))
-      .toEqual({ ok: false, refusal: "confirmed_cell" })
+      .toEqual({
+        ok: true,
+        writes: [{ weekIndex: 1, value: null, color: "k" }, { weekIndex: 4, value: 2500, color: "k" }],
+        note: "시트 W2·W5에 씁니다",
+      })
   })
 
   it("주차 확도 한 칸을 누르면 그 주차만, 일괄 버튼은 전 주차를 고른 것으로 표시한다", () => {

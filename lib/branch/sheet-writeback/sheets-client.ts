@@ -1,36 +1,26 @@
 import "server-only"
 
-// '2. 매출'(옛 '2. REV') 쓰기 전용 Sheets 호출 — 저장소에서 이 시트에 쓰는 유일한 런타임 경로.
+// '2. REV' 쓰기 전용 Sheets 호출 — 저장소에서 이 시트에 쓰는 유일한 런타임 경로.
 //
 // 인증은 lib/google.ts 의 공용 서비스계정 클라이언트(sheets 지연 프록시)를 그대로 쓴다(새 인증 없음).
 // 호출마다 REV_WRITE_TIMEOUT_MS 마감이 걸리고 재시도하지 않는다 — googleapis 는 기본으로 재시도를 켜므로
 // retry:false 를 명시한다. 쓰기는 보내기 직전에 대상(spreadsheetId·env·sheetId)과 요청 허용 목록을
 // 다시 검사하고, 통과하지 못하면 Error("not_allowed") 로 던진다(아무것도 보내지 않음).
-//
-// 탭은 gid(REV_WRITE_TARGET.sheetId)로 찾는다 — 이름은 resolveRevTabTitle 이 라이브 시트에서 읽는다(v2 개명 대응).
-// gid → 탭 판정은 A1 의 lib/branch/sheet-tabs.ts resolveBranchTab 을 쓴다. 메타 호출만 쓰기 경로 규칙(8초 마감·재시도 없음)으로 따로 한다.
 
 import type { sheets_v4 } from "googleapis"
 
-import { envSheetId, toFormattedCell, type FormattedCell } from "@/lib/branch/google-sheets"
-import { a1Range, isBranchSheetTabMissingError, resolveBranchTab, toSheetTabMetas, type ResolvedBranchTab } from "@/lib/branch/sheet-tabs"
+import { envSheetId } from "@/lib/branch/google-sheets"
 import { sheets } from "@/lib/google"
 
-import { REV_WRITE_TARGET, REV_WRITE_TIMEOUT_MS, revWriteReadRange } from "./config"
+import { REV_WRITE_READ_RANGE, REV_WRITE_TARGET, REV_WRITE_TIMEOUT_MS } from "./config"
 import type { RevLayout } from "./layout"
 import type { LiveCell, LiveGrid } from "./plan"
-import { assertRequestsAllowed, type RequestAllowOptions } from "./requests"
-import { assertRowIdFillRequestsAllowed, type RowIdFillContext } from "./row-id-fill"
-import { assertAttributeRequestsAllowed } from "./attributes"
-import { assertNewRowRequestsAllowed, type NewRowContext } from "./new-row"
+import { assertRequestsAllowed } from "./requests"
 
-// 배경색(effectiveFormat.backgroundColor)도 읽는다 — 쓴 행을 미러에 넣을 때 동기화 파서(parsers/rev.ts)가 빨강 배경(옛 표기)도
-// 확정으로 보므로 같은 재료가 있어야 확도가 같다.
 const GRID_FIELDS =
-  "properties(sheetId,title),data(rowData(values(effectiveValue,userEnteredValue,formattedValue,effectiveFormat(backgroundColor,textFormat(foregroundColor)))))"
+  "properties(sheetId,title),data(rowData(values(effectiveValue,userEnteredValue,formattedValue,effectiveFormat(textFormat(foregroundColor)))))"
 const READ_FIELDS = `sheets(${GRID_FIELDS})`
 const WRITE_RESPONSE_FIELDS = `updatedSpreadsheet(sheets(${GRID_FIELDS}))`
-const TITLE_FIELDS = "sheets(properties(sheetId,title))"
 
 function callOptions(signal?: AbortSignal) {
   const deadline = AbortSignal.timeout(REV_WRITE_TIMEOUT_MS)
@@ -57,28 +47,6 @@ export function assertWriteTarget(spreadsheetId: string): void {
   if (envId !== REV_WRITE_TARGET.spreadsheetId) notAllowed()
 }
 
-/**
- * gid(REV_WRITE_TARGET.sheetId) 탭의 지금 이름. 메타만 읽는다(그리드 없음). 탭이 없으면 status 404 오류
- * (classifyGoogleError → sheet_error — 바뀐 것 없음). A1 의 gid 도우미가 생기면 이 함수 몸통만 바꾼다.
- */
-export async function resolveRevTabTitle(spreadsheetId: string, signal?: AbortSignal): Promise<string> {
-  // 메타 호출은 쓰기 경로 규칙대로(8초 마감·재시도 없음·캐시 없음) 여기서 하고, gid → 탭 판정은 A1 의 공용 규칙
-  // (lib/branch/sheet-tabs.ts resolveBranchTab)을 쓴다. 쓰기 대상은 허용 목록 gid 하나뿐이라 env gid 덮어쓰기·이름 후보
-  // 폴백은 받지 않는다(이름으로만 찾은 탭 = gid 가 다른 탭 → 쓰지 않는다).
-  const response = await sheets.spreadsheets.get({ spreadsheetId, fields: TITLE_FIELDS }, callOptions(signal))
-  let tab: ResolvedBranchTab
-  try {
-    tab = resolveBranchTab(toSheetTabMetas(response.data.sheets), "rev", {})
-  } catch (e) {
-    if (isBranchSheetTabMissingError(e)) throw Object.assign(new Error("rev_tab_not_found"), { status: 404, cause: e })
-    throw e
-  }
-  if (tab.resolvedBy !== "gid" || tab.sheetId !== REV_WRITE_TARGET.sheetId) {
-    throw Object.assign(new Error("rev_tab_not_found"), { status: 404 })
-  }
-  return tab.title
-}
-
 function toLiveCell(cell: sheets_v4.Schema$CellData | undefined): LiveCell {
   const numberValue = cell?.effectiveValue?.numberValue
   const formula = cell?.userEnteredValue?.formulaValue
@@ -102,35 +70,21 @@ export function toLiveGrid(spreadsheet: sheets_v4.Schema$Spreadsheet | null | un
   if (!sheet) throw new Error("readback_missing")
   const rowData = sheet.data?.[0]?.rowData ?? []
   const rows = rowData.map((row) => (row.values ?? []).map((cell) => toLiveCell(cell)))
-  const formatted: FormattedCell[][] = rowData.map((row) =>
-    (row.values ?? []).map((cell) => toFormattedCell(cell as Parameters<typeof toFormattedCell>[0])),
-  )
   const header = (rows[1] ?? []).map((cell) => cell.text ?? cell.value ?? null)
   return {
     title: sheet.properties?.title ?? "",
     sheetId: typeof sheet.properties?.sheetId === "number" ? sheet.properties.sheetId : -1,
     header,
     rows,
-    formatted,
   }
 }
 
-/** gid 로 탭 이름을 찾고(resolveRevTabTitle) 그 탭의 A1:DF1000 을 읽는다. */
 export async function readLiveGrid(spreadsheetId: string, signal?: AbortSignal): Promise<LiveGrid> {
-  const title = await resolveRevTabTitle(spreadsheetId, signal)
   const response = await sheets.spreadsheets.get(
-    { spreadsheetId, ranges: [revWriteReadRange(title)], includeGridData: true, fields: READ_FIELDS },
+    { spreadsheetId, ranges: [REV_WRITE_READ_RANGE], includeGridData: true, fields: READ_FIELDS },
     callOptions(signal),
   )
   return toLiveGrid(response.data)
-}
-
-export interface BatchUpdateOptions extends RequestAllowOptions {
-  /**
-   * 되읽기 범위에 붙일 탭 이름 — 바로 앞 readLiveGrid 결과의 title 을 넘긴다. 없으면 gid 로 한 번 더 찾는다.
-   * 이름이 그사이 바뀌었으면 구글이 400(범위 오류)으로 거절해 쓰지 않는다(batchUpdate 는 전부 아니면 전무).
-   */
-  tabTitle?: string
 }
 
 export async function batchUpdateAndReadBack(
@@ -138,26 +92,12 @@ export async function batchUpdateAndReadBack(
   requests: unknown[],
   layout: RevLayout,
   signal?: AbortSignal,
-  opts: BatchUpdateOptions = {},
+  opts: { allowClear?: boolean } = {},
 ): Promise<LiveGrid> {
   assertWriteTarget(spreadsheetId)
   if (!Array.isArray(requests) || requests.length === 0) notAllowed()
-  const { tabTitle, ...allow } = opts
-  assertRequestsAllowed(requests, layout, REV_WRITE_TARGET.sheetId, allow)
-  return sendCheckedBatch(spreadsheetId, requests, tabTitle, signal)
-}
+  assertRequestsAllowed(requests, layout, REV_WRITE_TARGET.sheetId, opts)
 
-/**
- * 검사를 마친 요청을 한 번(재시도 없음) 보내고 되읽은 그리드를 돌려준다 — 이 파일 안의 쓰기 함수만 부른다.
- * 200 인데 되읽은 그리드가 없으면 쓴 결과를 확인할 수 없다 — "결과 모름"(readback_missing)으로 던진다.
- */
-async function sendCheckedBatch(
-  spreadsheetId: string,
-  requests: unknown[],
-  tabTitle: string | undefined,
-  signal?: AbortSignal,
-): Promise<LiveGrid> {
-  const title = tabTitle ?? (await resolveRevTabTitle(spreadsheetId, signal))
   const response = await sheets.spreadsheets.batchUpdate(
     {
       spreadsheetId,
@@ -165,98 +105,15 @@ async function sendCheckedBatch(
       requestBody: {
         requests: requests as sheets_v4.Schema$Request[],
         includeSpreadsheetInResponse: true,
-        responseRanges: [revWriteReadRange(title)],
+        responseRanges: [REV_WRITE_READ_RANGE],
         responseIncludeGridData: true,
       },
     },
     callOptions(signal),
   )
+  // 200 인데 되읽은 그리드가 없으면 쓴 결과를 확인할 수 없다 — "결과 모름"으로 다룬다.
   if (!response.data.updatedSpreadsheet) throw new Error("readback_missing")
   return toLiveGrid(response.data.updatedSpreadsheet)
-}
-
-/**
- * 새 고객 행 끼우기(new-row.ts, P2-1) 전용 쓰기 — 대상·허용 목록(insertDimension 한 줄 · 그 행의 글자·주차 칸 · 기준 행 수식
- * PASTE_FORMULA)을 다시 검사한 뒤 한 번 보낸다(원자적 — 전부 아니면 전무).
- */
-export async function insertRowAndReadBack(
-  spreadsheetId: string,
-  requests: unknown[],
-  ctx: NewRowContext,
-  signal?: AbortSignal,
-  opts: { tabTitle?: string } = {},
-): Promise<LiveGrid> {
-  assertWriteTarget(spreadsheetId)
-  if (ctx.sheetId !== REV_WRITE_TARGET.sheetId) notAllowed()
-  assertNewRowRequestsAllowed(requests, ctx)
-  return sendCheckedBatch(spreadsheetId, requests, opts.tabTitle, signal)
-}
-
-/** 기존 행 속성 칸 쓰기(attributes.ts, P2-2) 전용 — 그 행 하나의 고칠 수 있는 속성 열만, 글자 값만. */
-export async function writeAttributesAndReadBack(
-  spreadsheetId: string,
-  requests: unknown[],
-  ctx: { sheetId: number; rowIndex: number; writableCols: ReadonlySet<number> },
-  signal?: AbortSignal,
-  opts: { tabTitle?: string } = {},
-): Promise<LiveGrid> {
-  assertWriteTarget(spreadsheetId)
-  if (ctx.sheetId !== REV_WRITE_TARGET.sheetId) notAllowed()
-  assertAttributeRequestsAllowed(requests, ctx)
-  return sendCheckedBatch(spreadsheetId, requests, opts.tabTitle, signal)
-}
-
-/**
- * 한 행의 데이터 확인(드롭다운) 목록 — 열 → 허용 값. ONE_OF_LIST 만 푼다(ONE_OF_RANGE 등은 모른다 → 그 열은 빠진다 = 자유 글자).
- * 읽기 전용(쓰기 아님). 실패하면 null(목록을 못 읽음 — 호출부가 자유 글자로 쓰고 표시한다).
- */
-export async function readRowDropdowns(
-  spreadsheetId: string,
-  tabTitle: string,
-  rowIndex: number,
-  signal?: AbortSignal,
-): Promise<Map<number, string[]> | null> {
-  try {
-    const row1 = rowIndex + 1
-    const response = await sheets.spreadsheets.get(
-      {
-        spreadsheetId,
-        ranges: [a1Range(tabTitle, `A${row1}:M${row1}`)],
-        includeGridData: true,
-        fields: "sheets(data(rowData(values(dataValidation(condition(type,values(userEnteredValue))))))",
-      },
-      callOptions(signal),
-    )
-    const values = response.data.sheets?.[0]?.data?.[0]?.rowData?.[0]?.values ?? []
-    const lists = new Map<number, string[]>()
-    values.forEach((cell, col) => {
-      const condition = cell?.dataValidation?.condition
-      if (condition?.type !== "ONE_OF_LIST") return
-      const items = (condition.values ?? []).map((value) => String(value.userEnteredValue ?? "").trim()).filter(Boolean)
-      if (items.length > 0) lists.set(col, items)
-    })
-    return lists
-  } catch (e) {
-    console.warn("[branch/sheet-writeback/sheets-client] 드롭다운 목록 읽기 실패 — 자유 글자로 본다", e)
-    return null
-  }
-}
-
-/**
- * 빈 Row ID 칸 채우기(row-id-fill.ts) 전용 쓰기 — 대상·허용 목록(빈 칸·Row ID 열·형식 맞는 ID)을 다시 검사한 뒤 한 번 보낸다.
- * ctx 는 바로 앞에 읽은 그리드로 rowIdFillContext 가 센 것을 넘긴다(계획이 틀려도 빈 칸 밖은 못 쓴다).
- */
-export async function fillRowIdsAndReadBack(
-  spreadsheetId: string,
-  requests: unknown[],
-  ctx: RowIdFillContext,
-  signal?: AbortSignal,
-  opts: { tabTitle?: string } = {},
-): Promise<LiveGrid> {
-  assertWriteTarget(spreadsheetId)
-  if (ctx.sheetId !== REV_WRITE_TARGET.sheetId) notAllowed()
-  assertRowIdFillRequestsAllowed(requests, ctx)
-  return sendCheckedBatch(spreadsheetId, requests, opts.tabTitle, signal)
 }
 
 function errorStatus(e: unknown): number | null {

@@ -29,7 +29,6 @@ import {
 } from "@/lib/branch/sheet-writeback/messages"
 import { isValidRowId } from "@/lib/branch/sheet-writeback/row-id"
 import { sheetWriteHint } from "@/lib/branch/sheet-writeback/target"
-import { DEFAULT_REV_TAB_TITLE } from "./sheet-tab"
 
 export type { SheetWriteMode } from "@/lib/branch/sheet-writeback/config"
 
@@ -66,59 +65,9 @@ export interface SheetWriteState {
    * 없거나 모양이 틀리면 null(= 고정 없음, 지금과 같은 화면).
    */
   lock: RevSheetLockView | null
-  /**
-   * 바로 저장(T-D1, 양방향 싱크 기획 2026-12-04 P1-3) — 켜짐이면 칸 · 레일 편집이 초안 → 체크 → 반영 대신
-   * POST .../ledger-drafts/direct 한 번으로 시트 칸에 바로 쓴다. 꺼짐(기본)이면 지금 큐 흐름 그대로.
-   */
-  directSave: boolean
-  /** 매출 탭 이름(서버 제공, 예: '2. 매출'). 없으면 null — 화면은 DEFAULT_REV_TAB_TITLE. */
-  tabTitle: string | null
-  /** 매출 탭 주소(…/edit#gid=957802439). 구글 시트 주소가 아니면 null — "시트에서 열기"를 숨긴다. */
-  sheetUrl: string | null
-  /** 서버가 빨간(확정) 칸을 앱에서 잠근다(confirmed_cell). 화면도 같은 칸을 미리 잠근다. */
-  lockedConfirmedCells: boolean
 }
 
-export const SHEET_WRITE_STATE_OFF: SheetWriteState = {
-  mode: "off",
-  lastRevSyncStartedAt: null,
-  healthMessage: null,
-  lock: null,
-  directSave: false,
-  tabTitle: null,
-  sheetUrl: null,
-  lockedConfirmedCells: false,
-}
-
-/** 매출 탭 이름의 기본값 — 서버가 tabTitle 을 싣지 않았을 때(2026-12-04 '2. REV' → '2. 매출'로 바뀜). */
-export { DEFAULT_REV_TAB_TITLE }
-
-/** 화면 문구에 쓰는 매출 탭 이름 — 서버 tabTitle, 없으면 '2. 매출'. */
-export function revTabTitle(state: Pick<SheetWriteState, "tabTitle"> | null | undefined): string {
-  return state?.tabTitle?.trim() || DEFAULT_REV_TAB_TITLE
-}
-
-const SHEET_URL_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]+\/[^\s"'<>]*$/
-
-/** 신뢰 경계를 넘어온 시트 주소 — 구글 시트 https 주소만 받는다(링크 href 에 그대로 들어간다). */
-export function parseSheetUrl(raw: unknown): string | null {
-  if (typeof raw !== "string") return null
-  const url = raw.trim()
-  return SHEET_URL_RE.test(url) ? url : null
-}
-
-const SHEET_COLUMN_RE = /^[A-Z]{1,3}$/
-
-/**
- * 시트에서 그 칸(없으면 그 행의 A 열)을 여는 주소 — `${sheetUrl}&range=<열><행>`. 주소에 '#'(gid)이 없으면 '#range='.
- * 주소 · 행 번호가 없거나 열 이름이 틀리면 null(링크를 그리지 않는다). 화면은 시트 열 배치(✓ 열이 끼어 있다)를 모르므로
- * 주차 칸도 그 행의 A 열로 연다 — 서버가 열을 알려 주게 되면 column 으로 넘긴다.
- */
-export function sheetCellHref(sheetUrl: string | null | undefined, sheetRow: number | null | undefined, column = "A"): string | null {
-  if (!sheetUrl || sheetRow == null || !Number.isInteger(sheetRow) || sheetRow < 1) return null
-  const col = SHEET_COLUMN_RE.test(column) ? column : "A"
-  return `${sheetUrl}${sheetUrl.includes("#") ? "&" : "#"}range=${col}${sheetRow}`
-}
+export const SHEET_WRITE_STATE_OFF: SheetWriteState = { mode: "off", lastRevSyncStartedAt: null, healthMessage: null, lock: null }
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -157,11 +106,6 @@ export function parseSheetWriteState(raw: unknown): SheetWriteState {
     lastRevSyncStartedAt: optionalText(raw.lastRevSyncStartedAt),
     healthMessage: health && health.ok === false ? optionalText(health.message) : null,
     lock,
-    // 시트 고정 중에는 바로 저장도 끈다(고정 뒤 원본은 장부 — 시트에 쓰지 않는다).
-    directSave: raw.directSave === true && lock?.active !== true,
-    tabTitle: optionalText(raw.tabTitle)?.trim() ?? null,
-    sheetUrl: parseSheetUrl(raw.sheetUrl),
-    lockedConfirmedCells: raw.lockedConfirmedCells === true,
   }
 }
 
@@ -231,20 +175,6 @@ export function sheetBaselineForRow(
     month,
     capturedAt,
   )
-}
-
-/**
- * 속성 칸 바로 저장(rail-attributes)의 baseline — 서버가 고객 이름 대신 Row ID 로 행을 정확히 찾게 한다
- * (apply-service locateRowForAttributes: sheetBaseline.rowId → 없으면 고객 + sourceSheetRow). 오버레이 전 미러 행이
- * 있으면 그것으로(다른 초안 baseline 과 같은 출처), 없으면 화면 행으로 만든다. 둘 다 없으면 null.
- */
-export function attributeEditBaseline(
-  mirrorRow: SheetRowLike | null | undefined,
-  row: SheetRowLike | null | undefined,
-  month: string,
-  capturedAt: string,
-): SheetBaselineV1 | null {
-  return sheetBaselineForRow(mirrorRow ?? row, month, capturedAt)
 }
 
 /** baseline 에 그 달 칸이 없을 때(값 없는 달) 힌트가 쓰는 칸 수 — 서버는 live 머리로 정한다. 2월만 4칸. */
@@ -638,8 +568,4 @@ export function sheetWrittenReverseMessage(lock: RevSheetLockView | null | undef
 }
 
 /** 장부 상단 한 줄 — 켜짐일 때만. */
-export function sheetWriteOnNotice(tabTitle: string = DEFAULT_REV_TAB_TITLE): string {
-  return `반영하면 '${tabTitle}' 시트에도 씁니다 · 지난 주차 금액은 시트에서 직접(이번 달 지난 주는 확도만)`
-}
-
-export const SHEET_WRITE_ON_NOTICE = sheetWriteOnNotice()
+export const SHEET_WRITE_ON_NOTICE = "반영하면 '2. REV' 시트에도 씁니다 · 지난 주차 금액은 시트에서 직접(이번 달 지난 주는 확도만)"

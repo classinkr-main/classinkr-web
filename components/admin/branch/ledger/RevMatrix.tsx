@@ -13,7 +13,7 @@ export * from "./rev-matrix-logic"
 
 import { Fragment, memo, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ChevronRight, ExternalLink, Info, Link2Off, Lock } from "lucide-react"
+import { AlertTriangle, ChevronRight, Info, Link2Off, Lock } from "lucide-react"
 
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import { useDialogFocus } from "../../use-dialog-focus"
@@ -42,16 +42,11 @@ import {
 import { addMonthlyBucket, emptyMonthlyBucket } from "./workbench-shared"
 import { sheetAmountFontClass } from "./ledger-sheet-logic"
 import { cellSavingKey } from "./ledger-cell-flight"
-import { DIRECT_OPEN_IN_SHEET_LABEL, type DirectCellStatus } from "./direct-save"
-import { DIRECT_LOCK_MESSAGES } from "./ledger-direct-locks"
-import { useLedgerDirectCell } from "./ledger-direct-context"
 import {
   computeWeekCellStates,
   EMPTY_BUCKET,
   isMatrixCellEditable,
   isMatrixCellLocked,
-  isRedWeekCell,
-  isWeekValueLock,
   isWholeMonthLock,
   matrixCellLockKind,
   matrixCoordKey,
@@ -406,8 +401,6 @@ const RevMatrixMonthCell = memo(function RevMatrixMonthCell({
 }) {
   const tone = mismatch ? "mismatch" : matrixBucketTone(bucket)
   const interactive = Boolean(actions && month && rowId)
-  // 바로 저장(T-D1) — 월 칸의 저장 상태와 시트에서 열기 주소.
-  const direct = useLedgerDirectCell(interactive ? rowId : undefined, month, null)
   // 방향키 이동은 selected 상태만 바꾸므로 DOM 포커스를 직접 옮겨야 다음 keydown이 새 셀에서 잡힌다.
   // (클릭은 native focus가 되지만 키보드 이동은 안 됨.) 편집 중이 아닐 때만 셀 자체에 포커스.
   const cellRef = useRef<HTMLTableCellElement | null>(null)
@@ -425,30 +418,17 @@ const RevMatrixMonthCell = memo(function RevMatrixMonthCell({
       : bucket.total !== 0
         ? `합계 ${formatMoney(bucket.total)} · 확정 ${formatMoney(bucket.confirmed)} · 고확도 ${formatMoney(bucket.high)} · 예정 ${formatMoney(bucket.open)}${mismatch ? " · 주차·월 불일치(허용오차 ±¥1)" : ""}`
         : "미입력"
-  const directLock = locked && lockKind
-    ? lockKind === "red"
-      ? "주차 중 빨간(확정) 칸이 있어 월 칸으로 고치지 않습니다 — 주차를 펼쳐 빨갛지 않은 주차만 고칩니다"
-      : lockKind in DIRECT_LOCK_MESSAGES ? DIRECT_LOCK_MESSAGES[lockKind as keyof typeof DIRECT_LOCK_MESSAGES] : null
-    : null
-  const lockedTitle = locked
-    ? directLock
-      ? `${baseTitle} · 🔒 ${directLock}`
-      : lockKind === "refund"
-        ? `${baseTitle} · ${REFUND_CELL_LABEL}`
-        : `${baseTitle} · 🔒 ${lockLabel} 값이라 잠금(실수 방지) — 수정은 우측 패널에서 정정 초안으로`
-    : null
-  const restingTitle = lockedTitle
-    ? lockedTitle
+  const title = locked
+    ? lockKind === "refund"
+      ? `${baseTitle} · ${REFUND_CELL_LABEL}`
+      : `${baseTitle} · 🔒 ${lockLabel} 값이라 잠금(실수 방지) — 수정은 우측 패널에서 정정 초안으로`
     : pending && pendingTotal == null
       ? `${baseTitle} · 미검수 초안 ${formatMoney(pending.amount)} (${confidenceLabel(pending.confidence)})`
       : editable
         ? `${baseTitle} · 클릭·Enter로 편집`
         : baseTitle
-  const title = directCellTitle(restingTitle, direct.status)
-  // 칸에 보이는 금액 — 거절된 바로 저장 입력(T-D1) → 대기 금액(대기 스타일) → 그 달 합계(부호 그대로).
-  const refusedInput = direct.status?.phase === "refused" && !direct.status.conflict ? direct.status.attemptedAmount : null
-  const shown = refusedInput ?? pendingTotal ?? bucket.total
-  const sheetLink = direct.sheetHref && (locked || direct.status?.phase === "refused") ? direct.sheetHref : null
+  // 칸에 보이는 금액 — 대기 금액이 있으면 그것(대기 스타일), 아니면 그 달 합계(부호 그대로).
+  const shown = pendingTotal ?? bucket.total
 
   // 편집 진입 셀: input + 확도 팝오버.
   if (isEditingCell && interactive) {
@@ -490,7 +470,7 @@ const RevMatrixMonthCell = memo(function RevMatrixMonthCell({
         : ""
   } ${bg} ${interactive && editable ? "cursor-cell" : ""} ${
     selected ? "ring-2 ring-inset ring-[#084734] z-10 shadow-[0_0_0_1px_#084734]" : ""
-  } ${sheetLink ? "group/cell" : ""} focus-visible:outline-none transition-colors`
+  } focus-visible:outline-none transition-colors`
 
   const interactiveHandlers = interactive
     ? {
@@ -530,12 +510,9 @@ const RevMatrixMonthCell = memo(function RevMatrixMonthCell({
         ...(settled ? { backgroundColor: CONFIDENCE_TOKENS.confirmed.tintBg } : {}),
         // 미검수 밑줄도 확도별 색 — 확도 무관 앰버 고정(UX 감사 2026-09-20)이던 것을 CONFIDENCE_TOKENS로.
         ...(pending ? { boxShadow: `inset 0 -2px 0 0 ${CONFIDENCE_TOKENS[pending.confidence].color}` } : {}),
-        ...directCellStyle(direct.status),
       }}
-      data-direct-status={direct.status ? direct.status.phase : undefined}
       {...interactiveHandlers}
     >
-      {sheetLink ? <DirectSheetLink href={sheetLink} /> : null}
       {pending && (
         <span
           aria-hidden
@@ -548,7 +525,7 @@ const RevMatrixMonthCell = memo(function RevMatrixMonthCell({
           <span className="text-[9.5px] font-medium text-[#A39E98] select-none pl-0.5">¥</span>
           <span
             className={`inline-flex items-center gap-1 tabular-nums text-[11.5px] ${
-              refusedInput != null ? DIRECT_REFUSED_TEXT : pending ? `font-bold ${CONFIDENCE_TOKENS[pending.confidence].textStrongClass}` : MATRIX_TONE[tone]
+              pending ? `font-bold ${CONFIDENCE_TOKENS[pending.confidence].textStrongClass}` : MATRIX_TONE[tone]
             }`}
           >
             {locked && lockKind !== "refund" && <Lock className="h-2.5 w-2.5 shrink-0 text-[#9CA3AF]" aria-label={lockLabel} />}
@@ -562,44 +539,6 @@ const RevMatrixMonthCell = memo(function RevMatrixMonthCell({
     </td>
   )
 })
-
-// ── 바로 저장(T-D1) 칸 표시 ─────────────────────────────────────────────────────
-// 거절: Danger 테두리 + 입력값을 Danger 글자로 남긴다(다시 입력할 때까지). 저장됨: 잠깐 Success 테두리. 툴팁 맨 앞에 결과 한 줄.
-const DIRECT_REFUSED_TEXT = "font-bold text-[#B43E3E]"
-
-function directCellTitle(base: string, status: DirectCellStatus | null): string {
-  if (!status) return base
-  if (status.phase === "saved") return `시트에 저장됨 · ${base}`
-  if (status.phase === "refused") {
-    const lead = status.conflict ? `시트에서 먼저 바뀌었습니다 — 지금 칸은 새 시트 값입니다. 확인 뒤 다시 입력하세요 (${status.message})` : status.message
-    return `${lead ?? "시트에 저장하지 못했습니다"} · ${base}`
-  }
-  return base
-}
-
-function directCellStyle(status: DirectCellStatus | null): React.CSSProperties {
-  if (status?.phase === "refused") return { outline: "1px solid #B43E3E", outlineOffset: "-2px" }
-  if (status?.phase === "saved") return { outline: "1px solid #084734", outlineOffset: "-2px" }
-  return {}
-}
-
-/** 잠긴 · 거절된 칸의 작은 "시트에서 열기" — 칸에 올리거나 포커스하면 보인다. 칸 클릭(선택 · 편집)과 겹치지 않게 전파를 끊는다. */
-function DirectSheetLink({ href }: { href: string }) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      title={DIRECT_OPEN_IN_SHEET_LABEL}
-      aria-label={DIRECT_OPEN_IN_SHEET_LABEL}
-      onClick={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      className="absolute left-0.5 top-0.5 z-20 inline-flex h-3.5 w-3.5 items-center justify-center rounded-sm bg-white text-[#615D59] opacity-0 transition hover:text-[#084734] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#084734] group-hover/cell:opacity-100 group-focus-within/cell:opacity-100"
-    >
-      <ExternalLink aria-hidden className="h-2.5 w-2.5" />
-    </a>
-  )
-}
 
 // 확장된 월의 주차(W1~W5) 칸 1개. 34px. editor가 오면(딜행·비잠금) 월 셀과 동일한
 // 잠금/미검수/셀렉트/편집 4상태 + 키보드 순회를 지원한다. 없으면(그룹 소계·잠금) 읽기전용.
@@ -681,8 +620,6 @@ const RevMatrixWeekCell = memo(function RevMatrixWeekCell({
   useEffect(() => {
     if (interactive && editable && selected && !isEditingCell) cellRef.current?.focus()
   }, [interactive, editable, selected, isEditingCell])
-  // 바로 저장(T-D1) — 이 칸의 저장 상태(저장됨 · 거절)와 시트에서 열기 주소. 바로 저장이 꺼져 있으면 둘 다 없다.
-  const direct = useLedgerDirectCell(interactive ? rowId : undefined, month, weekIndex)
 
   const cellWidth = compact ? SHEET_WEEK_W : MATRIX_WEEK_W
   const confidenceLabel = (v: DraftConfidence) => DRAFT_CONFIDENCE_OPTIONS.find((option) => option.id === v)?.label ?? v
@@ -699,25 +636,22 @@ const RevMatrixWeekCell = memo(function RevMatrixWeekCell({
         : refund < 0
           ? `${label} ${compact ? exactYen(refund) : formatMoney(refund)}${isMonthOnly ? " · 월합계만" : ""}`
           : `${label} 미입력`
-  const directLock = !editable && lockKind && lockKind in DIRECT_LOCK_MESSAGES ? DIRECT_LOCK_MESSAGES[lockKind as keyof typeof DIRECT_LOCK_MESSAGES] : null
   const restingTitle = titleOverride
     ? titleOverride
     : absent
       ? baseTitle
-      : directLock
-        ? `${baseTitle} · 🔒 ${directLock}`
-        : lockKind === "refund" || (refund < 0 && !editable)
-          ? `${baseTitle} · ${REFUND_CELL_LABEL}`
-          : lockKind === "corrected" && !editable
-            ? `${baseTitle} · 장부 정정으로 대체된 달이라 잠금 — 정정 행에서 확인합니다`
-            : locked
-              ? `${baseTitle} · 🔒 ${lockLabel} 값이라 잠금(실수 방지) — 수정은 우측 패널에서 정정 초안으로`
-              : pending && pendingAmount == null
-                ? `${baseTitle} · 미검수 초안 ${formatMoney(pendingCellAmount(pending, weekIndex))} (${confidenceLabel(pending.confidence)})`
-                : editable
-                  ? `${baseTitle} · 클릭·Enter로 편집`
-                  : baseTitle
-  const title = directCellTitle(saving ? `저장 중… · ${restingTitle}` : restingTitle, saving ? null : direct.status)
+      : lockKind === "refund" || (refund < 0 && !editable)
+        ? `${baseTitle} · ${REFUND_CELL_LABEL}`
+        : lockKind === "corrected" && !editable
+          ? `${baseTitle} · 장부 정정으로 대체된 달이라 잠금 — 정정 행에서 확인합니다`
+          : locked
+            ? `${baseTitle} · 🔒 ${lockLabel} 값이라 잠금(실수 방지) — 수정은 우측 패널에서 정정 초안으로`
+            : pending && pendingAmount == null
+              ? `${baseTitle} · 미검수 초안 ${formatMoney(pendingCellAmount(pending, weekIndex))} (${confidenceLabel(pending.confidence)})`
+              : editable
+                ? `${baseTitle} · 클릭·Enter로 편집`
+                : baseTitle
+  const title = saving ? `저장 중… · ${restingTitle}` : restingTitle
 
   // 편집 진입: input + 확도 팝오버. 폭 34px라 px 여백 없이 칸을 꽉 채운다.
   if (isEditingCell && interactive) {
@@ -757,18 +691,15 @@ const RevMatrixWeekCell = memo(function RevMatrixWeekCell({
     : pending
       ? pending.weeklyConfidence?.[weekIndex] ?? pending.confidence
       : null
-  // 칸에 보이는 금액 — 거절된 바로 저장의 입력(T-D1, 다시 입력할 때까지 보인다) → 대기 금액(F-19) → 양수 표시 → 환불(음수) 순.
-  const refusedInput = !saving && direct.status?.phase === "refused" && !direct.status.conflict ? direct.status.attemptedAmount : null
-  const shown = refusedInput ?? pendingAmount ?? (display > 0 ? display : refund < 0 ? refund : 0)
-  const refundShown = refusedInput == null && pendingAmount == null && display <= 0 && refund < 0
-  // 잠긴 칸 · 거절된 칸에만 작은 "시트에서 열기"(T-D1) — 칸에 마우스를 올리거나 포커스하면 보인다.
-  const sheetLink = direct.sheetHref && (locked || direct.status?.phase === "refused") ? direct.sheetHref : null
+  // 칸에 보이는 금액 — 대기 금액(F-19) → 양수 표시 → 환불(음수) 순.
+  const shown = pendingAmount ?? (display > 0 ? display : refund < 0 ? refund : 0)
+  const refundShown = pendingAmount == null && display <= 0 && refund < 0
 
   const cellClassName = `relative ${compact ? "h-7 overflow-hidden border-b border-b-[#F0F0EC] px-1 py-0" : "px-1 py-1.5"} text-right align-middle tabular-nums border-l border-[#EDECE8] ${
     periodHighlighted ? "border-l-2 border-l-[#084734]/30" : ""
   } ${absent ? "bg-[#F6F5F4]" : compact && sheetBand && shown === 0 ? "bg-[#ECFDF5]" : bgClass} ${
     interactive && editable ? "cursor-cell" : ""
-  } ${selected ? "ring-2 ring-inset ring-[#084734] z-10 shadow-[0_0_0_1px_#084734]" : ""} ${saving ? "opacity-60" : ""} ${sheetLink ? "group/cell" : ""} focus-visible:outline-none transition-colors`
+  } ${selected ? "ring-2 ring-inset ring-[#084734] z-10 shadow-[0_0_0_1px_#084734]" : ""} ${saving ? "opacity-60" : ""} focus-visible:outline-none transition-colors`
 
   const interactiveHandlers = interactive
     ? {
@@ -817,12 +748,9 @@ const RevMatrixWeekCell = memo(function RevMatrixWeekCell({
         // 시트 칸: 값 있는 칸의 옅은 바탕 = 그 칸 확도의 틴트(토큰 값 그대로). 대기 중인 칸은 밑줄·점이 우선이라 칠하지 않는다.
         ...(compact && sheetConfidence && display > 0 && !pendingConfidence ? { backgroundColor: CONFIDENCE_TOKENS[sheetConfidence].tintBg } : {}),
         ...pendingStyle,
-        ...directCellStyle(saving ? null : direct.status),
       }}
-      data-direct-status={!saving && direct.status ? direct.status.phase : undefined}
       {...interactiveHandlers}
     >
-      {sheetLink ? <DirectSheetLink href={sheetLink} /> : null}
       {pendingConfidence && (
         <span
           aria-hidden
@@ -835,9 +763,7 @@ const RevMatrixWeekCell = memo(function RevMatrixWeekCell({
         // 블록 글자는 넘치면 왼쪽부터 놓이고 끝이 줄임표가 된다 — 그 전에 자릿수에 맞춰 글자를 한 단계씩 줄인다.
         <span
           className={`block truncate leading-none ${sheetAmountFontClass(formatWeekAmount(shown), SHEET_WEEK_TEXT_W)} ${
-            refusedInput != null
-              ? DIRECT_REFUSED_TEXT
-              : pendingAmount != null && pendingConfidence
+            pendingAmount != null && pendingConfidence
               ? `font-bold ${CONFIDENCE_TOKENS[pendingConfidence].textStrongClass}`
               : refundShown
                 ? MATRIX_TONE.refund
@@ -856,9 +782,7 @@ const RevMatrixWeekCell = memo(function RevMatrixWeekCell({
           <span className="text-[9.5px] font-medium text-[#A39E98] select-none pl-0.5">¥</span>
           <span
             className={`inline-flex items-center gap-0.5 tabular-nums text-[11.5px] ${
-              refusedInput != null
-                ? DIRECT_REFUSED_TEXT
-                : pendingConfidence
+              pendingConfidence
                 ? `font-bold ${CONFIDENCE_TOKENS[pendingConfidence].textStrongClass}`
                 : refundShown
                   ? MATRIX_TONE.refund
@@ -962,9 +886,7 @@ export function RevMatrixWeekCells({
     const isMonthOnly = sheetCell ? sheetCell.isMonthOnly : state.isMonthOnly
     const refund = sheetCell ? sheetCell.refund : state.refund ?? 0
     const absent = sheetCell ? sheetCell.absent : state.absent ?? false
-    // 바로 저장(T-D1)의 빨간(확정) 주차 칸 — 일부 주차만 빨간 달("red")은 월 단위 값 잠금이 없으니 칸마다 잠근다.
-    const redLocked = !sheetCell && Boolean(editContext?.weekLockedOf?.(monthKey, index))
-    const cellLocked = sheetCell ? !sheetCell.editable : state.locked || wholeMonthLocked || redLocked
+    const cellLocked = sheetCell ? !sheetCell.editable : state.locked || wholeMonthLocked
     // 잠금 "표시"(🔒 아이콘·"시트 확정 잠금" 툴팁)는 편집 가능한 딜행에만 — 읽기전용 경로(카테고리
     // 합산행 등, editContext 없음)는 애초에 편집 대상이 아니라 잠금 신호가 오표기가 된다(9e8f1fc5
     // 순수 함수화 때 `: false`였던 읽기전용 분기가 `: true` 폴백으로 바뀌며 합산 주차칸마다 🔒가
@@ -990,7 +912,7 @@ export function RevMatrixWeekCells({
         editable={weekEditable}
         locked={weekLocked}
         lockLabel={editContext ? editContext.lockLabelOf(monthKey) : undefined}
-        lockKind={redLocked ? "red" : lockKind}
+        lockKind={lockKind}
         editWarning={editContext ? editContext.weekEditNotice(monthKey) : undefined}
         pending={editContext ? editContext.weekPendingOf(monthKey, index) : null}
         pendingAmount={pendingWeek?.amount ?? null}
@@ -1055,8 +977,6 @@ export interface RevMatrixEditContext {
   weekEditNotice: (month: string) => string | undefined
   /** 이 행의 그 주차 칸 저장이 서버 응답을 기다리는 중(F-05, 워크벤치 savingCellsByRow). 없으면 늘 아님. */
   savingOf?: (month: string, week: number) => boolean
-  /** 바로 저장(T-D1) — 그 주차 칸이 빨간(확정) 칸이라 잠겼나(redWeekMask). 없으면 늘 아님. */
-  weekLockedOf?: (month: string, week: number) => boolean
 }
 
 /**
@@ -1147,7 +1067,6 @@ export function buildRevMatrixEditContext({
     lockLabelOf: (month) => {
       const kind = lockKindOf(month)
       if (kind === "corrected") return "장부 반영(정정)"
-      if (kind === "red") return "시트 확정"
       if (kind === "refund") return REFUND_CELL_LABEL
       return row.ledgerOrigin === "draft" ? "장부 반영" : "시트 확정"
     },
@@ -1158,9 +1077,7 @@ export function buildRevMatrixEditContext({
     pendingTotalOf: (month, current) => matrixMonthPendingTotal(row, month, current, pendingByCell),
     // 월 단위 잠금 = 그 달 시트 확정 여부. 칸별 잠금은 computeWeekCellStates가 display>0로 좁힌다.
     // 주차 pending = `rowId::month::wN` 키.
-    // 일부 주차만 빨간 달("red", 바로 저장)은 값 잠금이 아니다 — 주차 칸은 weekLockedOf 가 빨간 칸만 잠근다.
-    monthLockedOf: (month) => isWeekValueLock(lockKindOf(month)),
-    weekLockedOf: (month, week) => isRedWeekCell(row, month, week),
+    monthLockedOf: (month) => isMatrixCellLocked(row, month, correctedMonths),
     weekPendingOf: (month, week) => pendingByCell?.get(`${row.id}::${month}::w${week + 1}`) ?? null,
     weekPendingAmountsOf: (month, currents) => matrixWeekPendingAmounts(row, month, currents, pendingByCell),
     // 같은 달에 대기 초안이 있으면 그 초안의 주차 위에 얹는다(mergeWeekCellCommit, F-02) — 시트 주차가 있으면 지킨다.

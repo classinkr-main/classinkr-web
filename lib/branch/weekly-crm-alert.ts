@@ -2,8 +2,8 @@ import "server-only"
 
 import { getBusinessDateParts } from "@/lib/business-time"
 import { fiscalYearOfYm } from "./fiscal"
-import { envSheetId, readBranchTab } from "./google-sheets"
-import { KPI_METRICS, parseKpiBlocks, type KpiRow } from "./parsers/kpi"
+import { envSheetId, readRangeWithFormat } from "./google-sheets"
+import { KPI_METRICS, KPI_RANGE, parseKpiBlocks, type KpiRow } from "./parsers/kpi"
 import { branchMemberDisplayName, normalizeBranchMemberName } from "./member-names"
 import { readLiveReconcileLedger, readLiveReconcileSheet } from "./reconcile/read-sources"
 import { reconcileRevLedger, RECONCILE_DEFAULT_TOLERANCE, type ReconcileReport } from "./reconcile/rev-ledger-reconcile"
@@ -110,8 +110,7 @@ export async function readWeeklyChecks(now: Date): Promise<WeeklyCheck[]> {
   }
   const sales = async () => {
     const [grid, stored] = await Promise.all([
-      // KPI 탭은 gid 로 찾는다(숨김 탭 '3. KPI' — lib/branch/sheet-tabs.ts). 범위 상한 200행은 아래 잘림 판정과 같다.
-      readBranchTab(envSheetId("dashboard"), "kpi").then(tab => tab.grid),
+      readRangeWithFormat(envSheetId("dashboard"), KPI_RANGE),
       readKpiBlocksFromActiveImport(fy).then(value => value ?? readBranchKpiMirror(fy)),
     ])
     if (grid.length >= 200 && grid[199]?.some(cell => cell?.value != null && cell.value !== "")) {

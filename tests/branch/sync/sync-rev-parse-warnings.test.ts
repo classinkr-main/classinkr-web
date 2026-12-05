@@ -1,12 +1,10 @@
 /* 동기화가 파싱 진단(F-28 금액으로 못 읽은 칸 · F-15 월 칸 ≠ 주차 합)을 경고로 싣는다 — 동기화 실패로 치지 않는다.
  * 시트·DB 는 목이다(원본 시트에 붙지 않는다). */
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { BranchTabGrid, FormattedCell } from "@/lib/branch/google-sheets"
-import type { BranchSheetTabKey } from "@/lib/branch/sheet-tabs"
-import { branchTab } from "../helpers/branch-tab-mock"
+import type { FormattedCell } from "@/lib/branch/google-sheets"
 import type { DshParseStats } from "@/lib/branch/parsers/dsh"
 
-const readBranchTab = vi.fn<(sheetId: string, key: BranchSheetTabKey) => Promise<BranchTabGrid>>()
+const readRangeWithFormat = vi.fn<(sheetId: string, range: string) => Promise<FormattedCell[][]>>()
 const replaceBranchRevDeals = vi.fn(async (rows: unknown[]) => rows.length)
 const replaceBranchDshMirror = vi.fn(async () => 3)
 const replaceBranchKpiMirror = vi.fn(async () => 2)
@@ -15,7 +13,7 @@ const dshStats: { current: DshParseStats } = { current: { unparsedAmountCells: 0
 vi.mock("server-only", () => ({}))
 vi.mock("@/lib/branch/google-sheets", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/branch/google-sheets")>()),
-  readBranchTab,
+  readRangeWithFormat,
   envSheetId: () => "dashboard-sheet",
 }))
 vi.mock("@/lib/repositories/branch-deals", () => ({ replaceBranchRevDeals }))
@@ -40,7 +38,7 @@ function revGrid(monthCell: string | number): FormattedCell[][] {
 }
 
 function serve(rev: FormattedCell[][]) {
-  readBranchTab.mockImplementation(async (_sheetId, key) => branchTab(key, key === "rev" ? rev : []))
+  readRangeWithFormat.mockImplementation(async (_sheetId, range) => (range.startsWith("'2. REV'") ? rev : []))
 }
 
 describe("syncRev·syncDshKpi — 파싱 진단 경고", () => {
@@ -52,7 +50,7 @@ describe("syncRev·syncDshKpi — 파싱 진단 경고", () => {
   it("문제가 없으면 경고 없음", async () => {
     serve(revGrid(100))
     const { syncRev } = await import("@/lib/branch/sync/sync-rev")
-    expect(await syncRev({ refFy: 2026 })).toEqual({ rows: 1, warning: undefined, dshKpiOk: true, dshKpiRows: 5 })
+    expect(await syncRev({ refFy: 2026 })).toEqual({ rows: 1, warning: undefined })
   })
 
   it("REV 금액으로 못 읽은 칸을 견본과 함께 싣는다", async () => {

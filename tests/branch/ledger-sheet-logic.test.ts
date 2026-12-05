@@ -129,7 +129,7 @@ describe("평면 행 — 시트처럼 건별 한 줄", () => {
   })
 
   it("`#` 칸 — 시트 행 번호, 장부에서 넣은 행은 \"새\", 시트에서 왔는데 번호가 없는 행은 \"새\"가 아니다(C-1 · D4)", () => {
-    expect(sheetRowNumberCell(row({ id: "s", sheetRow: 342 }))).toEqual({ kind: "sheet", text: "342", title: "시트 '2. 매출' 342행(동기화 시점)" })
+    expect(sheetRowNumberCell(row({ id: "s", sheetRow: 342 }))).toEqual({ kind: "sheet", text: "342", title: "시트 '2. REV' 342행(동기화 시점)" })
     // 장부 정정 초안도 원래 시트 행을 가리키면 그 번호다.
     expect(sheetRowNumberCell(row({ id: "ledger-e1", sheetRow: 17, ledgerOrigin: "draft" })).text).toBe("17")
     const ledger = sheetRowNumberCell(row({ id: "ledger-e2", ledgerOrigin: "draft" }))
@@ -654,22 +654,12 @@ describe("결과 0행 안내 · 합계 행 이름(D-4)", () => {
 })
 
 describe("이번 주 열(D-3)", () => {
-  it("기준 달이 오늘이 든 달이면 그 주차 열 — 월~일 주, w1 = 1일 · w2.. = 그 뒤 월요일(시트 쓰기와 같은 규칙)", () => {
-    // 2026-11-01 은 일요일 → w1 = 1일 하루, w2 = 2일(월), w3 = 9일, w4 = 16일, w5 = 23일~30일.
+  it("기준 달이 오늘이 든 달이면 그 주차 열 — 1·8·15·22·29일 시작(시트 쓰기와 같은 규칙)", () => {
     expect(sheetCurrentWeekKey(columns, "2026-11-01")).toBe("m0.w1")
-    expect(sheetCurrentWeekKey(columns, "2026-11-02")).toBe("m0.w2")
+    expect(sheetCurrentWeekKey(columns, "2026-11-07")).toBe("m0.w1")
     expect(sheetCurrentWeekKey(columns, "2026-11-08")).toBe("m0.w2")
-    expect(sheetCurrentWeekKey(columns, "2026-11-09")).toBe("m0.w3")
-    expect(sheetCurrentWeekKey(columns, "2026-11-22")).toBe("m0.w4")
-    expect(sheetCurrentWeekKey(columns, "2026-11-25")).toBe("m0.w5")
+    expect(sheetCurrentWeekKey(columns, "2026-11-25")).toBe("m0.w4")
     expect(sheetCurrentWeekKey(columns, "2026-11-30")).toBe("m0.w5")
-  })
-
-  it("2월은 칸이 넷 — 마지막 칸(W4)이 그 뒤 날짜를 모두 맡는다(정수 주차만 낸다)", () => {
-    // 2027-02-01 은 월요일 → w1 1일 · w2 8일 · w3 15일 · w4 22일~28일.
-    const feb = buildSheetColumns(MONTHS, "2027-02")
-    expect(sheetCurrentWeekKey(feb, "2027-02-07")).toBe("m0.w1")
-    expect(sheetCurrentWeekKey(feb, "2027-02-28")).toBe("m0.w4")
   })
 
   it("다른 달을 보고 있거나 날짜가 아니면 없다", () => {

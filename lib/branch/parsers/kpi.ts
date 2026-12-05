@@ -1,10 +1,8 @@
 import type { FormattedCell } from "@/lib/branch/google-sheets"
 import { fiscalQuarter, ymKey } from "@/lib/branch/fiscal"
 import { normalizeBranchMemberName } from "@/lib/branch/member-names"
-import { nominalBranchRange } from "@/lib/branch/sheet-tabs"
 
-// 문구용 범위('3. KPI'!A1:AL200 — 숨김 탭). 실제 읽기는 탭을 gid 로 찾는다(lib/branch/sheet-tabs.ts).
-export const KPI_RANGE = nominalBranchRange("kpi")
+export const KPI_RANGE = "'3. KPI'!A1:AL200"
 export const KPI_METRICS = ["LD", "ACC", "OPP", "SOL", "VST"] as const
 export type KpiMetric = typeof KPI_METRICS[number]
 export type KpiPair = { goal: number; actual: number }

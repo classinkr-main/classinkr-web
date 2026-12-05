@@ -8,10 +8,8 @@
 // 검증 항목:
 //  1) GOOGLE_SERVICE_ACCOUNT_EMAIL 자격으로 GOOGLE_BRANCH_DASHBOARD_SHEET_ID 접근(403이면
 //     시트 공유에 이 계정을 추가하거나, 접근 가능한 계정의 키로 env를 교체해야 한다)
-//  2) 앱이 읽는 탭 존재 — gid 로 찾고(이름은 자유), 없으면 이름 후보로: 대시보드(DSH) / 매출(REV) / KPI.
-//     gid·후보는 lib/branch/sheet-tabs.ts 와 같다(2026-12-04 '2. REV' → '2. 매출', '1. DSH' → '1. 대시보드').
-//     '4. 지역 매출'은 v2 에 없다(선택 — 없으면 지역 점검만 건너뛴다).
-//  3) REV 헤더 행 표본을 읽어 resolveRevColumns가 인식할 헤더 텍스트가 있는지 확인
+//  2) 파서가 기대하는 탭 존재: '1. DSH' / '2. REV' / '3. KPI' ('4. 지역 매출'은 선택)
+//  3) '2. REV' 헤더 행 표본을 읽어 resolveRevColumns가 인식할 헤더 텍스트가 있는지 확인
 //
 // 전부 read-only. DB에는 아무것도 쓰지 않는다 — 실제 반영은 어드민 UI의 동기화 버튼
 // (또는 /api/admin/branch/sync) + 장부 Source 바의 "DB 재동기화"로.
@@ -40,12 +38,7 @@ if (!SHEET_ID || !EMAIL || !KEY) {
   process.exit(2)
 }
 
-// lib/branch/sheet-tabs.ts BRANCH_SHEET_TABS 와 같은 값(이 스크립트는 .mjs 라 TS 를 못 불러 사본을 둔다).
-const REQUIRED_TABS = [
-  { key: "dsh", gid: Number(process.env.BRANCH_DSH_SHEET_GID || 628270056), titles: ["1. 대시보드", "1. DSH"] },
-  { key: "rev", gid: Number(process.env.BRANCH_REV_SHEET_GID || 957802439), titles: ["2. 매출", "2. REV"] },
-  { key: "kpi", gid: Number(process.env.BRANCH_KPI_SHEET_GID || 871290965), titles: ["3. KPI"] },
-]
+const REQUIRED_TABS = ["1. DSH", "2. REV", "3. KPI"]
 const OPTIONAL_TABS = ["4. 지역 매출"]
 // lib/branch/parsers/rev.ts resolveRevColumns가 찾는 헤더 텍스트(대소문자 무시 부분일치)
 const REV_HEADER_HINTS = ["account", "team", "manager", "status", "type", "product"]
@@ -68,24 +61,21 @@ try {
   console.log(`[tabs] ${tabs.map((t) => `${t.title}(gid=${t.gid}, ${t.rows}x${t.cols})`).join(" · ")}`)
 
   let fail = false
-  const found = {}
   for (const need of REQUIRED_TABS) {
-    const byGid = tabs.find((t) => t.gid === need.gid)
-    const hit = byGid ?? need.titles.map((title) => tabs.find((t) => t.title === title)).find(Boolean)
+    const hit = tabs.find((t) => t.title === need)
     if (!hit) {
       fail = true
-      console.error(`[FAIL] 시트 구조 변경 — ${need.key} 탭 없음: gid ${need.gid} · 이름 후보 ${need.titles.map((t) => `'${t}'`).join("·")} 모두 없음 (lib/branch/sheet-tabs.ts)`)
+      console.error(`[FAIL] 필수 탭 없음: '${need}' — 파서 RANGE 상수(lib/branch/parsers/*.ts)가 이 이름을 하드코딩한다. 시트 탭명을 맞추거나 RANGE를 갱신할 것.`)
     } else {
-      found[need.key] = hit
-      console.log(`[ok] ${need.key} 탭 '${hit.title}'(gid=${hit.gid}) — ${byGid ? "gid 로 찾음" : `[warn] gid ${need.gid} 없음, 이름으로 찾음`}`)
+      console.log(`[ok] 필수 탭 '${need}' 존재`)
     }
   }
   for (const opt of OPTIONAL_TABS) {
     if (!tabs.find((t) => t.title === opt)) console.log(`[warn] 선택 탭 '${opt}' 없음 (지역 매출 파서만 영향)`)
   }
 
-  if (found.rev) {
-    const res = await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `'${found.rev.title.replaceAll("'", "''")}'!A1:DF6` })
+  if (tabs.find((t) => t.title === "2. REV")) {
+    const res = await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: "'2. REV'!A1:CF6" })
     const rows = res.data.values ?? []
     const flat = rows.flat().map((v) => String(v).toLowerCase())
     const missing = REV_HEADER_HINTS.filter((h) => !flat.some((cell) => cell.includes(h)))

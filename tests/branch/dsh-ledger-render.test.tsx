@@ -67,7 +67,7 @@ describe("ledger 가 없으면(null) 지금 표기 그대로", () => {
       expect(omitted).not.toContain("시트 DSH")
       expect(omitted).not.toContain("시트 실적(비교)")
     }
-    expect(pairs[0][0]).toContain("Team KR 전사 · 시트 ‘1. 대시보드’ 미러 · 팀 필터와 무관")
+    expect(pairs[0][0]).toContain("Team KR 전사 · 시트 ‘1. DSH’ 미러 · 팀 필터와 무관")
   })
 })
 
@@ -75,9 +75,9 @@ describe("DshProgressOverview — 장부 실적", () => {
   it("12/20: 부제가 실적 출처를 달로 밝히고, 12월 막대에 시트 비교 눈금·이번 달 카드에 시트 비교 줄", () => {
     const { breakdown, rows, ledger } = data()
     const html = renderToStaticMarkup(<DshProgressOverview breakdown={breakdown} rows={rows} ledger={ledger} now={DEC20} />)
-    expect(html).toContain("Team KR 전사 · 목표 시트 ‘1. 대시보드’ · 실적 11월까지 시트 · 12월부터 장부 확정 · 팀 필터와 무관")
+    expect(html).toContain("Team KR 전사 · 목표 시트 ‘1. DSH’ · 실적 11월까지 시트 · 12월부터 장부 확정 · 팀 필터와 무관")
     expect(html).toContain("시트 DSH(12월 비교)")
-    expect(html).toContain("12월 시트 DSH 실적 ¥12,000 — 시트 ‘1. 대시보드’에 적힌 값(잠금 뒤 고정)")
+    expect(html).toContain("12월 시트 DSH 실적 ¥12,000 — 시트 ‘1. DSH’에 적힌 값(잠금 뒤 고정)")
     expect(html).toContain("실적 ¥57,000 (장부 확정)")
     expect(html).toContain("시트 DSH ¥1.2만 · 장부와 차이 +¥4.5만")
     expect(html).toContain(", 시트 DSH ¥1.2만")
@@ -101,8 +101,8 @@ describe("DshProgressOverview — 장부 실적", () => {
     const { breakdown, rows } = sheetOnly()
     const ledger: BranchDshLedgerInfo = { lockedAt: "2026-12-01", lockMonth: "2026-12", ledgerMonths: [], error: "ledger_status_failed" }
     const html = renderToStaticMarkup(<DshProgressOverview breakdown={breakdown} rows={rows} ledger={ledger} now={DEC20} />)
-    expect(html).toContain("장부 실적을 계산하지 못해 12월 이후도 시트 ‘1. 대시보드’ 값을 보여 줍니다")
-    expect(html).toContain("Team KR 전사 · 시트 ‘1. 대시보드’ 미러 · 팀 필터와 무관")
+    expect(html).toContain("장부 실적을 계산하지 못해 12월 이후도 시트 ‘1. DSH’ 값을 보여 줍니다")
+    expect(html).toContain("Team KR 전사 · 시트 ‘1. DSH’ 미러 · 팀 필터와 무관")
   })
 
   it("개인 범위(F-24): summary 가 멤버 행만 보내도 진도를 그리고, 비교값은 그 멤버의 시트 실적", () => {
@@ -147,7 +147,7 @@ describe("DshMonthlyPace — 시트 실적(비교) 행", () => {
     const { breakdown, ledger } = data()
     const december = renderToStaticMarkup(<DshMonthlyPace breakdown={breakdown} ledger={ledger} now={DEC20} />)
     expect(december).toContain("시트 실적(비교)")
-    expect(december).toContain("시트 ‘1. 대시보드’에 적힌 12월 실적 — 12월 한 달만 비교로 보여 줍니다")
+    expect(december).toContain("시트 ‘1. DSH’에 적힌 12월 실적 — 12월 한 달만 비교로 보여 줍니다")
     expect(december).toContain("장부 ¥57,000 · 시트 DSH ¥12,000(잠금 뒤 고정) · 차이 +¥45,000")
     expect(december).toContain("12월부터 실적은 장부 확정(목표는 시트)")
     const january = renderToStaticMarkup(<DshMonthlyPace breakdown={breakdown} ledger={ledger} now={JAN10} />)

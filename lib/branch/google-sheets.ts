@@ -1,7 +1,6 @@
 import "server-only"
 import { sheets, drive } from "@/lib/google"
 import { isRetryableGoogleError } from "./google-retry"
-import { resolveBranchTab, toSheetTabMetas, type BranchSheetTabKey, type ResolvedBranchTab, type SheetTabMeta } from "./sheet-tabs"
 
 const RETRY_DELAYS_MS = [200, 800, 2000]
 
@@ -96,82 +95,6 @@ export async function readRangeWithFormat(spreadsheetId: string, range: string, 
     const data = res.data.sheets?.[0]?.data?.[0]?.rowData ?? []
     return data.map((row) => (row.values ?? []).map((cell) => toFormattedCell(cell as SheetsApiCell)))
   }, range)
-}
-
-// ── 탭 gid 찾기(2026-12-04 탭 이름 변경 대응 — 규칙·상수는 lib/branch/sheet-tabs.ts) ────────────────────
-// 탭 목록(sheetId·title)은 스프레드시트마다 모듈 메모리에 약 5분 둔다 — 동기화 한 번에 탭 셋을 읽을 때 메타 호출을 한 번으로.
-// 캐시한 이름이 그사이 바뀌었으면(범위 해석 실패·응답 gid 불일치) 캐시를 버리고 한 번만 새로 찾는다.
-const SHEET_TAB_CACHE_TTL_MS = 5 * 60 * 1000
-const sheetTabCache = new Map<string, { expiresAt: number; tabs: SheetTabMeta[] }>()
-
-/** 테스트·운영 점검용 — 탭 목록 캐시를 비운다(spreadsheetId 없으면 전부). */
-export function clearSheetTabCache(spreadsheetId?: string): void {
-  if (spreadsheetId) sheetTabCache.delete(spreadsheetId)
-  else sheetTabCache.clear()
-}
-
-async function listSheetTabs(spreadsheetId: string, fresh: boolean): Promise<{ tabs: SheetTabMeta[]; fromCache: boolean }> {
-  const hit = sheetTabCache.get(spreadsheetId)
-  if (!fresh && hit && hit.expiresAt > Date.now()) return { tabs: hit.tabs, fromCache: true }
-  const tabs = await withRetry(async () => {
-    const res = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties(sheetId,title)" })
-    return toSheetTabMetas(res.data.sheets)
-  }, `spreadsheets.get(sheets.properties) ${spreadsheetId.slice(-6)}`)
-  // 빈 목록은 캐시하지 않는다 — 일시 이상을 5분 동안 "탭 없음"으로 굳히지 않게.
-  if (tabs.length > 0) sheetTabCache.set(spreadsheetId, { expiresAt: Date.now() + SHEET_TAB_CACHE_TTL_MS, tabs })
-  else sheetTabCache.delete(spreadsheetId)
-  return { tabs, fromCache: false }
-}
-
-/** 응답 탭 gid 가 찾은 탭과 다르다 — 읽는 사이 이름이 다른 탭으로 옮겨 갔다. */
-class SheetTabMovedError extends Error {
-  constructor(range: string) {
-    super(`[branch/sheets] ${range} 조회 중 탭이 바뀌었습니다 — 같은 이름이 다른 탭을 가리킵니다`)
-    this.name = "SheetTabMovedError"
-  }
-}
-
-function isStaleTabError(e: unknown): boolean {
-  return e instanceof SheetTabMovedError || /Unable to parse range/i.test(String((e as { message?: unknown })?.message ?? e))
-}
-
-export interface BranchTabGrid extends ResolvedBranchTab {
-  grid: FormattedCell[][]
-}
-
-/**
- * 매출 스프레드시트의 탭 하나를 gid 로 찾아 서식 포함으로 읽는다(readRangeWithFormat 과 같은 칸 모양).
- * gid → 이름 후보 순으로 찾고, 둘 다 없으면 BranchSheetTabMissingError("시트 구조 변경")를 던진다.
- * 응답의 sheetId 가 찾은 탭과 다르면 던진다 — 이름만 같은 다른 탭을 읽지 않는다.
- */
-export async function readBranchTab(spreadsheetId: string, key: BranchSheetTabKey): Promise<BranchTabGrid> {
-  let fresh = false
-  for (;;) {
-    const listed = await listSheetTabs(spreadsheetId, fresh)
-    let tab: ResolvedBranchTab
-    try {
-      tab = resolveBranchTab(listed.tabs, key)
-    } catch (e) {
-      // 캐시가 오래돼 못 찾았을 수 있다 — 새 목록으로 한 번 더.
-      if (listed.fromCache && !fresh) { fresh = true; continue }
-      throw e
-    }
-    try {
-      const res = await withRetry(() => sheets.spreadsheets.get({
-        spreadsheetId,
-        ranges: [tab.range],
-        includeGridData: true,
-        fields: "sheets.properties.sheetId," + FORMATTED_CELL_FIELDS,
-      }), tab.range)
-      const sheet = res.data.sheets?.[0]
-      if (sheet?.properties?.sheetId !== tab.sheetId) throw new SheetTabMovedError(tab.range)
-      const rows = sheet.data?.[0]?.rowData ?? []
-      return { ...tab, grid: rows.map((row) => (row.values ?? []).map((cell) => toFormattedCell(cell as SheetsApiCell))) }
-    } catch (e) {
-      if (!fresh && isStaleTabError(e)) { sheetTabCache.delete(spreadsheetId); fresh = true; continue }
-      throw e
-    }
-  }
 }
 
 export function isRedBg(bg: CellFormat | null): boolean {

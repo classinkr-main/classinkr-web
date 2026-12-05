@@ -481,7 +481,7 @@ function MonthlyGoalBars({
               const barTitle = [
                 `${label} · 목표 ¥${cnyExact(month.goal)} · 실적 ¥${cnyExact(month.status)}${fromLedger ? " (장부 확정)" : ""}${prebooked ? " (선반영)" : ""}`,
                 ...(sheetValue != null
-                  ? [`${label} 시트 DSH 실적 ¥${cnyExact(sheetValue)} — 시트 ‘1. 대시보드’에 적힌 값(잠금 뒤 고정)`]
+                  ? [`${label} 시트 DSH 실적 ¥${cnyExact(sheetValue)} — 시트 ‘1. DSH’에 적힌 값(잠금 뒤 고정)`]
                   : []),
               ].join("\n")
               return (
@@ -753,7 +753,7 @@ function SegmentSection({
         <p className="py-8 text-center text-[12px] text-[#615D59]">
           {personal
             ? "개인 범위에는 구성별(SW/HW · New/Renew · 채널) 분해가 없습니다 — 전체 담당자로 보면 Team KR 구성을 볼 수 있습니다."
-            : "구성별 수치가 없습니다 — 시트 ‘1. 대시보드’ 동기화 후 다시 확인하세요."}
+            : "구성별 수치가 없습니다 — 시트 ‘1. DSH’ 동기화 후 다시 확인하세요."}
         </p>
       ) : (
         <>
@@ -860,7 +860,7 @@ function TeamSection({
       </p>
       {teams.length === 0 ? (
         <p className="py-8 text-center text-[12px] text-[#615D59]">
-          팀·멤버 수치가 없습니다 — 시트 ‘1. 대시보드’ 동기화 후 다시 확인하세요.
+          팀·멤버 수치가 없습니다 — 시트 ‘1. DSH’ 동기화 후 다시 확인하세요.
         </p>
       ) : personal ? (
         <div className="mt-1 flex flex-col">
@@ -978,7 +978,7 @@ export function DshProgressOverview({
       <div className="space-y-3">
         {errorBanner}
         <p className={`${CARD} px-4 py-10 text-center text-[12px] text-[#615D59]`}>
-          DSH 진도를 계산할 데이터가 없습니다 — 시트 &lsquo;1. 대시보드&rsquo; 동기화 후 다시 확인하세요.
+          DSH 진도를 계산할 데이터가 없습니다 — 시트 &lsquo;1. DSH&rsquo; 동기화 후 다시 확인하세요.
         </p>
       </div>
     )
@@ -993,8 +993,8 @@ export function DshProgressOverview({
     ledgerShown
       ? dshLedgerSubtitle(ledgerShown, windowMonths, personalRows, managerName)
       : personalRows
-        ? `개인 DSH · ${managerName} · 시트 ‘1. 대시보드’ 개인 행`
-        : "Team KR 전사 · 시트 ‘1. 대시보드’ 미러 · 팀 필터와 무관",
+        ? `개인 DSH · ${managerName} · 시트 ‘1. DSH’ 개인 행`
+        : "Team KR 전사 · 시트 ‘1. DSH’ 미러 · 팀 필터와 무관",
     `오늘 ${progress.elapsed.todayLabel} 기준`,
     ...(dataSource ? [`원천 ${dshSourceLabel(dataSource)}`] : []),
   ].join(" · ")

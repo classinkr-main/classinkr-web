@@ -37,12 +37,12 @@ function layout(): RevLayout {
   return resolved
 }
 
-const rowA: RowSpec = { rowId: ROW_A, customer: "가나학원", months: { "2026-10": [{}, {}, {}, { v: 300, fg: BLUE }, { v: 0 }] } }
+const rowA: RowSpec = { rowId: ROW_A, customer: "가나학원", months: { "2026-10": [{}, {}, {}, { v: 300, fg: RED }, { v: 0 }] } }
 const rowB: RowSpec = { rowId: ROW_B, customer: "다라학원", months: { "2026-10": [{}, {}, {}, { v: 900, fg: BLUE }, {}] } }
 
 function writePlans(rows: RowSpec[] = [rowA, rowB]): WriteDraftPlan[] {
   const baseline = baselineFor(ROW_A, "가나학원", "2026-10", [
-    { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 300, color: "b" }, { value: 0, color: "k" },
+    { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 300, color: "r" }, { value: 0, color: "k" },
   ])
   const value = editDraft({ id: "value", amount: 500, baseline })
   const { plans } = planDraftWrites(buildGrid(rows), [value], { today: TODAY, refFy: REF_FY })
@@ -59,7 +59,7 @@ describe("buildUpdateCellsRequests", () => {
       cells: [
         { a1: "BB5", row: 4, col: oct.weekCols[3], before: { value: null, color: "r" }, after: { value: 10, color: "k" }, writeValue: true, writeColor: true },
         { a1: "BA5", row: 4, col: oct.weekCols[2], before: { value: 5, color: "b" }, after: { value: 7, color: "b" }, writeValue: true, writeColor: false },
-        { a1: "BC5", row: 4, col: oct.weekCols[4], before: { value: 5, color: "k" }, after: { value: 5, color: "b" }, writeValue: false, writeColor: true },
+        { a1: "BC5", row: 4, col: oct.weekCols[4], before: { value: 5, color: "b" }, after: { value: 5, color: "r" }, writeValue: false, writeColor: true },
       ],
     }
     const requests = buildUpdateCellsRequests([plan], SHEET_ID) as Array<{ updateCells: Record<string, unknown> }>
@@ -77,12 +77,8 @@ describe("buildUpdateCellsRequests", () => {
     expect(requests[1].updateCells.fields).toBe(FIELDS_VALUE_ONLY)
     expect(requests[1].updateCells.rows).toEqual([{ values: [{ userEnteredValue: { numberValue: 7 } }] }])
     expect(requests[2].updateCells.fields).toBe(FIELDS_COLOR_ONLY)
-    expect(requests[2].updateCells.rows).toEqual([{ values: [{ userEnteredFormat: { textFormat: { foregroundColor: { red: 0, green: 0, blue: 1 }, foregroundColorStyle: { rgbColor: { red: 0, green: 0, blue: 1 } } } } }] }])
+    expect(requests[2].updateCells.rows).toEqual([{ values: [{ userEnteredFormat: { textFormat: { foregroundColor: { red: 1, green: 0, blue: 0 }, foregroundColorStyle: { rgbColor: { red: 1, green: 0, blue: 0 } } } } }] }])
     expect(() => assertRequestsAllowed(requests, layout(), SHEET_ID)).not.toThrow()
-    // 빨간 글자(확정)는 앱이 쓰지 않는다 — 되돌리기(allowRed)만 받는다(T-D4).
-    const red = buildUpdateCellsRequests([{ ...plan, cells: [{ ...plan.cells[2], after: { value: 5, color: "r" } }] }], SHEET_ID)
-    expect(() => assertRequestsAllowed(red, layout(), SHEET_ID)).toThrow("not_allowed")
-    expect(() => assertRequestsAllowed(red, layout(), SHEET_ID, { allowRed: true })).not.toThrow()
   })
 })
 
@@ -170,9 +166,9 @@ describe("verifyWrites", () => {
   it("색이 다르면 verify_mismatch(색을 쓴 칸만 본다)", () => {
     const row: RowSpec = { rowId: ROW_A, customer: "가나학원", months: { "2026-11": [{}, {}, {}, {}, {}] } }
     const baseline = baselineFor(ROW_A, "가나학원", "2026-11", [])
-    const draft = editDraft({ month: "2026-11", amount: 70, baseline, metadata: { confidence: "high-confidence" } })
+    const draft = editDraft({ month: "2026-11", amount: 70, baseline, metadata: { confidence: "confirmed" } })
     const plans = planDraftWrites(buildGrid([row]), [draft], { today: TODAY, refFy: REF_FY }).plans.filter((p): p is WriteDraftPlan => p.action === "write")
-    const after = buildGrid([{ ...row, months: { "2026-11": [{ v: 70, fg: RED }, {}, {}, {}, {}] } }])
+    const after = buildGrid([{ ...row, months: { "2026-11": [{ v: 70, fg: BLUE }, {}, {}, {}, {}] } }])
     expect(verifyWrites(after, plans, layout())[0]).toMatchObject({ ok: false, code: "verify_mismatch" })
   })
 })

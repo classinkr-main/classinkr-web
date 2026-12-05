@@ -16,12 +16,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { normalizedAccountKey } from "@/lib/branch/account-key"
-import { resolveRevReadDate } from "@/lib/branch/computations/rev-confirmed"
 import { ledgerMonthBucket } from "@/lib/branch/computations/revenue-core"
 import { weekIndexFromToken } from "@/lib/branch/ledger-draft-metadata"
 
 import { confidenceFromShortcut } from "./confidence-shortcuts"
-import { directMonthLock, monthHasRedWeek, redWeekMask } from "./ledger-direct-locks"
 // 라운드 4 P1-5 — buildPasteNewRowInputs가 만드는 초안의 타입. 이 파일은 순수 로직만 담아
 // useLedgerDraftQueue(훅)를 값으로 import하지 않으므로 type-only만 가져온다(순환 없음 —
 // useLedgerDraftQueue.ts는 rev-matrix-logic을 import하지 않는다).
@@ -312,28 +310,8 @@ function parseMatrixAmount(value: string): number {
 // 환불 달(D2): 그 달에 시트 환불(순액 < 0 이거나 음수 주차)이 있으면 금액과 무관하게 잠근다('환불 — 시트 값'). 주차 병합
 // 저장은 음수 주차를 0 으로 읽고(mergedWeeklyFromMetadata), 월 대체는 그 달을 통째로 바꿔 환불이 소리 없이 사라진다 —
 // 환불 초안 종류가 생기기 전까지 장부에서 고치지 않는다.
-export function isMatrixCellLocked(row: LedgerRevenueRow, month: string, correctedMonths?: Set<string> | null, today?: string): boolean {
-  return matrixCellLockKind(row, month, correctedMonths, today) != null
-}
-
-/**
- * 그 달의 확정 금액 — 파싱 때의 확정 맵 + 읽는 날까지 시작한 빨간 예정 칸(R-25). 캐논(rev-confirmed.ts effectiveConfirmed)과
- * 같은 규칙이다: 확정 맵에 그 달 키가 없으면(정정이 달을 갈아 끼운 행) 예정 칸을 올리지 않는다. 시트 동기화가 멈춰 있어도
- * 그 주가 오면 확정이 되므로, 잠금도 파싱 시점이 아니라 오늘을 본다. today = KST 'YYYY-MM-DD'(없으면 지금의 영업일).
- */
-export function effectiveMonthConfirmed(
-  row: Pick<LedgerRevenueRow, "monthlyConfirmed" | "pendingCells">,
-  month: string,
-  today?: string,
-): number {
-  const base = mapNumberValue(row.monthlyConfirmed, month)
-  if (row.monthlyConfirmed?.[month] == null) return base
-  const at = resolveRevReadDate(today).date
-  let promoted = 0
-  for (const cell of row.pendingCells?.[month] ?? []) {
-    if (typeof cell?.start === "string" && cell.start <= at && Number.isFinite(cell.amount)) promoted += cell.amount
-  }
-  return base + promoted
+export function isMatrixCellLocked(row: LedgerRevenueRow, month: string, correctedMonths?: Set<string> | null): boolean {
+  return matrixCellLockKind(row, month, correctedMonths) != null
 }
 
 /**
@@ -342,76 +320,31 @@ export function effectiveMonthConfirmed(
  *  - "refund":    그 달에 시트 환불이 있다 — 전부 잠근다(D2 '환불 — 시트 값').
  *  - "ledger":    적용된 장부 입력 행의 자기 달.
  *  - "confirmed": 시트 확정(빨강 · 확정액이 그 달 금액을 덮는다) — 주차 칸은 값 있는 칸만 잠근다(computeWeekCellStates).
- *    확정액은 읽는 날까지 시작한 빨간 예정 칸을 포함한다(R-25 — effectiveMonthConfirmed).
- * 바로 저장(T-D1)일 때만(행에 directLocks — ledger-direct-locks.ts):
- *  - "other-manager": 다른 담당자의 행 — 그 달 전부(빈 칸 포함).
- *  - "past-month":    지난 달 이전 — 그 달 전부(빈 칸 포함). 이번 달의 지난 주는 연다.
- *  - "red":           그 달 일부 주차가 빨강(확정) — 월 칸(한 덩어리 입력)만 잠그고, 주차 칸은 빨간 칸만 잠근다(redWeekMask).
  */
-export type MatrixCellLockKind = "corrected" | "refund" | "ledger" | "confirmed" | "other-manager" | "past-month" | "red"
+export type MatrixCellLockKind = "corrected" | "refund" | "ledger" | "confirmed"
 
-export function matrixCellLockKind(
-  row: LedgerRevenueRow,
-  month: string,
-  correctedMonths?: Set<string> | null,
-  today?: string,
-): MatrixCellLockKind | null {
-  const direct = directMonthLock(row, month)
-  if (direct) return direct
+export function matrixCellLockKind(row: LedgerRevenueRow, month: string, correctedMonths?: Set<string> | null): MatrixCellLockKind | null {
   if (correctedMonths?.has(month)) return "corrected"
   if (rowMonthHasRefund(row, month)) return "refund"
   const amount = rowMonthAmount(row, month)
   if (amount <= 0) return null // 미입력 = 편집 가능(예정 추가)
   if (row.ledgerOrigin === "draft" && row.draftMonth === month) return "ledger"
   if (row.monthlyRed?.[month]) return "confirmed"
-  const confirmed = effectiveMonthConfirmed(row, month, today)
-  if (confirmed > 0 && confirmed >= amount) return "confirmed"
-  return monthHasRedWeek(row, month) ? "red" : null
+  const confirmed = mapNumberValue(row.monthlyConfirmed, month)
+  return confirmed > 0 && confirmed >= amount ? "confirmed" : null
 }
 
 /**
- * 그 달 주차 칸을 전부 잠그는 까닭인가(정정 대체 · 환불 · 장부 행의 자기 달 · 남의 행 · 지난 달) — 확정 잠금은 값 있는 칸만
- * 잠근다(빈 칸은 열린다, 2026-07-20). 장부 행의 자기 달 빈 칸을 열어 두면 그 항목의 주차를 새 초안으로 다시 보내 두 번 센다(R-15).
+ * 그 달 주차 칸을 전부 잠그는 까닭인가(정정 대체 · 환불 · 장부 행의 자기 달) — 확정 잠금은 값 있는 칸만 잠근다(빈 칸은 열린다,
+ * 2026-07-20). 장부 행의 자기 달 빈 칸을 열어 두면 그 항목의 주차를 새 초안으로 다시 보내 두 번 센다(R-15).
  */
 export function isWholeMonthLock(kind: MatrixCellLockKind | null | undefined): boolean {
-  return kind === "corrected" || kind === "refund" || kind === "ledger" || kind === "other-manager" || kind === "past-month"
-}
-
-/**
- * 주차 칸의 "값 있는 칸 잠금"(computeWeekCellStates 의 monthLocked)으로 쓸 달 잠금인가. "red"(일부 주차만 빨강)는 월 칸만
- * 잠그고 주차 칸은 빨간 칸만 잠그므로(redWeekMask) 여기서 빠진다 — 파랑 · 검정 주차까지 잠그지 않게.
- */
-export function isWeekValueLock(kind: MatrixCellLockKind | null | undefined): boolean {
-  return kind != null && kind !== "red"
+  return kind === "corrected" || kind === "refund" || kind === "ledger"
 }
 
 // 딜행 셀이 편집 가능한지 — 딜행(그룹 소계 제외)이면서 잠금 아님. 미래월 제한은 두지 않는다.
-export function isMatrixCellEditable(row: LedgerRevenueRow, month: string, correctedMonths?: Set<string> | null, today?: string): boolean {
-  return !isMatrixCellLocked(row, month, correctedMonths, today)
-}
-
-/**
- * 주차 칸 하나의 바로 저장 잠금(빨간 칸). 달 전체 잠금은 matrixCellLockKind 가 따로 본다. 바로 저장이 아니면 늘 false.
- */
-export function isRedWeekCell(row: LedgerRevenueRow, month: string, week: number): boolean {
-  return redWeekMask(row, month)[week] === true
-}
-
-/** 대기 초안이 그 주차 칸에 싣는 금액(R-16). 주차 병합이면 그 주차 값, 한 주차 초안이면 그 주차일 때만, 월 초안이면 null. */
-export function pendingWeekAmount(pending: Pick<MatrixPendingDraft, "amount" | "weekly" | "week">, week: number): number | null {
-  if (pending.weekly) return pending.weekly[week] ?? 0
-  if (pending.week != null && pending.week === week) return pending.amount
-  return null
-}
-
-/** 대기 초안이 그 주차 칸에 싣는 확도(R-16) — pendingWeekAmount 와 같은 규칙. 싣지 않으면 null. */
-export function pendingWeekConfidence(
-  pending: Pick<MatrixPendingDraft, "confidence" | "weekly" | "weeklyConfidence" | "week">,
-  week: number,
-): DraftConfidence | null {
-  if (pending.weekly) return pending.weeklyConfidence?.[week] ?? (pending.weekly[week] ? pending.confidence : null)
-  if (pending.week != null && pending.week === week) return pending.weeklyConfidence?.[week] ?? pending.confidence
-  return null
+export function isMatrixCellEditable(row: LedgerRevenueRow, month: string, correctedMonths?: Set<string> | null): boolean {
+  return !isMatrixCellLocked(row, month, correctedMonths)
 }
 
 // 품질 웨이브 7 — 항목 1: 레일 폼(InputRailSection) 저장이 실제로 targeting할 (행, 월)을 찾는다.
@@ -843,7 +776,6 @@ export function useMatrixEditor({
   cellConfidence,
   onCommitCell,
   onAmountClamped,
-  allowClear = false,
 }: {
   editableCells: MatrixCellCoord[] // 렌더 순서(행 위→아래, 월 좌→우, 확장월은 w1→w5)로 정렬된 편집가능 셀
   cellValue: (coord: MatrixCellCoord) => number // 커밋 기준값(원 단위) — fill-down 소스
@@ -860,9 +792,6 @@ export function useMatrixEditor({
   ) => void
   // 음수 입력이 0으로 클램프될 때 호출(커밋 결과와 무관 — 무입력 취급되는 경우도 포함). 항목 3.
   onAmountClamped?: () => void
-  // 바로 저장(T-D1): 선택한 칸에서 Delete · Backspace = 그 칸 비우기(금액 0 커밋). 같은 달 안에서 금액 옮기기는 비우기 + 다른 주차
-  // 입력이다(서버가 같은 달 안 옮기기 · 비우기를 받는다, 기획 P1-5). 꺼짐(기본)이면 지금처럼 아무 일도 없다.
-  allowClear?: boolean
 }) {
   const [selected, setSelected] = useState<MatrixCellCoord | null>(null)
   const [editing, setEditing] = useState<MatrixCellCoord | null>(null)
@@ -1037,11 +966,6 @@ export function useMatrixEditor({
         }
         return
       }
-      if (allowClear && (event.key === "Delete" || event.key === "Backspace")) {
-        event.preventDefault()
-        if (cellValue(coord) > 0) onCommitCell(coord.rowId, coord.month, 0, cellConfidence(coord), coord.week, { confidenceTouched: false })
-        return
-      }
       // 선택 중 E/H/C = 그 칸 금액은 그대로 두고 확도만 바꾼다(시트에서 글자색만 바꾸는 동작).
       // 빈 칸은 바꿀 금액이 없고, 같은 확도면 초안을 만들지 않는다 — 결과는 기존과 같은 검토 초안 1건.
       const shortcut = confidenceFromShortcut({ code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, isComposing: event.nativeEvent.isComposing })
@@ -1090,7 +1014,7 @@ export function useMatrixEditor({
         beginEdit(coord.rowId, coord.month, event.key, coord.week)
       }
     },
-    [allowClear, beginEdit, cellConfidence, cellValue, editableCells, indexByKey, moveSelection, moveWithinRowOrNext, onCommitCell],
+    [beginEdit, cellConfidence, cellValue, editableCells, indexByKey, moveSelection, moveWithinRowOrNext, onCommitCell],
   )
 
   // 셀 핸들러가 호출하는 액션들 — 전부 identity 안정(콜백 deps가 데이터/펼침에만 반응).

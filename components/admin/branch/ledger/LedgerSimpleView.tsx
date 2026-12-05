@@ -7,7 +7,7 @@ import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import { formatMoney, formatMoneyAmount, formatMoneyExact } from "@/lib/branch/ledger-format"
 import { branchManagerLabel } from "@/lib/branch/personal-scope"
 import { ApprovalBar, InlineCellEditor, type ApprovalOutcome, type LedgerCellEditApi } from "./LedgerSimpleEdit"
-import { SHEET_WRITE_ON_NOTICE, sheetWriteOnNotice, type SheetWriteMode } from "./sheet-write-view"
+import { SHEET_WRITE_ON_NOTICE, type SheetWriteMode } from "./sheet-write-view"
 import { dominantCellConfidence } from "./rev-matrix-logic"
 import { rowMonthAmount, type DraftConfidence, type LedgerDraft, type LedgerRevenueRow, type RevMonthlyBucket } from "./shared"
 import {
@@ -479,8 +479,6 @@ export interface LedgerSimpleViewProps {
   sheetWriteMode?: SheetWriteMode
   /** 시트 쓰기 기록·동기화 시각을 읽지 못했을 때 서버 문구(배지·이중 집계 제외가 비어 보일 수 있다). */
   sheetWriteHealthMessage?: string | null
-  /** 매출 탭 이름(서버 sheetWrite.tabTitle, 없으면 '2. 매출') — 상태 줄 시트 쓰기 문구. */
-  sheetTabTitle?: string
   onCheckDrafts: (ids: string[]) => Promise<ApprovalOutcome>
   onApplyDrafts: (ids: string[]) => Promise<ApprovalOutcome>
   onShowQueue: () => void
@@ -498,7 +496,7 @@ export interface LedgerSimpleViewProps {
   onChipsChange?: (next: Set<string>) => void
 }
 
-export default function LedgerSimpleView({ notices = [], rows, months, currentMonth, monthlyGoals, personal, managerGoals, loading, edit, pendingDrafts, serverQueue, applyBusy = false, sheetWriteMode = "off", sheetWriteHealthMessage = null, sheetTabTitle, onCheckDrafts, onApplyDrafts, onShowQueue, onOpenRow, onOpenManager, view, chrome = true, chips: controlledChips, onChipsChange }: LedgerSimpleViewProps) {
+export default function LedgerSimpleView({ notices = [], rows, months, currentMonth, monthlyGoals, personal, managerGoals, loading, edit, pendingDrafts, serverQueue, applyBusy = false, sheetWriteMode = "off", sheetWriteHealthMessage = null, onCheckDrafts, onApplyDrafts, onShowQueue, onOpenRow, onOpenManager, view, chrome = true, chips: controlledChips, onChipsChange }: LedgerSimpleViewProps) {
   const [groupBy, setGroupBy] = useState<SimpleGroupBy>("none")
   const [teamView, setTeamView] = useState<"members" | "deals">("members")
   const [localChips, setLocalChips] = useState<Set<string>>(() => new Set())
@@ -568,7 +566,7 @@ export default function LedgerSimpleView({ notices = [], rows, months, currentMo
         <span className="ml-auto flex flex-wrap items-center gap-3 text-[12px] text-[#615D59]">
           {/* REV 시트 쓰기 켜짐일 때만 — 반영이 '2. REV' 에도 쓴다는 사실을 상태 줄에 늘 둔다. */}
           {sheetWriteMode === "on" ? (
-            <span data-sheet-write-notice className="font-semibold text-[#084734]">{sheetTabTitle ? sheetWriteOnNotice(sheetTabTitle) : SHEET_WRITE_ON_NOTICE}</span>
+            <span data-sheet-write-notice className="font-semibold text-[#084734]">{SHEET_WRITE_ON_NOTICE}</span>
           ) : null}
           {sheetWriteHealthMessage ? (
             <span role="status" data-sheet-write-health className="font-semibold text-[#7A520F]">{sheetWriteHealthMessage}</span>

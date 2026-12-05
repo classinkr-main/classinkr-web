@@ -2,15 +2,17 @@ import "server-only"
 
 // REV 시트 ↔ 장부 대조(scripts/reconcile-rev-ledger.ts --sheet=live --db=live)의 라이브 읽기 — 읽기만 한다.
 //
-//  - 시트: REV('2. 매출', 옛 '2. REV')를 동기화(syncRev)와 같은 길(gid 로 탭 찾기 → 같은 범위·같은 칸 모양)로 한 번 읽는다.
+//  - 시트: '2. REV' 를 동기화(syncRev)와 같은 범위·같은 칸 모양으로 spreadsheets.get 한 번.
 //  - DB: select 만. REV 행은 화면과 같은 순서(액티브 임포트 → 없으면 raw 포함 미러, lib/branch/read-rev-deals.ts)이되
 //    캐시를 거치지 않는다 — unstable_cache·React cache 는 Next 밖(스크립트)에서 던지고, 동기화 직후의 오래된 캐시로
 //    대조하면 "동기화 뒤 시트 변경"을 잘못 낸다. 장부 항목·초안은 그 회계연도 달 범위로 끝까지 페이지로 읽는다.
 //
 // 이 파일에는 쓰기·동기화·캐시 만료가 없다(tests/branch/reconcile/reconcile-readonly.test.ts 가 글자로 막는다).
 
-import { envSheetId, readBranchTab } from "@/lib/branch/google-sheets"
+import { REV_WRITE_TARGET } from "@/lib/branch/sheet-writeback/config"
+import { envSheetId, readRangeWithFormat } from "@/lib/branch/google-sheets"
 import { fiscalYearMonths } from "@/lib/branch/fiscal"
+import { REV_RANGE } from "@/lib/branch/parsers/rev"
 import { listBranchRevDealsFresh, type BranchRevDeal } from "@/lib/repositories/branch-deals"
 import {
   listBranchSalesLedgerDrafts,
@@ -46,10 +48,10 @@ export type ReconcileDbSource = "screen" | "mirror" | "import"
 /** 시트 한 번 읽기. 스프레드시트 id 는 끝 6글자만 돌려준다(로그용). */
 export async function readLiveReconcileSheet(): Promise<{ input: ReconcileSheetInput; spreadsheetIdTail: string }> {
   const spreadsheetId = envSheetId("dashboard")
-  // 탭은 gid 로 찾고 응답 gid 도 검증한다(readBranchTab) — 예전 REV_WRITE_TARGET.sheetId 비교와 같은 보호를 모든 파일에.
-  const { grid, range } = await readBranchTab(spreadsheetId, "rev")
+  const tabId = spreadsheetId === REV_WRITE_TARGET.spreadsheetId ? REV_WRITE_TARGET.sheetId : undefined
+  const grid = await readRangeWithFormat(spreadsheetId, REV_RANGE, tabId)
   return {
-    input: { grid, range, readAt: new Date().toISOString() },
+    input: { grid, range: REV_RANGE, readAt: new Date().toISOString() },
     spreadsheetIdTail: spreadsheetId.slice(-6),
   }
 }

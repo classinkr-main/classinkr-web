@@ -32,13 +32,13 @@ function only(result: { plans: DraftPlan[] }): DraftPlan {
 const baseRow: RowSpec = {
   rowId: ROW_A,
   customer: "가나학원",
-  months: { "2026-10": [{}, {}, {}, { v: 300, fg: BLUE }, {}] },
+  months: { "2026-10": [{}, {}, {}, { v: 300, fg: RED }, {}] },
 }
 const baseBaseline = baselineFor(ROW_A, "가나학원", "2026-10", [
   { value: 0, color: "k" },
   { value: 0, color: "k" },
   { value: 0, color: "k" },
-  { value: 300, color: "b" },
+  { value: 300, color: "r" },
   { value: 0, color: "k" },
 ])
 
@@ -51,8 +51,8 @@ describe("planDraftWrites — 대상·구조", () => {
     })
   })
 
-  it("탭 sheetId(gid)가 다르면 not_allowed — 탭 이름은 보지 않는다(v2 개명 '2. REV' → '2. 매출')", () => {
-    expect(only(plan([baseRow], [editDraft({ baseline: baseBaseline })], { title: "2. 매출" }))).toMatchObject({ action: "write" })
+  it("탭 title·sheetId 가 다르면 not_allowed", () => {
+    expect(only(plan([baseRow], [editDraft({ baseline: baseBaseline })], { title: "1. DSH" }))).toMatchObject({ action: "refuse", code: "not_allowed" })
     expect(only(plan([baseRow], [editDraft({ baseline: baseBaseline })], { sheetId: 1 }))).toMatchObject({ action: "refuse", code: "not_allowed" })
   })
 
@@ -107,8 +107,8 @@ describe("planDraftWrites — 계획", () => {
           a1: "BB3",
           row: 2,
           col: oct.weekCols[3],
-          before: { value: 300, color: "b" },
-          after: { value: 500, color: "b" },
+          before: { value: 300, color: "r" },
+          after: { value: 500, color: "r" },
           writeValue: true,
           writeColor: false,
         },
@@ -128,23 +128,23 @@ describe("planDraftWrites — 계획", () => {
   })
 
   it("baseline 과 live 가 다르면 conflict", () => {
-    const changed: RowSpec = { ...baseRow, months: { "2026-10": [{}, {}, {}, { v: 350, fg: BLUE }, {}] } }
+    const changed: RowSpec = { ...baseRow, months: { "2026-10": [{}, {}, {}, { v: 350, fg: RED }, {}] } }
     expect(only(plan([changed], [editDraft({ amount: 500, baseline: baseBaseline })]))).toMatchObject({ action: "refuse", code: "conflict" })
   })
 
   it("값 칸의 색만 바뀌어도 conflict(빈 칸 색은 비교하지 않는다)", () => {
-    const recolored: RowSpec = { ...baseRow, months: { "2026-10": [{ fg: BLUE }, {}, {}, { v: 300, fg: { green: 1 } }, {}] } }
+    const recolored: RowSpec = { ...baseRow, months: { "2026-10": [{ fg: BLUE }, {}, {}, { v: 300, fg: BLUE }, {}] } }
     expect(only(plan([recolored], [editDraft({ amount: 500, baseline: baseBaseline })]))).toMatchObject({ code: "conflict" })
-    const hiddenOnly: RowSpec = { ...baseRow, months: { "2026-10": [{ fg: BLUE }, {}, {}, { v: 300, fg: BLUE }, {}] } }
+    const hiddenOnly: RowSpec = { ...baseRow, months: { "2026-10": [{ fg: BLUE }, {}, {}, { v: 300, fg: RED }, {}] } }
     expect(only(plan([hiddenOnly], [editDraft({ amount: 500, baseline: baseBaseline })]))).toMatchObject({ action: "write" })
   })
 
   it("live 가 이미 의도한 결과면(이전 시도 결과 모름) already_written", () => {
-    const done: RowSpec = { ...baseRow, months: { "2026-10": [{}, {}, {}, { v: 500, fg: BLUE }, {}] } }
+    const done: RowSpec = { ...baseRow, months: { "2026-10": [{}, {}, {}, { v: 500, fg: RED }, {}] } }
     const result = only(plan([done], [editDraft({ amount: 500, baseline: baseBaseline })]))
     expect(result).toMatchObject({ action: "skip_write", code: "already_written", rowIndex: 2, rowId: ROW_A })
     if (result.action === "skip_write") {
-      expect(result.cells[0]).toMatchObject({ before: { value: 300, color: "b" }, after: { value: 500, color: "b" } })
+      expect(result.cells[0]).toMatchObject({ before: { value: 300, color: "r" }, after: { value: 500, color: "r" } })
     }
   })
 
@@ -153,9 +153,9 @@ describe("planDraftWrites — 계획", () => {
   })
 
   it("주차 단위 초안은 metadata.weeklyConfidenceTouched 로 고른 주차만 색을 쓴다(모양이 틀리면 표시 없음)", () => {
-    const row: RowSpec = { ...baseRow, months: { "2026-10": [{}, {}, {}, { v: 300, fg: BLUE }, { v: 200, fg: BLUE }] } }
+    const row: RowSpec = { ...baseRow, months: { "2026-10": [{}, {}, {}, { v: 300, fg: RED }, { v: 200, fg: BLUE }] } }
     const baseline = baselineFor(ROW_A, "가나학원", "2026-10", [
-      { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 300, color: "b" }, { value: 200, color: "b" },
+      { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 300, color: "r" }, { value: 200, color: "b" },
     ])
     const metadata = (weeklyConfidenceTouched: unknown) => ({
       confidence: "expected",
@@ -176,14 +176,14 @@ describe("planDraftWrites — 계획", () => {
     expect(cellsOf([true, true])).toEqual([["BC3", { value: 250, color: "b" }, true, false]])
   })
 
-  it("planWeekWrites 거절은 그 코드로(지난 달 — 이번 달 지난 주는 이제 쓴다, T-D3)", () => {
-    const row: RowSpec = { ...baseRow, months: { "2026-09": [{ v: 100, fg: BLUE }, {}, {}, {}, {}] } }
-    const baseline = baselineFor(ROW_A, "가나학원", "2026-09", [{ value: 100, color: "b" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }])
-    expect(only(plan([row], [editDraft({ month: "2026-09", amount: 200, baseline })]))).toMatchObject({ code: "past_week" })
+  it("planWeekWrites 거절은 그 코드로(지난 주차)", () => {
+    const row: RowSpec = { ...baseRow, months: { "2026-10": [{ v: 100, fg: RED }, {}, {}, {}, {}] } }
+    const baseline = baselineFor(ROW_A, "가나학원", "2026-10", [{ value: 100, color: "r" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }])
+    expect(only(plan([row], [editDraft({ amount: 200, baseline })]))).toMatchObject({ code: "past_week" })
   })
 
   it("대상 칸에 수식(상수 산식 포함)이나 글자가 있으면 formula_cell", () => {
-    const formulaRow: RowSpec = { ...baseRow, months: { "2026-10": [{}, {}, {}, { v: 300, fg: BLUE, formula: "=100*3" }, {}] } }
+    const formulaRow: RowSpec = { ...baseRow, months: { "2026-10": [{}, {}, {}, { v: 300, fg: RED, formula: "=100*3" }, {}] } }
     expect(only(plan([formulaRow], [editDraft({ amount: 500, baseline: baseBaseline })]))).toMatchObject({ code: "formula_cell" })
     const textRow: RowSpec = { rowId: ROW_A, customer: "가나학원", months: { "2026-11": [{ text: "TBD" }, {}, {}, {}, {}] } }
     const baseline = baselineFor(ROW_A, "가나학원", "2026-11", [])
@@ -199,10 +199,10 @@ describe("planDraftWrites — 계획", () => {
     const baseline = baselineFor(ROW_A, "가나학원", "2026-10", [])
     // 10월 w2(AZ, 8일 시작)가 아직 지나지 않은 날로 본다.
     const early = { today: "2026-10-05", refFy: REF_FY }
-    const azDraft = editDraft({ amount: 400, baseline, metadata: { confidence: "high-confidence", weekly: [0, 400, 0, 0, 0], weeklyConfidence: null, confidenceTouched: false } })
+    const azDraft = editDraft({ amount: 400, baseline, metadata: { confidence: "confirmed", weekly: [0, 400, 0, 0, 0], weeklyConfidence: null, confidenceTouched: false } })
     expect(only(planDraftWrites(buildGrid([row]), [azDraft], early))).toMatchObject({ code: "month_formula_irregular" })
     // 같은 행이라도 9월 합계가 더하지 않는 칸(w4·BB)은 쓸 수 있다.
-    const bbDraft = editDraft({ amount: 400, baseline, metadata: { confidence: "high-confidence", weekly: [0, 0, 0, 400, 0], weeklyConfidence: null, confidenceTouched: false } })
+    const bbDraft = editDraft({ amount: 400, baseline, metadata: { confidence: "confirmed", weekly: [0, 0, 0, 400, 0], weeklyConfidence: null, confidenceTouched: false } })
     expect(only(planDraftWrites(buildGrid([row]), [bbDraft], early))).toMatchObject({ action: "write" })
   })
 
@@ -251,7 +251,7 @@ describe("planDraftWrites — 계획", () => {
       month: "2026-11",
       amount: 700,
       baseline,
-      sourceSnapshot: { sheetBaseline: baseline, row: { firstPayment: "2026-11-01" } },
+      sourceSnapshot: { sheetBaseline: baseline, row: { firstPayment: "2026-11-02" } },
       metadata: { confidence: "expected", week: "w3", weekly: null, confidenceTouched: false },
     })
     const result = only(plan([row], [draft]))
@@ -264,27 +264,27 @@ describe("planDraftWrites — 계획", () => {
   })
 
   it("2월(4칸): buildSheetBaseline 이 5칸 파이프라인 값을 잘라 live 와 맞는다(conflict 아님)", () => {
-    const row: RowSpec = { rowId: ROW_A, customer: "가나학원", months: { "2027-02": [{ v: 100, fg: BLUE }, {}, {}, {}] } }
+    const row: RowSpec = { rowId: ROW_A, customer: "가나학원", months: { "2027-02": [{ v: 100, fg: RED }, {}, {}, {}] } }
     const baseline = buildSheetBaseline(
-      { rowId: ROW_A, customer: "가나학원", weeklyPayments: { "2027-02": [100, 0, 0, 0, 0] }, weeklyColors: { "2027-02": "b---" } },
+      { rowId: ROW_A, customer: "가나학원", weeklyPayments: { "2027-02": [100, 0, 0, 0, 0] }, weeklyColors: { "2027-02": "r---" } },
       "2027-02",
       "2026-10-23T01:00:00.000Z",
     )
     const result = only(plan([row], [editDraft({ month: "2027-02", amount: 400, baseline })]))
-    expect(result).toMatchObject({ action: "write", cells: [{ col: block("2027-02").weekCols[0], after: { value: 400, color: "b" } }] })
+    expect(result).toMatchObject({ action: "write", cells: [{ col: block("2027-02").weekCols[0], after: { value: 400, color: "r" } }] })
   })
 
   it("확도만 바꾼 월 칸 → 값 있는 칸 색만", () => {
-    const row: RowSpec = { ...baseRow, months: { "2026-10": [{}, {}, {}, { v: 300, fg: BLUE }, { v: 200 }] } }
+    const row: RowSpec = { ...baseRow, months: { "2026-10": [{}, {}, {}, { v: 300, fg: RED }, { v: 200, fg: BLUE }] } }
     const baseline = baselineFor(ROW_A, "가나학원", "2026-10", [
-      { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 300, color: "b" }, { value: 200, color: "k" },
+      { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 0, color: "k" }, { value: 300, color: "r" }, { value: 200, color: "b" },
     ])
-    const draft = editDraft({ amount: 500, baseline, metadata: { confidence: "high-confidence", confidenceTouched: true } })
+    const draft = editDraft({ amount: 500, baseline, metadata: { confidence: "confirmed", confidenceTouched: true } })
     const result = only(plan([row], [draft]))
     expect(result).toMatchObject({ action: "write" })
     if (result.action === "write") {
       expect(result.cells).toEqual([
-        expect.objectContaining({ a1: "BC3", before: { value: 200, color: "k" }, after: { value: 200, color: "b" }, writeValue: false, writeColor: true }),
+        expect.objectContaining({ a1: "BC3", before: { value: 200, color: "b" }, after: { value: 200, color: "r" }, writeValue: false, writeColor: true }),
       ])
     }
   })

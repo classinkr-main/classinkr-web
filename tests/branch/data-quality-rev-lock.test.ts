@@ -1,21 +1,13 @@
 // R-11 (ledger-prelock-debug-2026-11-25) — 시트 고정(12/1) 뒤 DQ-10 이 얼린 미러를 오늘 날짜의 라이브 REV 파싱과 비교해
 // 장부 상태 레일에 '정합 이슈'(재동기화 확인)가 영영 남았다. 고정 중에는 시트가 얼어 있으니 라이브 REV 를 읽지 않고
-// DQ-10 을 건너뛴다(캐시 없는 REV 서식 읽기도 사라진다).
+// DQ-10 을 건너뛴다(캐시 없는 A1:CZ1000 서식 읽기도 사라진다).
 import { NextRequest } from "next/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({ quality: vi.fn(), sheet: vi.fn(), deals: vi.fn() }))
 vi.mock("@/lib/admin-auth", () => ({ verifyAdmin: vi.fn(async () => null) }))
 vi.mock("@/lib/compass/kr-team", () => ({ readCompassKrTeam: vi.fn(async () => ({ state: "not_configured", snapshot: null })) }))
-vi.mock("@/lib/branch/google-sheets", async () => {
-  // 탭 gid 읽기(readBranchTab)도 같은 목으로 — 지금 이름의 범위로 바꿔 넘긴다(시트 호출 없음).
-  const { nominalBranchRange } = await import("@/lib/branch/sheet-tabs")
-  return {
-    envSheetId: () => "sheet",
-    readRangeWithFormat: mocks.sheet,
-    readBranchTab: async (id: string, key: "rev" | "dsh" | "kpi") => ({ grid: await mocks.sheet(id, nominalBranchRange(key)) }),
-  }
-})
+vi.mock("@/lib/branch/google-sheets", () => ({ envSheetId: () => "sheet", readRangeWithFormat: mocks.sheet }))
 vi.mock("next/cache", () => ({ unstable_cache: (fn: unknown) => fn }))
 vi.mock("@/lib/repositories/branch-deals", () => ({ listBranchRevDealsFresh: mocks.deals }))
 vi.mock("@/lib/repositories/branch-hw", () => ({ listHwInbound: async () => [], listHwOutbound: async () => [], listHwStock: async () => [] }))
@@ -24,7 +16,7 @@ vi.mock("@/lib/branch/computations/data-quality", () => ({ DATA_QUALITY_RULE_COU
 import { GET } from "@/app/api/admin/branch/data-quality/route"
 
 const req = () => new NextRequest("http://localhost/api/admin/branch/data-quality")
-const revReads = () => mocks.sheet.mock.calls.filter(([, range]) => String(range).startsWith("'2. 매출'"))
+const revReads = () => mocks.sheet.mock.calls.filter(([, range]) => String(range).startsWith("'2. REV'"))
 
 beforeEach(() => {
   vi.clearAllMocks()

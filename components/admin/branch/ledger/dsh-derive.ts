@@ -835,7 +835,7 @@ export function dshMemberCompare(compare: DshLedgerSheetCompare | null, manager:
 
 /**
  * 진도 개요 부제 — 실적 출처를 달로 밝힌다.
- * 전사: "Team KR 전사 · 목표 시트 ‘1. 대시보드’ · 실적 11월까지 시트 · 12월부터 장부 확정 · 팀 필터와 무관"
+ * 전사: "Team KR 전사 · 목표 시트 ‘1. DSH’ · 실적 11월까지 시트 · 12월부터 장부 확정 · 팀 필터와 무관"
  * 개인: "개인 DSH · {이름} · 목표 시트 개인 행 · 실적 12월부터 장부 확정"
  */
 export function dshLedgerSubtitle(
@@ -850,13 +850,13 @@ export function dshLedgerSubtitle(
   const status = before
     ? `실적 ${dshMonthLabel(before)}까지 시트 · ${dshMonthLabel(first)}부터 장부 확정`
     : `실적 ${dshMonthLabel(first)}부터 장부 확정`
-  return `Team KR 전사 · 목표 시트 ‘1. 대시보드’ · ${status} · 팀 필터와 무관`
+  return `Team KR 전사 · 목표 시트 ‘1. DSH’ · ${status} · 팀 필터와 무관`
 }
 
 /** 장부 실적 계산 실패 안내 — 실적은 시트 값 그대로다. 오류가 없으면 null. */
 export function dshLedgerErrorMessage(ledger: BranchDshLedgerInfo | null | undefined): string | null {
   if (!ledger?.error) return null
-  return `장부 실적을 계산하지 못해 ${dshMonthLabel(ledger.lockMonth)} 이후도 시트 ‘1. 대시보드’ 값을 보여 줍니다 — 새로고침하거나 관리자에게 알려 주세요.`
+  return `장부 실적을 계산하지 못해 ${dshMonthLabel(ledger.lockMonth)} 이후도 시트 ‘1. DSH’ 값을 보여 줍니다 — 새로고침하거나 관리자에게 알려 주세요.`
 }
 
 /** 구성별 달성 각주 — 장부 행의 추정 건수. 없으면 빈 배열. */

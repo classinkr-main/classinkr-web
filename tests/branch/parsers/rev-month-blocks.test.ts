@@ -141,9 +141,8 @@ describe("예정 칸 기록(F-08) — 읽는 시점 판정 재료", () => {
     const cells = (deal.raw.pendingCells as Record<string, RevPendingCell[]>)["2026-12"]
     expect(cells).toEqual([
       { week: 1, start: "2026-12-01", amount: 100 },
-      // 월~일 주(12/1 화요일): w2 = 7일(월), w4 = 21일.
-      { week: 2, start: "2026-12-07", amount: 200 },
-      { week: 4, start: "2026-12-21", amount: 400 },
+      { week: 2, start: "2026-12-08", amount: 200 },
+      { week: 4, start: "2026-12-22", amount: 400 },
     ])
     expect(deal.monthly_confirmed["2026-12"]).toBe(0)
     expect((deal.raw.monthlyPending as Record<string, number>)["2026-12"]).toBe(700)

@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest"
 import type { FormattedCell } from "@/lib/branch/google-sheets"
 import { isFutureLedgerCell, ledgerCellStart, parseRev } from "@/lib/branch/parsers/rev"
 import { splitMonthConfidence } from "@/lib/branch/computations/rev-confirmed"
-import { weekStartOf } from "@/lib/branch/sheet-writeback/target"
 
 const RED = { red: 1, green: 0, blue: 0 }
 const plain = (value: string | number | null): FormattedCell => ({ value, bg: null, fg: null })
@@ -22,20 +21,10 @@ function grid(monthCell: FormattedCell, weeks: FormattedCell[]): FormattedCell[]
 }
 
 describe("① 원장 주차 → 시작일 · 오늘 뒤면 예정", () => {
-  it("월~일 주 — w1 = 1일 · w2.. = 그 뒤 월요일마다 · 월 칸(0) = 1일 (2026-10-01 은 목요일)", () => {
+  it("w1 = 1일 · w2 = 8일 · w3 = 15일 · w4 = 22일 · w5 = 29일 · 월 칸(0) = 1일", () => {
     expect([0, 1, 2, 3, 4, 5].map((w) => ledgerCellStart("2026-10", w))).toEqual([
-      "2026-10-01", "2026-10-01", "2026-10-05", "2026-10-12", "2026-10-19", "2026-10-26",
+      "2026-10-01", "2026-10-01", "2026-10-08", "2026-10-15", "2026-10-22", "2026-10-29",
     ])
-    // 1일이 월요일이면 w2 는 8일(2027-02 — 2월은 칸이 넷).
-    expect([1, 2, 3, 4].map((w) => ledgerCellStart("2027-02", w))).toEqual(["2027-02-01", "2027-02-08", "2027-02-15", "2027-02-22"])
-    // 1일이 일요일이면 w1 은 하루, w2 는 2일(2026-11).
-    expect([1, 2, 5].map((w) => ledgerCellStart("2026-11", w))).toEqual(["2026-11-01", "2026-11-02", "2026-11-23"])
-  })
-
-  it("쓰기 규칙(sheet-writeback/target.ts weekStartOf)과 같은 시작일 — 0-based ↔ 1-based", () => {
-    for (const ym of ["2026-10", "2026-11", "2026-12", "2027-02"]) {
-      for (const index of [0, 1, 2, 3, 4]) expect(ledgerCellStart(ym, index + 1)).toBe(weekStartOf(ym, index))
-    }
   })
   it("10/16에는 10월 3주까지 확정, 4·5주와 11월은 예정, 9월은 전부 확정", () => {
     const today = "2026-10-16"
@@ -45,9 +34,9 @@ describe("① 원장 주차 → 시작일 · 오늘 뒤면 예정", () => {
     expect(isFutureLedgerCell("2026-11", 0, today)).toBe(true)
     expect(isFutureLedgerCell("2026-11", 1, today)).toBe(true)
     expect([1, 2, 3, 4, 5].map((w) => isFutureLedgerCell("2026-09", w, today))).toEqual([false, false, false, false, false])
-    // 주차 시작일(월요일) 당일부터 확정 — 10월 w4 는 19일(월) 시작.
-    expect(isFutureLedgerCell("2026-10", 4, "2026-10-19")).toBe(false)
-    expect(isFutureLedgerCell("2026-10", 4, "2026-10-18")).toBe(true)
+    // 주차 시작일 당일부터 확정
+    expect(isFutureLedgerCell("2026-10", 4, "2026-10-22")).toBe(false)
+    expect(isFutureLedgerCell("2026-10", 4, "2026-10-21")).toBe(true)
   })
 })
 

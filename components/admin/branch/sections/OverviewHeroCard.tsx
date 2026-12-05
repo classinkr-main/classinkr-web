@@ -179,7 +179,7 @@ export default function OverviewHeroCard({ summary, flow, counts, periodLabel, p
       )}
       <SalesCountTiles counts={counts} />
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(0,0,0,0.08)] pt-3 text-[11.5px] text-[#615D59]">
-        <p>확정액: REV 장부 · 목표: 1. 대시보드 · 미승인 조정안(0. DSH_NEW_TEMP) 제외</p>
+        <p>확정액: REV 장부 · 목표: 1. DSH · 미승인 조정안(0. DSH_NEW_TEMP) 제외</p>
         <Link href="/admin/branch/ledger?lens=rev" className="inline-flex min-h-11 items-center font-semibold text-[#084734] underline underline-offset-2 md:min-h-0">장부에서 열기 ↗</Link>
       </div>
     </section>

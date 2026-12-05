@@ -12,7 +12,6 @@ import {
   type LedgerOverlaySheetWrite,
 } from "@/lib/branch/ledger-overlay"
 import { branchManagerMatches } from "@/lib/branch/personal-scope"
-import { currentSheetWriteMode } from "@/lib/branch/sheet-writeback/config"
 import { readRevDealsPreferActiveWithSource, type RevDealsSource } from "@/lib/branch/read-rev-deals"
 import type { BranchRevDeal } from "@/lib/repositories/branch-deals"
 import {
@@ -66,11 +65,6 @@ export interface LedgerOverlaySources {
   ledgerReadable: boolean
   /** 시트 쓰기 기록을 읽었다(실패면 시트가 이미 읽은 정정을 가리지 못한다 — 이중 계상 쪽으로 틀린다). */
   sheetWritesReadable: boolean
-  /**
-   * 양방향 싱크(P1-8): 시트 쓰기 모드가 켜졌으면 true — 장부 항목을 시트 값 위에 얹지 않는다(시트에 쓰고 확인한 정정이
-   * 흡수 전에 그 (행, 달)을 바꾸는 것만 남는다 — ledger-overlay.ts valueLivesInSheet). 캐시 밖에서 채운다.
-   */
-  valueLivesInSheet?: boolean
   /** 달 범위 조회가 안전 상한에 닿았다. */
   truncated: boolean
 }
@@ -169,9 +163,7 @@ const readCachedLedgerOverlaySources = unstable_cache(loadLedgerOverlaySources, 
 
 /** 회계연도 fiscalYear 의 장부 오버레이 입력(캐시). 장부 항목을 못 읽으면 던진다. */
 export async function readLedgerOverlaySources(fiscalYear: number): Promise<LedgerOverlaySources> {
-  // 시트 쓰기 모드는 캐시 값에 굳히지 않고 읽을 때 정한다(env — 배포마다 같지만 캐시는 배포를 넘을 수 있다).
-  const sources = await readCachedLedgerOverlaySources(fiscalYear)
-  return { ...sources, valueLivesInSheet: currentSheetWriteMode() === "on" }
+  return readCachedLedgerOverlaySources(fiscalYear)
 }
 
 export interface LedgerRevenueInfo {
@@ -217,7 +209,6 @@ export function mergeLedgerSources(
     lastRevSyncStartedAt: sources.lastRevSyncStartedAt,
     months: sources.months,
     todayYm: businessReadDate(now).date,
-    valueLivesInSheet: sources.valueLivesInSheet === true,
   })
 }
 

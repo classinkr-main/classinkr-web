@@ -226,8 +226,8 @@ describe("cellSheetWriteHint — 칸 아래 한 줄(서버 planWeekWrites 와 �
     expect(cellSheetWriteHint({ ...base, sheetRow: sheetRow(), amount: 7000 })).toEqual({ tone: "info", text: "시트 W4에 씁니다" })
   })
 
-  it("지난 달 칸이면 막는다(block — 이번 달의 지난 주는 양방향 싱크 T-D3 부터 쓸 수 있다)", () => {
-    expect(cellSheetWriteHint({ ...base, today: "2026-11-02", sheetRow: sheetRow(), amount: 7000 })).toEqual({
+  it("그 칸이 지난 주차면 막는다(block — 지난 주차는 시트에서 직접)", () => {
+    expect(cellSheetWriteHint({ ...base, today: "2026-10-29", sheetRow: sheetRow(), amount: 7000 })).toEqual({
       tone: "block",
       text: SHEET_WRITE_MESSAGES.past_week,
     })
@@ -247,9 +247,9 @@ describe("cellSheetWriteHint — 칸 아래 한 줄(서버 planWeekWrites 와 �
   })
 
   it("확도만 바꾸면(금액 그대로) 직접 골랐을 때만 색을 바꾼다", () => {
-    expect(cellSheetWriteHint({ ...base, sheetRow: sheetRow(), amount: 5000, confidence: "expected", confidenceTouched: true })?.text)
+    expect(cellSheetWriteHint({ ...base, sheetRow: sheetRow(), amount: 5000, confidence: "confirmed", confidenceTouched: true })?.text)
       .toBe("값 있는 주차 1칸의 색을 바꿉니다")
-    expect(cellSheetWriteHint({ ...base, sheetRow: sheetRow(), amount: 5000, confidence: "expected", confidenceTouched: false })?.text)
+    expect(cellSheetWriteHint({ ...base, sheetRow: sheetRow(), amount: 5000, confidence: "confirmed", confidenceTouched: false })?.text)
       .toBe("시트에서 바뀌는 칸이 없습니다 — 장부에만 기록됩니다")
   })
 

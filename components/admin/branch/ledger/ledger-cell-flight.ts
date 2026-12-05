@@ -8,7 +8,6 @@
 // 렌더 없이 테스트한다(tests/branch/ledger-cell-flight.test.ts).
 
 import { matrixCoordKey, rowCommitKind, type MatrixPendingDraft } from "./rev-matrix-logic"
-import type { DirectCellStatus } from "./direct-save"
 import type { DraftKind, LedgerRevenueRow } from "./shared"
 
 /** 응답을 기다리는 칸 저장 하나 — (행, 달, 종류)마다 마지막으로 보낸 것. */
@@ -130,42 +129,6 @@ export function savingCellsByRow(
     }
   }
   return out.size === 0 ? EMPTY_SAVING : out
-}
-
-const EMPTY_STATUS: ReadonlyMap<string, ReadonlyMap<string, DirectCellStatus>> = new Map()
-
-/**
- * 바로 저장(T-D1) 칸 상태를 행 id → (cellSavingKey → 상태)로 — savingCellsByRow 와 같은 행 찾기(rowCommitKind · 원천 딜 ·
- * 고객 이름). 상태가 없으면 늘 같은 빈 지도(메모가 깨지지 않는다).
- */
-export function directStatusByRow(
-  rows: ReadonlyArray<SavingRow>,
-  statuses: ReadonlyMap<string, DirectCellStatus>,
-): ReadonlyMap<string, ReadonlyMap<string, DirectCellStatus>> {
-  if (statuses.size === 0) return EMPTY_STATUS
-  const parsed: Array<{ key: NonNullable<ReturnType<typeof parseLedgerCellKey>>; status: DirectCellStatus }> = []
-  for (const [key, status] of statuses) {
-    const value = parseLedgerCellKey(key)
-    if (value) parsed.push({ key: value, status })
-  }
-  if (parsed.length === 0) return EMPTY_STATUS
-  const out = new Map<string, Map<string, DirectCellStatus>>()
-  for (const row of rows) {
-    const kind = rowCommitKind(row)
-    const deal = row.sourceDealId ?? (row.ledgerOrigin === "sheet" ? row.id : undefined)
-    const customer = row.customer.trim()
-    for (const { key, status } of parsed) {
-      if (key.kind !== kind) continue
-      if (kind === "edit-row" ? key.deal !== deal : key.customer !== customer) continue
-      let map = out.get(row.id)
-      if (!map) {
-        map = new Map()
-        out.set(row.id, map)
-      }
-      map.set(cellSavingKey(key.month, key.week), status)
-    }
-  }
-  return out.size === 0 ? EMPTY_STATUS : out
 }
 
 /** 같은 (행, 달)의 응답 전 저장 — 그 저장이 끝나면 생기는 초안(없으면 null). */
