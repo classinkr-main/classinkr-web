@@ -453,6 +453,22 @@ export interface CustomerRef {
   href: string
 }
 
+/**
+ * 위에서(갈매봇 고객 해석기 lib/admin-ai/server/customer-resolver.ts) 이미 정한 고객. 있으면 갈래가 질문 글로 고객을 다시 찾지 않는다.
+ * customer null 은 "고객 없음으로 정했다"(열린 화면 고객도 쓰지 않는다 — 해석기가 이미 따졌다).
+ */
+export interface ResolvedCustomer {
+  customer: CustomerRef | null
+  /** 어디서 잡았나 — 질문 글(이름·키·고른 후보) / 대화 상태("거기·그 고객") / 열린 화면. */
+  from: "question" | "conversation" | "page" | null
+  /** 질문에서 고객에 맞은 조각(원문) — 상담 찾기 낱말에서 뺀다. */
+  terms: string[]
+  /** 확정 링크로 같은 고객인 다른 키(리드 ↔ NEO). 상담의 연결 리드가 이 키들 밖이면 이름이 같아도 다른 고객이다. */
+  linkedKeys?: string[]
+  /** 같은 이름의 다른 고객이 있다 — 이름으로만 이은 자료(상담 기관명 등)는 이 고객 것으로 보지 않는다. */
+  nameShared?: boolean
+}
+
 export interface CustomerOwnerEvidence {
   ownerName: string | null
   /** 담당 지정 근거(예: "NEO 계정 담당", "리드 담당"). */
@@ -515,6 +531,8 @@ export interface ResolveContactOptions {
   /** 지금 열려 있는 고객(예: CS 대화의 customer_context 고객). 질문에 고객사가 없을 때 쓴다. */
   openCustomer?: CustomerRef | null
   tags?: string[]
+  /** 이미 정한 고객(갈매봇 고객 해석기). 있으면 findCustomersInText·openCustomer 를 쓰지 않는다. */
+  resolved?: ResolvedCustomer
 }
 
 // ── 조립 ───────────────────────────────────────────────────────────────────────────────
@@ -776,8 +794,12 @@ export async function resolveContact(
   const text = question.trim()
 
   // ① 고객사
-  const found = await safe(deps.findCustomersInText ? () => deps.findCustomersInText!(text) : undefined, [] as CustomerRef[])
-  const customers = found.value.length > 0 ? found.value : options.openCustomer ? [options.openCustomer] : []
+  let customers: CustomerRef[]
+  if (options.resolved) customers = options.resolved.customer ? [options.resolved.customer] : []
+  else {
+    const found = await safe(deps.findCustomersInText ? () => deps.findCustomersInText!(text) : undefined, [] as CustomerRef[])
+    customers = found.value.length > 0 ? found.value : options.openCustomer ? [options.openCustomer] : []
+  }
   // 이긴 갈래 말고 다른 갈래 후보도 alternatives 로 보인다(검토 동작-3 — 고장 문의가 고객사·한국 갈래로 가도
   // 본사 영역을 함께 보이게).
   const topic = KR_TOPICS.find((item) => item.match.test(text))

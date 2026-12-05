@@ -243,8 +243,18 @@ export interface ContactCard {
 export interface ChoiceCard {
   title: string
   target: OrderTarget
-  options: Array<{ label: string; meta: string }>
+  /**
+   * 고를 것. label 은 카드 안에서 겹치지 않는다(화면이 열쇠로 쓴다).
+   * customerKey — 고객 후보 줄(purpose "customer")의 통합 고객 키. 고르면 ask 를 이 고객으로 다시 묻는다(pickedKey).
+   */
+  options: Array<{ label: string; meta: string; customerKey?: string }>
   note?: string
+  /** 무엇을 고르는가 — "branch"(갈래 되묻기, 기본) · "customer"(동명·모호 고객 후보, customer-resolver.ts). */
+  purpose?: "branch" | "customer"
+  /** 고르면 다시 물을 원래 질문 조각(purpose "customer"). */
+  ask?: string
+  /** 맞은 후보 총수 — 보인 줄(최대 3)보다 많을 수 있다(purpose "customer"). */
+  total?: number
 }
 
 // ── 상담 내역 찾기(R0) — 채널톡 상담·내부 CS 대화 목록과 그 상담으로 가는 링크 ──
@@ -326,4 +336,12 @@ export interface AdminAiPageContext {
 export interface AdminAiTurnResult {
   blocks: AiBlock[]
   order?: OrderTicket
+  /** 이 턴에서 하나로 정해진 고객(대화 상태 — 다음 질문의 "거기·그 고객"). 이름·키만, 연락처 없음. */
+  customer?: AdminAiCustomerState
+}
+
+/** 대화 상태로 들고 다니는 고객 — 통합 고객 키와 표시 이름. */
+export interface AdminAiCustomerState {
+  key: string
+  name: string
 }

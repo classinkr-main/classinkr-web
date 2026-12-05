@@ -15,7 +15,7 @@
 //  - 요지는 가림(redactInternalCsValue)을 거친 한 줄이다. 가림이 못 하는 사람 이름은 목록에 그대로 남을 수 있다 — 화면은 사내 전용.
 //  - 이 파일은 로그를 남기지 않는다. 모델 입력으로 보내지 않는다(조율기가 모델에 넘기는 것은 갈래 후보 판정뿐이다).
 // 자료는 deps 로 받는다(서버 연결은 deps.ts, 시험은 가짜). 이 파일은 I/O 를 하지 않는다.
-import type { CustomerRef } from "@/lib/internal-cs-chat/contact"
+import type { CustomerRef, ResolvedCustomer } from "@/lib/internal-cs-chat/contact"
 import { redactInternalCsValue } from "@/lib/internal-cs-chat/redact"
 
 import { buildDeepLink, getLinkById, type DeepLinkKind } from "../links"
@@ -75,6 +75,8 @@ export interface ConsultationViewer {
 
 export interface FindConsultationsOptions {
   openCustomer?: CustomerRef | null
+  /** 이미 정한 고객(갈매봇 고객 해석기). 있으면 findCustomersInText 를 부르지 않는다. 열린 화면 고객은 지금 규칙(지시어·낱말 없음)을 그대로 따른다. */
+  resolved?: ResolvedCustomer
   actor: ConsultationViewer
   now: number
 }
@@ -93,8 +95,8 @@ export interface ConsultationSearchResult {
   periodUnsupported: boolean
   basis: {
     customer: string | null
-    /** 고객을 어디서 잡았나 — 질문 글 / 열린 화면. */
-    customerFrom: "question" | "page" | null
+    /** 고객을 어디서 잡았나 — 질문 글 / 열린 화면 / 대화 상태("거기·그 고객"). */
+    customerFrom: "question" | "page" | "conversation" | null
     keywords: string[]
     /** 출처마다 읽은 건수와 상한 — 상한까지 읽었으면(capped) "최근 N건 안에서"다. */
     scanned: Array<{ source: ConsultationSource; read: number; limit: number; capped: boolean }>
@@ -272,9 +274,21 @@ function leadIdOf(customer: CustomerRef): string | null {
   return match ? match[1] : null
 }
 
-function matchesCustomer(record: ConsultationRecord, customer: CustomerRef): boolean {
+/**
+ * 상담이 그 고객의 것인가. strictLeadIds(고객 해석기가 정한 고객의 리드 id — 확정 링크 포함)가 있으면, 연결 리드가 있는 상담은
+ * 그 리드 id 로만 맞춘다(같은 이름의 다른 고객 상담이 이름 일치로 섞이지 않게). 연결 리드가 없는 상담만 이름으로 맞춘다.
+ */
+function matchesCustomer(
+  record: ConsultationRecord,
+  customer: CustomerRef,
+  strictLeadIds: readonly string[] | null = null,
+  byName = true
+): boolean {
+  if (strictLeadIds && record.leadId) return strictLeadIds.includes(record.leadId)
   const leadId = leadIdOf(customer)
   if (leadId && record.leadId === leadId) return true
+  // 같은 이름의 다른 고객이 있으면 기관명 일치로는 누구 상담인지 모른다 — 연결 리드로만 맞춘다.
+  if (!byName) return false
   const name = normalize(customer.name)
   if (name.length < 2) return false
   return [record.org, record.person, record.subject].some((field) => Boolean(field) && normalize(field as string).includes(name))
@@ -334,19 +348,22 @@ export async function findConsultations(question: string, deps: ConsultationDeps
   const periodRaw = periodOf(question, options.now)
   const period = periodRaw && periodRaw !== "unsupported" ? periodRaw : null
 
+  const resolved = options.resolved
   const [found, channel, internal] = await Promise.all([
-    settle(deps.findCustomersInText ? () => deps.findCustomersInText!(question) : undefined),
+    settle(!resolved && deps.findCustomersInText ? () => deps.findCustomersInText!(question) : undefined),
     settle(deps.channelTalk ? () => deps.channelTalk!(scanLimit) : undefined),
     settle(deps.internalCs ? () => deps.internalCs!(scanLimit) : undefined),
   ])
-  const inText = found?.ok ? found.value : []
-  const nameHint = inText.map((customer) => customer.name)
+  const inText = resolved ? (resolved.customer && resolved.from !== "page" ? [resolved.customer] : []) : found?.ok ? found.value : []
+  // 해석기가 맞춘 질문 조각(지점·오타 꼴 포함)도 찾는 낱말에서 뺀다.
+  const nameHint = [...(resolved?.terms ?? []), ...inText.map((customer) => customer.name)]
   const keywordsBeforePage = consultationKeywords(question, nameHint)
 
   let customer: CustomerRef | null = inText[0] ?? null
-  let customerFrom: ConsultationSearchResult["basis"]["customerFrom"] = customer ? "question" : null
-  if (!customer && options.openCustomer && (DEICTIC.test(question) || keywordsBeforePage.length === 0)) {
-    customer = options.openCustomer
+  let customerFrom: ConsultationSearchResult["basis"]["customerFrom"] = customer ? (resolved?.from === "conversation" ? "conversation" : "question") : null
+  const pageCustomer = resolved ? (resolved.from === "page" ? resolved.customer : null) : options.openCustomer
+  if (!customer && pageCustomer && (DEICTIC.test(question) || keywordsBeforePage.length === 0)) {
+    customer = pageCustomer
     customerFrom = "page"
   }
   const keywords = customer && customerFrom === "page" ? consultationKeywords(question, [customer.name]) : keywordsBeforePage
@@ -381,7 +398,12 @@ export async function findConsultations(question: string, deps: ConsultationDeps
   }
   const partial = capped && (!period || !coverageFrom || period.from < coverageFrom)
 
-  const scoped = records.filter((record) => inPeriod(record, period) && (!customer || matchesCustomer(record, customer)))
+  const strictLeadIds =
+    resolved?.customer && customer && customer.key === resolved.customer.key
+      ? [customer.key, ...(resolved.linkedKeys ?? [])].map((key) => key.match(/^lead:(.+)$/)?.[1]).filter((id): id is string => Boolean(id))
+      : null
+  const byName = !(strictLeadIds && resolved?.nameShared)
+  const scoped = records.filter((record) => inPeriod(record, period) && (!customer || matchesCustomer(record, customer, strictLeadIds, byName)))
   const matched = new Map<string, ConsultationRecord>()
   for (const record of scoped) if (matchesKeywords(record, keywords)) matched.set(`${record.source}:${record.id}`, record)
 
@@ -467,7 +489,10 @@ function periodName(period: Period): string {
 
 function basisLine(result: ConsultationSearchResult): string {
   const parts: string[] = []
-  if (result.basis.customer) parts.push(`고객 ${result.basis.customer}${result.basis.customerFrom === "page" ? "(열린 화면)" : ""}`)
+  if (result.basis.customer) {
+    const from = result.basis.customerFrom === "page" ? "(열린 화면)" : result.basis.customerFrom === "conversation" ? "(앞서 고른 고객)" : ""
+    parts.push(`고객 ${result.basis.customer}${from}`)
+  }
   if (result.basis.keywords.length) parts.push(`낱말 ${result.basis.keywords.map((word) => `'${word}'`).join(" ")}`)
   if (result.period) parts.push(`기간 ${result.period.label}`)
   if (!result.basis.customer && !result.basis.keywords.length && !result.period) parts.push("조건 없음(최근 상담)")

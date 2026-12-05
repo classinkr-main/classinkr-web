@@ -168,7 +168,7 @@ export const GROUP_CONSULTATIONS_DENY: AiBlock = groupDeny("상담 내역")
  */
 export const GROUP_CUSTOMER_HISTORY_DENY: AiBlock = groupDeny("고객 이력")
 
-/** 단체방 — 조회 도구·쓰기 미리보기·고객 담당 조회·상담 내역·고객 이력을 막고, 묻기 근거를 공개 문서로 좁히는 deps. */
+/** 단체방 — 조회 도구·쓰기 미리보기·고객 담당 조회·고객 해석기·상담 내역·고객 이력을 막고, 묻기 근거를 공개 문서로 좁히는 deps. */
 export function groupScopedDeps(base: OrchestratorDeps): OrchestratorDeps {
   const ops: OpsDeps = {
     ...base.ops,
@@ -195,6 +195,8 @@ export function groupScopedDeps(base: OrchestratorDeps): OrchestratorDeps {
     consultationsDenied: GROUP_CONSULTATIONS_DENY,
     customerHistory: undefined,
     customerHistoryDenied: GROUP_CUSTOMER_HISTORY_DENY,
+    // 고객 해석기(동명 후보 카드에 고객 이름·담당이 실린다)도 뗀다 — 서버 연결도 단체방에는 싣지 않는다(이중 잠금).
+    resolveCustomer: undefined,
     resolveContact: (question) => groupResolveContact(base, question),
     previewWrite: async () => ({ blocks: [groupDeny("오더")] }),
   }
@@ -266,7 +268,13 @@ export async function answerWecomMessage(message: WecomInboundMessage, deps: Bri
     const base = deps.orchestratorDeps(account.admin, message.chattype)
     const orchestrator = message.chattype === "group" ? groupScopedDeps(base) : singleScopedDeps(base)
     const { blocks, orders } = await deps.collectTurn(
-      { text: question, context: null, actor: wecomActor(account.admin, message.chattype), now: deps.now() },
+      {
+        text: question,
+        context: null,
+        actor: wecomActor(account.admin, message.chattype),
+        now: deps.now(),
+        ...(message.chattype === "group" ? {} : { viewerName: account.admin.name ?? null }),
+      },
       orchestrator
     )
     return { markdown: formatTurnMarkdown({ blocks, orders: message.chattype === "group" ? [] : orders, siteUrl: deps.siteUrl }), outcome: "answered" }

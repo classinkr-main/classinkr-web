@@ -11,7 +11,7 @@ import {
 } from "./demo-scenarios"
 import { adminAiMode } from "./preview"
 import { parseStreamChunk } from "./stream-protocol"
-import type { AdminAiPageContext, AdminAiTurnResult, AiBlock, OrderTicket } from "./types"
+import type { AdminAiCustomerState, AdminAiPageContext, AdminAiTurnResult, AiBlock, OrderTicket } from "./types"
 
 export interface AdminAiAskInput {
   text: string
@@ -20,6 +20,8 @@ export interface AdminAiAskInput {
   context: AdminAiPageContext | null
   /** 앞선 사용자 질문(최근 것이 뒤) — 실제 모드에서 짧은 되물음의 대상을 잇는 데만 쓴다. */
   history?: string[]
+  /** 대화 상태 고객 — recentKey: 앞 턴에서 정해진 고객, pickedKey: 후보 카드에서 고른 고객(실제 모드만). */
+  customer?: { recentKey?: string; pickedKey?: string }
 }
 
 export type AdminAiConfirmResult =
@@ -137,11 +139,12 @@ export function createLiveAdminAiClient(
       }
       const blocks: AiBlock[] = []
       let order: OrderTicket | undefined
+      let customer: AdminAiCustomerState | undefined
       /** 오더 블록이 가리키는 오더가 없으면 그 블록을 버린다(화면이 빈 카드를 그리지 않게). */
       const result = (tail: string | null): AdminAiTurnResult => {
         const kept = blocks.filter((block) => block.kind !== "order" || block.orderId === order?.id)
         if (tail) kept.push({ kind: "text", text: tail })
-        return { blocks: kept.length ? kept : [{ kind: "text", text: LIVE_ERROR_TEXT }], ...(order ? { order } : {}) }
+        return { blocks: kept.length ? kept : [{ kind: "text", text: LIVE_ERROR_TEXT }], ...(order ? { order } : {}), ...(customer ? { customer } : {}) }
       }
       void (async () => {
         try {
@@ -153,6 +156,7 @@ export function createLiveAdminAiClient(
             body: JSON.stringify({
               messages: [...(input.history ?? []).map((text) => ({ role: "user", text })), { role: "user", text: input.text }],
               ...(input.context ? { pageContext: input.context } : {}),
+              ...(input.customer ? { customer: input.customer } : {}),
             }),
           })
           if (!res.ok || !res.body) {
@@ -173,6 +177,7 @@ export function createLiveAdminAiClient(
               if (event.type === "step" && !stopped) handlers.onStep(event.label)
               else if (event.type === "block") blocks.push(event.block)
               else if (event.type === "order" && !order) order = event.order
+              else if (event.type === "customer") customer = event.customer
               else if (event.type === "error") {
                 failed = event.message
                 ended = true

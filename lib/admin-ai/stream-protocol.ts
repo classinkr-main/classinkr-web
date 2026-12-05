@@ -4,14 +4,16 @@
 //  - step: 진행 단계 한 줄(화면의 "질문 분류 → 근거 찾기" 같은 줄).
 //  - block: 카드 하나(AiBlock). 질문 조각마다 순서대로 낸다.
 //  - order: 오더 카드의 값(OrderTicket). 같은 턴의 { kind: "order", orderId } 블록이 이 값을 가리킨다.
+//  - customer: 이 턴에서 하나로 정해진 고객(키·이름) — 화면이 대화 상태로 들고 있다가 다음 질문에 recentKey 로 보낸다.
 //  - done / error: 끝.
 // 순수 모듈이다(server-only·브라우저 API 없음).
-import type { AiBlock, OrderTicket } from "./types"
+import type { AdminAiCustomerState, AiBlock, OrderTicket } from "./types"
 
 export type AdminAiStreamEvent =
   | { type: "step"; label: string }
   | { type: "block"; block: AiBlock }
   | { type: "order"; order: OrderTicket }
+  | { type: "customer"; customer: AdminAiCustomerState }
   | { type: "done" }
   | { type: "error"; message: string; code?: string }
 
@@ -21,7 +23,7 @@ export function encodeStreamEvent(event: AdminAiStreamEvent): string {
   return `${JSON.stringify(event)}\n`
 }
 
-const EVENT_TYPES = new Set(["step", "block", "order", "done", "error"])
+const EVENT_TYPES = new Set(["step", "block", "order", "customer", "done", "error"])
 
 function isStreamEvent(value: unknown): value is AdminAiStreamEvent {
   return (

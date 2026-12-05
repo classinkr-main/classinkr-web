@@ -16,6 +16,7 @@ import {
   type RecentThread,
 } from "./recent-threads"
 import type {
+  AdminAiCustomerState,
   AdminAiPageContext,
   AdminAiTurnResult,
   AiBlock,
@@ -390,6 +391,11 @@ export function createAdminAiStore(client: AdminAiClient = adminAiClient) {
   let ticker: ReturnType<typeof setInterval> | null = null
   let stopCurrentTurn: (() => void) | null = null
   let currentAssistantId: string | null = null
+  // 대화 상태 고객(실제 모드) — 서버가 하나로 정한 고객. 다음 질문의 "거기·그 고객"이 이 고객을 가리킨다. 새 대화에서 비운다.
+  let recentCustomer: AdminAiCustomerState | null = null
+  let undoCustomer: AdminAiCustomerState | null = null
+  // 후보 카드에서 고른 뒤 다시 물을 때 쓰는 마지막 화면 맥락.
+  let lastAskContext: AdminAiPageContext | null = null
   let hydrated = false
   let sequence = 0
   let undoTimer: ReturnType<typeof setTimeout> | null = null
@@ -482,6 +488,8 @@ export function createAdminAiStore(client: AdminAiClient = adminAiClient) {
       stopCurrentTurn?.()
       stopCurrentTurn = null
       currentAssistantId = null
+      undoCustomer = recentCustomer
+      recentCustomer = null
       dispatch({ type: "new-conversation", now: Date.now(), threadId: nextId("th") })
     },
 
@@ -496,6 +504,8 @@ export function createAdminAiStore(client: AdminAiClient = adminAiClient) {
     },
 
     restoreConversation() {
+      if (undoCustomer) recentCustomer = undoCustomer
+      undoCustomer = null
       dispatch({ type: "restore-conversation" })
     },
 
@@ -507,9 +517,11 @@ export function createAdminAiStore(client: AdminAiClient = adminAiClient) {
       }
     },
 
-    ask(input: { text: string; scenario?: DemoScenarioKey; context: AdminAiPageContext | null }) {
+    ask(input: { text: string; scenario?: DemoScenarioKey; context: AdminAiPageContext | null; pickedCustomerKey?: string }) {
       const text = input.text.trim()
       if (!text || state.busy) return
+      lastAskContext = input.context
+      undoCustomer = null
 
       const assistantId = nextId("a")
       currentAssistantId = assistantId
@@ -520,17 +532,27 @@ export function createAdminAiStore(client: AdminAiClient = adminAiClient) {
         .filter((message) => message.role === "user" && message.text)
         .map((message) => message.text as string)
         .slice(-5, -1)
+      const customer =
+        recentCustomer || input.pickedCustomerKey
+          ? { ...(recentCustomer ? { recentKey: recentCustomer.key } : {}), ...(input.pickedCustomerKey ? { pickedKey: input.pickedCustomerKey } : {}) }
+          : undefined
       stopCurrentTurn = client.ask(
-        { text, scenario: input.scenario, context: state.contextEnabled ? input.context : null, history },
+        { text, scenario: input.scenario, context: state.contextEnabled ? input.context : null, history, ...(customer ? { customer } : {}) },
         {
           onStep: (label) => dispatch({ type: "step", assistantId, label }),
           onDone: (result) => {
             stopCurrentTurn = null
             currentAssistantId = null
+            if (result.customer) recentCustomer = result.customer
             dispatch({ type: "turn-done", assistantId, result, now: Date.now() })
           },
         }
       )
+    },
+
+    /** 고객 후보 카드에서 한 곳을 골랐다 — 원래 질문을 그 고객으로 다시 묻는다(서버가 pickedKey 를 키 일치로 본다). */
+    pickCustomer(ask: string, customerKey: string) {
+      this.ask({ text: ask, context: lastAskContext, pickedCustomerKey: customerKey })
     },
 
     stop() {

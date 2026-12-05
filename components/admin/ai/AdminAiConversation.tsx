@@ -54,8 +54,18 @@ function Block({ block, state }: { block: AiBlock; state: AdminAiState }) {
       return <ReadCardView card={block.card} />
     case "deny":
       return <DenyCardView card={block.card} />
-    case "choice":
-      return <ChoiceCardView card={block.card} />
+    case "choice": {
+      const card = block.card
+      // 고객 후보(동명·모호)만 고르면 다시 묻는다 — 원래 질문을 고른 고객 키로. 갈래 되묻기 카드는 지금처럼 표시만.
+      const onPick =
+        card.purpose === "customer" && card.ask
+          ? (label: string) => {
+              const key = card.options.find((option) => option.label === label)?.customerKey
+              if (key && card.ask) adminAiStore.pickCustomer(card.ask, key)
+            }
+          : undefined
+      return <ChoiceCardView card={card} onPick={onPick} />
+    }
     case "answer":
       return <AnswerCardView card={block.card} />
     case "links":

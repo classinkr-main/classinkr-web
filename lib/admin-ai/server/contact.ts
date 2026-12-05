@@ -1,6 +1,6 @@
 // 담당자·링크 블록 — resolveContact(B2, lib/internal-cs-chat/contact.ts)와 링크 목록 찾기(links.ts)를 갈매봇 카드로 바꾼다.
 // 화면과 무관한 순수 변환이다. 자료 조회는 deps(resolve)로 받는다.
-import type { ContactCard as InternalContactCard, CustomerRef } from "@/lib/internal-cs-chat/contact"
+import type { ContactCard as InternalContactCard, CustomerRef, ResolvedCustomer } from "@/lib/internal-cs-chat/contact"
 
 import { findLinks, type LinkAudience, type LinkEntry } from "../links"
 import type { AdminAiPageContext, AiBlock, ContactCard, LinksCard } from "../types"
@@ -36,10 +36,11 @@ export function openCustomerOf(context: AdminAiPageContext | null | undefined): 
 
 export async function contactBlock(
   question: string,
-  resolve: (question: string, openCustomer: CustomerRef | null) => Promise<InternalContactCard>,
-  context?: AdminAiPageContext | null
+  resolve: (question: string, openCustomer: CustomerRef | null, resolved?: ResolvedCustomer) => Promise<InternalContactCard>,
+  context?: AdminAiPageContext | null,
+  resolved?: ResolvedCustomer
 ): Promise<AiBlock> {
-  const card = await resolve(question, openCustomerOf(context))
+  const card = resolved ? await resolve(question, openCustomerOf(context), resolved) : await resolve(question, openCustomerOf(context))
   return { kind: "contact", card: toContactCard(card) }
 }
 

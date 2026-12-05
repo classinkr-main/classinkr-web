@@ -13,7 +13,7 @@
 //  - 글은 상담 내역 요지와 같은 가림(redactSummary)을 거친 한 줄이다. 본문(body)·녹음·참석자는 읽지 않는다.
 //  - 위컴 단체방은 이 갈래를 통째로 막는다(lib/wecom/aibot-bridge.ts groupScopedDeps). 이 파일은 로그를 남기지 않는다.
 // 자료는 deps 로 받는다(서버 연결은 customer-history-deps.ts, 시험은 가짜). 이 파일은 I/O 를 하지 않는다.
-import type { CustomerRef } from "@/lib/internal-cs-chat/contact"
+import type { CustomerRef, ResolvedCustomer } from "@/lib/internal-cs-chat/contact"
 
 import { internalHrefOf } from "../links"
 import type { AiBlock, ReadCard } from "../types"
@@ -113,6 +113,8 @@ export interface CustomerHistoryViewer {
 
 export interface FindCustomerHistoryOptions {
   openCustomer?: CustomerRef | null
+  /** 이미 정한 고객(갈매봇 고객 해석기). 있으면 findCustomersInText·openCustomer 를 쓰지 않는다. */
+  resolved?: ResolvedCustomer
   actor: CustomerHistoryViewer
   now: number
 }
@@ -136,7 +138,7 @@ export interface CustomerHistoryResult {
   status: CustomerHistoryStatus
   customer: { name: string; key: string } | null
   /** 고객을 어디서 잡았나 — 질문 글 / 열린 화면. */
-  customerFrom: "question" | "page" | null
+  customerFrom: "question" | "page" | "conversation" | null
   /** 질문에 함께 걸린 다른 고객 이름 — 첫 고객만 읽었다. */
   alternatives: string[]
   tags: CustomerHistoryTag[]
@@ -277,11 +279,12 @@ export async function findCustomerHistory(
   const period = periodRaw && periodRaw !== "unsupported" ? periodRaw : null
   const base = emptyResult({ tags, allTags: all, period, periodUnsupported: periodRaw === "unsupported" })
 
-  const found = deps.findCustomersInText ? await settle(() => deps.findCustomersInText!(question)) : null
+  const resolved = options.resolved
+  const found = !resolved && deps.findCustomersInText ? await settle(() => deps.findCustomersInText!(question)) : null
   const inText = found?.ok ? found.value : []
-  let customer: CustomerRef | null = inText[0] ?? null
-  let customerFrom: CustomerHistoryResult["customerFrom"] = customer ? "question" : null
-  if (!customer && options.openCustomer) {
+  let customer: CustomerRef | null = resolved ? resolved.customer : (inText[0] ?? null)
+  let customerFrom: CustomerHistoryResult["customerFrom"] = resolved ? (customer ? resolved.from : null) : customer ? "question" : null
+  if (!resolved && !customer && options.openCustomer) {
     customer = options.openCustomer
     customerFrom = "page"
   }
@@ -396,6 +399,7 @@ export function customerHistoryBlocks(result: CustomerHistoryResult): AiBlock[] 
 
   const notes: string[] = []
   if (result.customerFrom === "page") notes.push("열린 화면의 고객 기준입니다.")
+  if (result.customerFrom === "conversation") notes.push("앞서 고른 고객 기준입니다.")
   if (result.restricted && result.total > 0) notes.push("기록 내용은 CS 담당 역할만 볼 수 있습니다 — 내용은 CS 담당에게 요청해 주세요.")
   if (result.more > 0) notes.push(`최신 ${result.items.length}건만 보였습니다. 나머지 ${result.more}건은 고객 화면 활동 기록에서 보세요.`)
   if (result.alternatives.length) notes.push(`질문에 걸린 다른 고객(${result.alternatives.join(", ")})은 따로 물어봐 주세요.`)

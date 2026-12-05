@@ -1,4 +1,4 @@
-// 갈매봇 대화 API 본문 검사 — { messages: [{ role, text }], pageContext?: { path, label, entity? } }.
+// 갈매봇 대화 API 본문 검사 — { messages: [{ role, text }], pageContext?: { path, label, entity? }, customer?: { recentKey?, pickedKey? } }.
 // 순수 함수다. 화면 맥락은 어드민 경로만 받는다(그 밖은 버린다).
 import type { AdminAiEntity, AdminAiPageContext } from "../types"
 
@@ -11,6 +11,18 @@ export interface ChatRequestBody {
   text: string
   history: string[]
   context: AdminAiPageContext | null
+  /** 대화 상태 고객 키(앞 턴에서 정해진 고객·이번에 후보에서 고른 고객). 꼴이 틀린 키는 버린다(색인에 없는 키도 해석기가 버린다). */
+  customer?: { recentKey?: string; pickedKey?: string }
+}
+
+/** 통합 고객 키 꼴 — lead:… · neo:… · customer:…(영숫자와 :_%.- 만). */
+const CUSTOMER_KEY = /^(?:lead|neo|customer):[A-Za-z0-9:_%.-]{1,120}$/
+
+function parseCustomerState(raw: unknown): ChatRequestBody["customer"] {
+  if (!isRecord(raw)) return undefined
+  const recentKey = typeof raw.recentKey === "string" && CUSTOMER_KEY.test(raw.recentKey) ? raw.recentKey : undefined
+  const pickedKey = typeof raw.pickedKey === "string" && CUSTOMER_KEY.test(raw.pickedKey) ? raw.pickedKey : undefined
+  return recentKey || pickedKey ? { ...(recentKey ? { recentKey } : {}), ...(pickedKey ? { pickedKey } : {}) } : undefined
 }
 
 const ENTITY_TYPES = new Set<AdminAiEntity["type"]>(["lead", "customer", "deal", "quote", "hardware_item", "hardware_movement"])
@@ -72,5 +84,6 @@ export function parseChatBody(raw: unknown): { ok: true; value: ChatRequestBody 
     .map((m) => m.text.trim().slice(0, MAX_TEXT))
     .filter(Boolean)
     .slice(-4)
-  return { ok: true, value: { text, history, context: parseContext(raw.pageContext) } }
+  const customer = parseCustomerState(raw.customer)
+  return { ok: true, value: { text, history, context: parseContext(raw.pageContext), ...(customer ? { customer } : {}) } }
 }

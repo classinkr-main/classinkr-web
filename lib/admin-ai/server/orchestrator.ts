@@ -4,14 +4,17 @@
 // ② 되묻기 후보가 가까우면 모델 어댑터(있으면)가 두 후보 중 하나만 고른다. 없거나 실패하면 되묻기 카드.
 // ③ 갈래별 처리: 묻기(knowledge.ts) · 담당자/링크(contact.ts) · 조회(tools.ts) · 쓰기(writes — preview 까지) · 모름.
 // 블록은 조각 순서대로 낸다. 오더는 한 턴에 하나만(위젯 상태가 턴마다 오더 하나를 받는다).
+// 고객이 필요한 갈래(담당자·상담 내역·고객 이력)는 고객 해석기(customer-resolver.ts, deps.resolveCustomer)로 고객을 한 번 정해 넘긴다.
+// 동명·모호면 첫 고객을 고르지 않고 후보 고르기 블록을 낸다. 하나로 정한 고객은 customer 이벤트로 내보내 대화 상태가 된다.
 // 이 함수는 도구 execute 를 부르지 않는다 — 실행은 사람이 확인한 POST /api/admin/ai/orders/confirm 에서만.
-import type { ContactCard as InternalContactCard, CustomerRef } from "@/lib/internal-cs-chat/contact"
+import type { ContactCard as InternalContactCard, CustomerRef, ResolvedCustomer } from "@/lib/internal-cs-chat/contact"
 import type { OpsActor } from "@/lib/ops-tools/actor"
 
 import type { AdminAiStreamEvent } from "../stream-protocol"
-import type { AdminAiPageContext, AiBlock, OrderTicket } from "../types"
+import type { AdminAiCustomerState, AdminAiPageContext, AiBlock, OrderTicket } from "../types"
 import { CONSULTATION_INBOX_LINK_ID, consultationsBlock, type ConsultationSearchResult } from "./consultations"
 import { contactBlock, linksBlock, openCustomerOf } from "./contact"
+import { customerChoiceBlock, customerRefOf, type CustomerResolution } from "./customer-resolver"
 import { CUSTOMER_HISTORY_LINK_ID, customerHistoryBlocks, type CustomerHistoryResult } from "./customer-history"
 import { answerKnowledge, type KnowledgeDeps } from "./knowledge"
 import { askModelRoute, type AdminAiModelAdapter } from "./llm/adapter"
@@ -25,14 +28,20 @@ export interface WriteTurnResult {
 
 export interface OrchestratorDeps {
   knowledge: Omit<KnowledgeDeps, "contact">
-  resolveContact: (question: string, openCustomer: CustomerRef | null) => Promise<InternalContactCard>
+  /** resolved 는 고객 해석기가 정한 고객(있을 때만 넘긴다). */
+  resolveContact: (question: string, openCustomer: CustomerRef | null, resolved?: ResolvedCustomer) => Promise<InternalContactCard>
+  /**
+   * 고객 해석기(customer-resolver.ts resolveCustomer + 서버 이름 색인). 있으면 담당자·상담 내역·고객 이력 갈래의 고객을 이것 하나로 정한다.
+   * 없으면(위컴 단체방·옛 연결·시험) 갈래가 지금처럼 findCustomersInText 로 찾는다. 던지면 없는 것처럼 지나간다.
+   */
+  resolveCustomer?: (question: string, request: CustomerResolveRequest) => Promise<CustomerResolution>
   ops: OpsDeps
   model: AdminAiModelAdapter | null
   /**
    * 상담 내역 찾기(consultations.ts findConsultations 를 행위자 권한과 함께 묶은 것). 없으면 상담 화면 안내만 낸다.
    * 질문·상담 글을 로그나 모델 입력으로 보내지 않는다.
    */
-  consultations?: (question: string, openCustomer: CustomerRef | null, now: number) => Promise<ConsultationSearchResult>
+  consultations?: (question: string, openCustomer: CustomerRef | null, now: number, resolved?: ResolvedCustomer) => Promise<ConsultationSearchResult>
   /**
    * 상담 내역 갈래를 통째로 막을 때 대신 낼 카드(위컴 단체방 — 답이 방 전체에 보인다). 있으면 consultations 를 부르지 않는다.
    * 묻기 답의 "관련 상담 n건" 줄은 knowledge.consultationCount 를 빼서 따로 막는다.
@@ -42,7 +51,7 @@ export interface OrchestratorDeps {
    * 고객 이력(customer-history.ts findCustomerHistory 를 행위자 권한과 함께 묶은 것) — 고객 하나의 결제·견적·AS·API·CS 케이스 기록과
    * 담당 영업. 없으면 고객 화면 안내만 낸다. 질문·기록 글을 로그나 모델 입력으로 보내지 않는다.
    */
-  customerHistory?: (question: string, openCustomer: CustomerRef | null, now: number) => Promise<CustomerHistoryResult>
+  customerHistory?: (question: string, openCustomer: CustomerRef | null, now: number, resolved?: ResolvedCustomer) => Promise<CustomerHistoryResult>
   /** 고객 이력 갈래를 통째로 막을 때 대신 낼 카드(위컴 단체방). 있으면 customerHistory 를 부르지 않는다. */
   customerHistoryDenied?: AiBlock
   /** 쓰기(견적 초안·HW 배송 예정) 미리보기 — 없으면 쓰기는 모두 "아직 준비 중" 카드. */
@@ -53,6 +62,17 @@ export interface OrchestratorDeps {
 
 export const SEGMENT_TIMEOUT_MS = 15_000
 
+/** 고객 해석기에 넘기는 턴 문맥(색인은 서버 연결이 붙인다). */
+export interface CustomerResolveRequest {
+  openCustomer: CustomerRef | null
+  /** 대화 상태 고객 키 — 같은 턴의 앞 조각에서 정한 고객, 없으면 화면이 보낸 recentKey. */
+  conversationKey: string | null
+  /** 후보 카드에서 고른 고객 키(이번 턴). */
+  pickedKey: string | null
+  viewerName: string | null
+  now: number
+}
+
 export interface TurnInput {
   text: string
   /** 앞선 사용자 메시지(최근 것이 뒤). 짧은 되물음("그럼 담당은?")의 대상을 잇는 데만 쓴다. */
@@ -60,6 +80,16 @@ export interface TurnInput {
   context: AdminAiPageContext | null
   actor: OpsActor
   now: number
+  /** 대화 상태 고객 — recentKey: 앞 턴에서 정해진 고객, pickedKey: 후보 카드에서 이번에 고른 고객. 키는 색인에 있을 때만 쓴다. */
+  customer?: { recentKey?: string | null; pickedKey?: string | null }
+  /** 묻는 사람 표시 이름 — 그 사람이 담당인 고객을 후보 정렬에서 앞에(+5). 로그에 남기지 않는다. */
+  viewerName?: string | null
+}
+
+/** 한 턴 안에서 들고 다니는 상태. customer 는 하나로 정해진 마지막 고객(다음 조각의 "거기", 턴 끝 customer 이벤트). */
+interface TurnState {
+  orderTaken: boolean
+  customer: AdminAiCustomerState | null
 }
 
 export type Emit = (event: AdminAiStreamEvent) => void
@@ -86,26 +116,78 @@ export function withFollowUpContext(text: string, history: readonly string[] | u
   return text
 }
 
-async function askBranchBlocks(branch: AskBranch, decision: RouteDecision, input: TurnInput, deps: OrchestratorDeps): Promise<AiBlock[]> {
+type SegmentCustomer =
+  | { kind: "skip" }
+  | { kind: "resolved"; resolved: ResolvedCustomer }
+  | { kind: "choice"; resolution: CustomerResolution }
+
+const NO_CUSTOMER: ResolvedCustomer = { customer: null, from: null, terms: [] }
+
+/**
+ * 조각 하나의 고객 — 해석기가 없거나 실패하면 skip(갈래가 지금처럼 찾는다). one 이면 그 고객, none 이면 고객 없음,
+ * many 면 후보 고르기. 하나로 정한 고객(열린 화면 고객 제외)은 턴 상태에 넣어 다음 조각의 "거기"가 되게 한다.
+ */
+async function segmentCustomer(text: string, input: TurnInput, deps: OrchestratorDeps, state: TurnState): Promise<SegmentCustomer> {
+  if (!deps.resolveCustomer) return { kind: "skip" }
+  let resolution: CustomerResolution
+  try {
+    resolution = await deps.resolveCustomer(text, {
+      openCustomer: openCustomerOf(input.context),
+      conversationKey: state.customer?.key ?? input.customer?.recentKey ?? null,
+      pickedKey: input.customer?.pickedKey ?? null,
+      viewerName: input.viewerName ?? null,
+      now: input.now,
+    })
+  } catch {
+    return { kind: "skip" }
+  }
+  if (resolution.status === "many") return { kind: "choice", resolution }
+  const top = resolution.status === "one" ? resolution.candidates[0] : undefined
+  if (!top) return { kind: "resolved", resolved: NO_CUSTOMER }
+  if (resolution.from !== "page") state.customer = { key: top.key, name: top.name }
+  return {
+    kind: "resolved",
+    resolved: {
+      customer: customerRefOf(top),
+      from: resolution.from,
+      terms: resolution.terms,
+      linkedKeys: top.linkedKeys,
+      ...(top.sameNameOthers > 0 ? { nameShared: true } : {}),
+    },
+  }
+}
+
+async function askBranchBlocks(branch: AskBranch, decision: RouteDecision, input: TurnInput, deps: OrchestratorDeps, state: TurnState): Promise<AiBlock[]> {
   const text = decision.text
-  const resolveContact = (question: string) => contactBlock(question, deps.resolveContact, input.context)
+  const resolveContact = (question: string, resolved?: ResolvedCustomer) => contactBlock(question, deps.resolveContact, input.context, resolved)
   switch (branch) {
     case "knowledge":
       return answerKnowledge(text, {
         ...deps.knowledge,
         contact: async (question) => {
-          const block = await resolveContact(question)
+          // 근거 없는 묻기 답의 담당자 대체 길 — 후보 카드는 내지 않는다(하나로 정해진 고객만 쓴다).
+          const found = await segmentCustomer(question, input, deps, state)
+          const block = await resolveContact(question, found.kind === "resolved" ? found.resolved : found.kind === "choice" ? NO_CUSTOMER : undefined)
           if (block.kind !== "contact") throw new Error("contact_block_expected")
           return block.card
         },
       })
-    case "contact":
-      return [await resolveContact(text)]
+    case "contact": {
+      const found = await segmentCustomer(text, input, deps, state)
+      if (found.kind === "choice") {
+        if (!found.resolution.weak) return [customerChoiceBlock(found.resolution, text)]
+        // 이름이 정확히 맞은 고객이 없으면(포함·오타) 고객 없이 먼저 찾고, 담당표 어디에도 없을 때만 후보를 보인다.
+        const block = await resolveContact(text, NO_CUSTOMER)
+        const unknown = block.kind === "contact" && block.card.target.label === "담당표에 없음"
+        return [unknown ? customerChoiceBlock(found.resolution, text) : block]
+      }
+      return [await resolveContact(text, found.kind === "resolved" ? found.resolved : undefined)]
+    }
     case "link": {
       const block = linksBlock(text)
       if (block) return [block]
       // 링크 목록에 맞는 화면이 없으면 근거 문서로 "어디서 하는지"를 답한다(없으면 담당자 + 코파일럿).
-      return askBranchBlocks("knowledge", { ...decision, branch: "knowledge" }, input, deps)
+      return askBranchBlocks("knowledge", { ...decision, branch: "knowledge" }, input, deps, state)
     }
     case "read":
       if (!decision.read) return [{ kind: "text", text: "무엇을 조회할지 알아듣지 못했습니다." }]
@@ -118,7 +200,12 @@ async function askBranchBlocks(branch: AskBranch, decision: RouteDecision, input
           { kind: "links", card: { title: "상담 화면", target: { label: "상담 Inbox", meta: "채널톡 상담" }, items: [{ linkId: CONSULTATION_INBOX_LINK_ID }] } },
         ]
       }
-      return [consultationsBlock(await deps.consultations(text, openCustomerOf(input.context), input.now))]
+      const found = await segmentCustomer(text, input, deps, state)
+      if (found.kind === "choice" && !found.resolution.weak) return [customerChoiceBlock(found.resolution, text)]
+      // 비슷한 이름뿐이면(weak) 고객을 정하지 않고 낱말로만 찾는다.
+      const resolved = found.kind === "resolved" ? found.resolved : found.kind === "choice" ? NO_CUSTOMER : undefined
+      const openCustomer = openCustomerOf(input.context)
+      return [consultationsBlock(resolved ? await deps.consultations(text, openCustomer, input.now, resolved) : await deps.consultations(text, openCustomer, input.now))]
     }
     case "customer_history": {
       if (deps.customerHistoryDenied) return [deps.customerHistoryDenied]
@@ -128,7 +215,14 @@ async function askBranchBlocks(branch: AskBranch, decision: RouteDecision, input
           { kind: "links", card: { title: "고객 화면", target: { label: "통합 고객", meta: "CRM" }, items: [{ linkId: CUSTOMER_HISTORY_LINK_ID }] } },
         ]
       }
-      return customerHistoryBlocks(await deps.customerHistory(text, openCustomerOf(input.context), input.now))
+      const found = await segmentCustomer(text, input, deps, state)
+      if (found.kind === "choice") return [customerChoiceBlock(found.resolution, text)]
+      const openCustomer = openCustomerOf(input.context)
+      return customerHistoryBlocks(
+        found.kind === "resolved"
+          ? await deps.customerHistory(text, openCustomer, input.now, found.resolved)
+          : await deps.customerHistory(text, openCustomer, input.now)
+      )
     }
   }
 }
@@ -154,7 +248,7 @@ const CLARIFY_HINT: Record<AskBranch, string> = {
   customer_history: "예: \"가나학원 결제 문제 있었나?\"",
 }
 
-async function segmentBlocks(decision: RouteDecision, input: TurnInput, deps: OrchestratorDeps, state: { orderTaken: boolean }): Promise<WriteTurnResult> {
+async function segmentBlocks(decision: RouteDecision, input: TurnInput, deps: OrchestratorDeps, state: TurnState): Promise<WriteTurnResult> {
   if (decision.branch === "unknown") return { blocks: [{ kind: "text", text: UNKNOWN_TEXT }] }
 
   if (decision.branch === "write") {
@@ -173,7 +267,7 @@ async function segmentBlocks(decision: RouteDecision, input: TurnInput, deps: Or
     if (!picked) return { blocks: [clarifyBlock(decision, decision.clarify)] }
     branch = picked as AskBranch
   }
-  return { blocks: await askBranchBlocks(branch, { ...decision, branch }, input, deps) }
+  return { blocks: await askBranchBlocks(branch, { ...decision, branch }, input, deps, state) }
 }
 
 class SegmentTimeout extends Error {}
@@ -225,7 +319,7 @@ export async function runTurn(input: TurnInput, deps: OrchestratorDeps, emit: Em
   const text = withFollowUpContext(input.text.trim(), input.history)
   emit({ type: "step", label: "질문 나누기" })
   const { decisions, dropped } = routeMessageDetailed(text)
-  const state = { orderTaken: false }
+  const state: TurnState = { orderTaken: false, customer: null }
   const timeoutMs = deps.segmentTimeoutMs ?? SEGMENT_TIMEOUT_MS
   const seen = new Set<string>()
   for (const [index, routed] of decisions.entries()) {
@@ -256,6 +350,8 @@ export async function runTurn(input: TurnInput, deps: OrchestratorDeps, emit: Em
     }
     for (const block of blocks) emit({ type: "block", block })
   }
+  // 하나로 정한 고객을 대화 상태로 — 화면이 다음 질문에 recentKey 로 돌려보낸다(이름·키만).
+  if (state.customer) emit({ type: "customer", customer: state.customer })
   if (dropped.length) {
     emit({
       type: "block",

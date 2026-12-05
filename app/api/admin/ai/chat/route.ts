@@ -65,7 +65,15 @@ export async function POST(req: NextRequest) {
       }
       try {
         await runTurn(
-          { text: parsed.value.text, history: parsed.value.history, context: parsed.value.context, actor, now: Date.now() },
+          {
+            text: parsed.value.text,
+            history: parsed.value.history,
+            context: parsed.value.context,
+            actor,
+            now: Date.now(),
+            ...(parsed.value.customer ? { customer: parsed.value.customer } : {}),
+            viewerName: admin.name ?? null,
+          },
           deps,
           emit
         )
