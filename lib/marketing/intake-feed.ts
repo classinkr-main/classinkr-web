@@ -78,6 +78,8 @@ export interface CompassIntakeLead {
   platform?: string | null
   /** Compass 퍼널 단계(new·contact·consult·demo·quote·bd·won·lost) — 어드민 리드가 없는 항목의 응대 상태 근거. */
   stage?: string | null
+  /** Compass 담당자 — 어드민 리드에 담당이 비어 있을 때만 채운다. */
+  owner?: string | null
   /** 생성 시각 — Compass 는 신규 insert 때 last_inflow_at 을 비워 둔다. 신규 유입의 시각은 이것뿐이다. */
   created_at: string | null
   /** 최신 재유입 시각(재유입이 없으면 null). */
@@ -208,6 +210,8 @@ export interface IntakeFeedItem {
   formLabel?: string | null
   /** 응대 상태 — 어드민 리드가 있으면 리드 보드 기준, 없으면 Compass 단계. 읽을 수 없으면 null. 옛 캐시 응답에는 없다. */
   response?: IntakeResponseState | null
+  /** 담당자 — 어드민 리드 assigned_to, 비어 있으면 Compass 담당. 둘 다 없으면 null(담당 없음). 옛 캐시 응답에는 없다. */
+  owner?: string | null
   /**
    * 재유입인가 — 이 창에서 "이미 있던 리드가 다시 들어왔다"(생성은 창 밖, 최신 재유입이 창 안).
    *  - Compass: 최신 재유입(last_inflow_at)이 창 안.
@@ -269,6 +273,7 @@ interface Bucket {
   formLabel: string | null
   /** 먼저 기여한 원천의 응대 상태 — 어드민 루프가 먼저 돌므로 접힌 항목은 리드 보드 기준이 이긴다. */
   response: IntakeResponseState | null
+  owner: string | null
 }
 
 function timeOf(value: string | null | undefined): number | null {
@@ -283,7 +288,7 @@ function clean(value: string | null | undefined): string | null {
 }
 
 /** 이미 잡힌 값을 덮어쓰지 않고, 비어 있을 때만 채운다(먼저 들어온 원천의 값이 이긴다). */
-function fill(bucket: Bucket, field: "name" | "org" | "region" | "adName", value: string | null) {
+function fill(bucket: Bucket, field: "name" | "org" | "region" | "adName" | "owner", value: string | null) {
   if (bucket[field] == null && value != null) bucket[field] = value
 }
 
@@ -313,6 +318,7 @@ function foldInto(map: Map<string, Bucket>, foldKey: string, atMs: number, at: s
     reinflow: false,
     formLabel: null,
     response: null,
+    owner: null,
   }
   map.set(foldKey, created)
   return created
@@ -389,6 +395,7 @@ export function buildIntakeFeed({
       if (bucket.response == null) bucket.response = adminResponseState(lead)
       fill(bucket, "name", clean(lead.name))
       fill(bucket, "org", clean(lead.org))
+      fill(bucket, "owner", clean(lead.assigned_to))
       fill(bucket, "adName", clean(getMetaAdInfo(lead)?.ad ?? lead.source_detail))
     }
   }
@@ -418,6 +425,7 @@ export function buildIntakeFeed({
       fill(bucket, "name", clean(lead.name))
       fill(bucket, "org", clean(lead.academy))
       fill(bucket, "region", clean(lead.region))
+      fill(bucket, "owner", clean(lead.owner))
       const adName = lead.meta_ad_id ? adNameById?.get(lead.meta_ad_id) : undefined
       fill(bucket, "adName", clean(adName) ?? clean(lead.channel) ?? clean(lead.platform))
     }
@@ -443,6 +451,7 @@ export function buildIntakeFeed({
       sourceKind: bucket.sourceKind ?? "other",
       formLabel: bucket.formLabel,
       response: bucket.response,
+      owner: bucket.owner,
       reinflow: bucket.reinflow,
     })
   const items = sorted.slice(0, maxItems).map(toItem)

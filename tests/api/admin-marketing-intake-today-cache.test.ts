@@ -109,12 +109,12 @@ describe("GET /api/admin/marketing/intake-today — unstable_cache 배선", () =
     expect(typeof truncated.todayReinflowCount).toBe("number")
   })
 
-  it("응답 모양이 바뀔 때마다 캐시 키를 올린다 — v5: 직접 문의 칸(directItems)·응대 상태가 없는 옛 응답을 재사용하지 않는다", async () => {
+  it("응답 모양이 바뀔 때마다 캐시 키를 올린다 — v6: 담당(owner)이 없고 광고 칸이 8건으로 잘린 옛 응답을 재사용하지 않는다", async () => {
     vi.resetModules()
     await import("@/app/api/admin/marketing/intake-today/route")
 
     const call = unstableCacheCalls.find((c) => c.options?.revalidate === 20)
-    expect(call?.keyParts).toEqual(["marketing-intake-today-v5"])
+    expect(call?.keyParts).toEqual(["marketing-intake-today-v6"])
   })
 
   it("재문의 병합 리드(예전 생성·오늘 last_inflow_at)를 오늘 재유입으로 싣는다", async () => {
