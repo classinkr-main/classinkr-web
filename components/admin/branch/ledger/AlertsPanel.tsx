@@ -74,7 +74,7 @@ export interface AlertsPanelProps {
 }
 
 const LINK =
-  "whitespace-nowrap text-[12px] font-semibold text-[#084734] underline underline-offset-2 transition hover:text-[#065c41] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734]"
+  "whitespace-nowrap text-[13px] font-semibold text-[#084734] underline underline-offset-2 transition hover:text-[#065c41] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734]"
 const CHIP =
   "inline-flex h-[30px] items-center gap-1.5 rounded-full px-2.5 text-[12.5px] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734]"
 const CHIP_ON = "bg-[#111110] font-bold text-white"
@@ -191,11 +191,11 @@ function CheckMenu({
           title={status ? ALERT_CHECK_STATUS_LABEL[status] : "확인"}
           disabled={busy}
           onClick={() => setOpen((value) => !value)}
-          className={`mt-0.5 inline-flex h-[18px] w-[18px] items-center justify-center rounded-[4px] border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734] disabled:opacity-60 ${
+          className={`mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-[5px] border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734] disabled:opacity-60 ${
             status ? CHECK_BOX_TONE[status] : "border-[#BDB9B2] bg-white hover:border-[#084734]"
           }`}
         >
-          {status ? <CheckStatusIcon status={status} className="h-3 w-3" /> : null}
+          {status ? <CheckStatusIcon status={status} className="h-3.5 w-3.5" /> : null}
         </button>
       ) : (
         <button
@@ -212,7 +212,7 @@ function CheckMenu({
       {open ? (
         <div
           role="menu"
-          className={`absolute z-20 mt-1 w-[168px] rounded-lg border border-[#E8E8E4] bg-white p-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)] ${trigger === "box" ? "left-0" : "right-0"}`}
+          className={`absolute z-20 mt-1 w-[184px] rounded-lg border border-[#E8E8E4] bg-white p-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)] ${trigger === "box" ? "left-0" : "right-0"}`}
         >
           {ALERT_CHECK_STATUSES.map((option) => (
             <button
@@ -221,7 +221,7 @@ function CheckMenu({
               role="menuitemradio"
               aria-checked={status === option}
               onClick={() => pick(option)}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] text-[#31302E] hover:bg-[#F6F5F4] focus-visible:bg-[#F6F5F4] focus-visible:outline-none"
+              className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[13.5px] text-[#31302E] hover:bg-[#F6F5F4] focus-visible:bg-[#F6F5F4] focus-visible:outline-none"
             >
               <span className={`inline-flex h-4 w-4 items-center justify-center rounded-[4px] border ${CHECK_BOX_TONE[option]}`}>
                 <CheckStatusIcon status={option} className="h-2.5 w-2.5" />
@@ -269,14 +269,14 @@ function AlertRow({
   const dim = muted || checked
   return (
     <li className={`border-t border-[#F0F0EC] first:border-t-0 ${dim ? "bg-[#FAFAF8]" : "bg-white"}`}>
-      <div className="flex items-start gap-3 px-3.5 py-2.5">
+      <div className="flex items-start gap-3 px-4 py-3">
         {check ? <CheckMenu status={check.state?.status ?? null} busy={check.busy} label={title} onSet={check.onSet} /> : <InitialCircle manager={manager} />}
         <div className="min-w-0 flex-1">
-          <p className={`text-[13.5px] leading-snug ${checked ? "text-[#615D59]" : "text-[#111110]"}`}>
+          <p className={`text-[15.5px] leading-snug ${checked ? "text-[#615D59]" : "text-[#111110]"}`}>
             <b className={checked ? "font-semibold" : undefined}>{title}</b>{" "}
             <span className={`whitespace-nowrap font-semibold tabular-nums ${checked ? "text-[#615D59]" : compareTone}`}>[{compare}]</span>
           </p>
-          <p className="mt-0.5 text-[12px] text-[#615D59]">
+          <p className="mt-1 text-[13px] text-[#615D59]">
             담당 <b className="text-[#31302E]">{alertManagerName(manager)}</b>
             {check?.state ? (
               <>
@@ -285,8 +285,8 @@ function AlertRow({
               </>
             ) : null}
           </p>
-          <details className="mt-1 text-[12px] text-[#615D59]">
-            <summary className="w-fit cursor-pointer select-none text-[11.5px] font-semibold text-[#615D59] hover:text-[#31302E]">자세히</summary>
+          <details className="mt-1 text-[13px] text-[#615D59]">
+            <summary className="w-fit cursor-pointer select-none text-[12.5px] font-semibold text-[#615D59] hover:text-[#31302E]">자세히</summary>
             <div className="mt-1 flex flex-col gap-1">{children}</div>
           </details>
         </div>
@@ -704,7 +704,7 @@ export function AlertsPanel({
             >
               <header className="flex items-center gap-2.5 border-b border-[#F0F0EC] px-3.5 py-3">
                 <InitialCircle manager={column.raw} />
-                <h3 className="text-[15px] font-bold text-[#111110]">{column.manager}</h3>
+                <h3 className="text-[16px] font-bold text-[#111110]">{column.manager}</h3>
                 <span className="ml-auto text-[12px] tabular-nums text-[#615D59]">
                   <b className={column.checkedCount === column.entries.length ? "text-[#084734]" : "text-[#111110]"}>{column.checkedCount}</b>/{column.entries.length} 확인
                 </span>
