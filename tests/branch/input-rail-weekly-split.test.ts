@@ -246,7 +246,9 @@ describe("InputRailSection — 주차 분해 그리드 UI 규약(소스 스캔)"
   it("주차 5행 입력은 공용 금액 입력(숫자만·IME 안전)을 쓰고 W라벨·날짜 구간을 단다 — M9 공용 그리드", () => {
     // M9-1: 그리드 본체는 WeeklyAmountGrid로 이동 — UI 규약은 그 파일에서 검증한다.
     const grid = read(gridPath)
-    expect(grid).toContain("FORECAST_WEEK_RANGE_LABELS.map((rangeLabel, index)")
+    // 2026-12-05: 날짜 구간은 그 달의 월~일 구간(weekRangeLabels)을 받는다 — 없으면 예전 고정 라벨.
+    expect(grid).toContain("rangeLabels = FORECAST_WEEK_RANGE_LABELS")
+    expect(grid).toContain("rangeLabels.map((rangeLabel, index)")
     // 숫자 강제는 AdminMoneyInput이 전담한다(조합 종료 후 정규화). 회귀 방지: 예전처럼 매 keystroke
     // 마다 [^\d]를 지우면 한글 IME 조합이 통째로 삼켜져 입력이 빈 문자열이 된다 — 그 코드가 다시
     // 들어오지 못하게 못 박는다.

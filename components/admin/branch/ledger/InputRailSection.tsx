@@ -19,6 +19,7 @@ import {
   formatMonthLabel,
   formatMoney,
   ledgerMonthWeekCount,
+  weekRangeLabels,
   newRowClassificationMissing,
   operationSupportsWeeklySplit,
   productCategoryMeta,
@@ -509,6 +510,7 @@ export function InputRailSection({
                     }
                     lockedWeeks={lockedWeeks}
                     weekCount={formWeekCount}
+                    rangeLabels={weekRangeLabels(draftForm.month)}
                     variant="rail"
                   />
                   {/* 월 합은 읽기전용 자동합계 — 입력 필드가 아니라 표시 전용(직접 수정 불가 원칙). */}

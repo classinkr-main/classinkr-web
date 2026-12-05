@@ -60,7 +60,7 @@ describe("ForecastBoard — 보기 전용 진행 상황", () => {
   })
 
   it("이번 주(W2) 칸 강조 · 칸마다 '확정 n% · m건' · 넘어온 카드 메모 · 담당자 표시", () => {
-    expect(markup).toContain('aria-label="W2 8–14일 · 이번 주"')
+    expect(markup).toContain('aria-label="W2 7–13일 · 이번 주"')
     expect(markup).toContain("확정 71% · 2건")
     expect(markup).toContain("12월 W1에서 넘어옴 — 아직 확정 아님")
     expect(markup).toContain("예시A")

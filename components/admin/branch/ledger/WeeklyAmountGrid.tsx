@@ -35,6 +35,8 @@ interface WeeklyAmountGridProps {
   lockedWeeks?: boolean[]
   /** 그 달의 시트 주차 칸 수(ledgerMonthWeekCount — 2월 4, F-31). 넘는 주차는 입력 없이 비활성으로 보인다. 생략하면 5. */
   weekCount?: number
+  /** 주차 칸 날짜 구간 5칸 — 그 달의 월~일 구간(weekRangeLabels(month)). 없으면 예전 고정 라벨. */
+  rangeLabels?: readonly string[]
   variant: "rail" | "cockpit"
 }
 
@@ -45,6 +47,7 @@ export function WeeklyAmountGrid({
   onConfidenceChange,
   lockedWeeks,
   weekCount = 5,
+  rangeLabels = FORECAST_WEEK_RANGE_LABELS,
   variant,
 }: WeeklyAmountGridProps) {
   const isCockpit = variant === "cockpit"
@@ -68,7 +71,7 @@ export function WeeklyAmountGrid({
 
   return (
     <div className={isCockpit ? "space-y-2" : "space-y-1.5"}>
-      {FORECAST_WEEK_RANGE_LABELS.map((rangeLabel, index) => {
+      {rangeLabels.map((rangeLabel, index) => {
         // 그 달에 없는 주차(2월 W5, F-31) — 입력 없이 비활성. 앞서 넣은 값이 남아 있으면 저장 때 마지막 주차로 합친다
         // (draftWeeklySaveContract).
         if (index >= weekCount) {

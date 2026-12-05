@@ -14,7 +14,7 @@ import { ArrowRight, Loader2, Lock, Plus, Save, X } from "lucide-react"
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import {
   DRAFT_CONFIDENCE_OPTIONS,
-  FORECAST_WEEK_RANGE_LABELS,
+  weekRangeLabels,
   LOCK_WARNING_TEXT,
   NEW_ROW_CLASSIFICATION_MESSAGE,
   NewRowClassificationFields,
@@ -346,8 +346,8 @@ export function CockpitEditor({
                 className="h-8 rounded-md border border-[#ECD29C] bg-white px-2 text-[11px] font-bold text-[#7A520F] outline-none"
               >
                 {/* 시트에 없는 주차(2월 W5, F-31)는 고르지 않는다. */}
-                {FORECAST_WEEK_RANGE_LABELS.slice(0, ledgerMonthWeekCount(draftForm.month)).map((rangeLabel, index) => (
-                  <option key={rangeLabel} value={index}>W{index + 1} · {rangeLabel}</option>
+                {weekRangeLabels(draftForm.month).slice(0, ledgerMonthWeekCount(draftForm.month)).map((rangeLabel, index) => (
+                  <option key={`w${index}`} value={index}>W{index + 1} · {rangeLabel}</option>
                 ))}
               </select>
               <span className="text-[11px] font-bold text-[#7A520F]">주에</span>
@@ -392,6 +392,7 @@ export function CockpitEditor({
             }
             lockedWeeks={lockedWeeks}
             weekCount={ledgerMonthWeekCount(draftForm.month)}
+            rangeLabels={weekRangeLabels(draftForm.month)}
             variant="cockpit"
           />
         </div>

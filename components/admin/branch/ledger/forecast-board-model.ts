@@ -9,7 +9,7 @@ import type { ConfidenceKey } from "@/lib/branch/confidence-tokens"
 import { isZeroLedgerBucket } from "@/lib/branch/computations/revenue-core"
 import { weekCellConfidences } from "./ledger-sheet-logic"
 import {
-  FORECAST_WEEK_RANGE_LABELS,
+  weekRangeLabels,
   mergedWeeklyFromMetadata,
   rowProductCategory,
   rowWeeklySplit,
@@ -79,7 +79,7 @@ export function buildForecastBoardModel(rows: LedgerRevenueRow[], month: string,
     ...([0, 1, 2, 3, 4] as const).map((index) => ({
       id: `w${index + 1}` as ForecastBoardColumn["id"],
       label: `W${index + 1}`,
-      subLabel: FORECAST_WEEK_RANGE_LABELS[index],
+      subLabel: weekRangeLabels(month)[index],
       total: 0,
       cards: [] as ForecastBoardCard[],
     })),

@@ -4,6 +4,7 @@
 // 자식 섹션이 부모 파일을 역import하던 부모↔자식 순환 참조를 없애기 위해 부모에서 물리 이동했다.
 // 주의: 이 파일은 ../SalesLedgerWorkbench를 import하지 않는다 — 사이클 금지.
 
+import { weekStartDays } from "@/lib/branch/sheet-weeks"
 import dynamic from "next/dynamic"
 import type { KeyboardEvent as ReactKeyboardEvent } from "react"
 import { Loader2 } from "lucide-react"
@@ -655,6 +656,22 @@ export function safeAmount(value: string) {
 // 헤더와 입력 레일 주차 그리드가 공유한다. SSOT는 이 파일(ForecastBoard는 여기서 재수입 —
 // shared→ForecastBoard 역방향 import 금지, 사이클 방지).
 export const FORECAST_WEEK_RANGE_LABELS = ["1–7일", "8–14일", "15–21일", "22–28일", "29일~"] as const
+
+// 달마다 다른 주차 칸 날짜 구간 — 시트 v2 규칙(월~일, w1 = 1일, w2.. = 그 뒤 월요일마다, 마지막 칸이 남은 날 전부).
+// 시작일은 lib/branch/sheet-weeks.ts weekStartDays 한 곳에서 받는다. 2026-12 → ["1–6일", "7–13일", "14–20일", "21–27일", "28–31일"].
+// 그 달에 없는 주차(2월 W5)는 "없음". 달을 모르면 예전 고정 라벨(FORECAST_WEEK_RANGE_LABELS)로 돌아간다.
+export function weekRangeLabels(month: string | null | undefined): string[] {
+  if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return [...FORECAST_WEEK_RANGE_LABELS]
+  const starts = weekStartDays(month)
+  const count = ledgerMonthWeekCount(month)
+  const [year, mon] = month.split("-").map(Number)
+  const lastDay = new Date(Date.UTC(year, mon, 0)).getUTCDate()
+  return starts.map((start, index) => {
+    if (index >= count) return "없음"
+    const end = index === count - 1 ? lastDay : Math.min(lastDay, starts[index + 1] - 1)
+    return start === end ? `${start}일` : `${start}–${end}일`
+  })
+}
 
 // 주차 분해 입력을 노출·저장하는 작업 유형 — forecast-add·amount-change만. 기간 이동(period-shift)·
 // 수량 변경(quantity-change)은 기존 단일 금액 UX를 유지한다(이동 프리뷰·수량 검증 위에 주차
