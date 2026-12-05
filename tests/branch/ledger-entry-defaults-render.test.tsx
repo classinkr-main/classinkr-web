@@ -37,17 +37,17 @@ describe("매출장부 첫 화면", () => {
     expect(html).not.toContain("필터 전부 풀기")
   })
 
-  it("탭 줄은 DSH · 장부 순서이고, 간소 계정에게 보드·콕핏은 보이지 않는다", () => {
+  it("탭 줄은 DSH · 장부 · 알림 순서이고, 간소 계정에게 보드·콕핏은 보이지 않는다(알림은 자기 것만 — 2026-12-05)", () => {
     const html = renderToStaticMarkup(<SalesLedgerWorkbench defaultManager="Junhyuk" />)
     const tabs = lensTabIds(html)
-    expect(tabs).toEqual(["dsh", "ledger"])
+    expect(tabs).toEqual(["dsh", "ledger", "alerts"])
   })
 
   it("숨긴 렌즈도 주소(?lens=board)로 열면 탭 줄에 남는다", () => {
     search = "lens=board"
     const html = renderToStaticMarkup(<SalesLedgerWorkbench defaultManager="Junhyuk" />)
     const tabs = lensTabIds(html)
-    expect(tabs).toEqual(["dsh", "ledger", "board"])
+    expect(tabs).toEqual(["dsh", "ledger", "board", "alerts"])
     expect(html).toMatch(/id="sales-ledger-lens-board"[^>]*aria-selected="true"/)
   })
 
