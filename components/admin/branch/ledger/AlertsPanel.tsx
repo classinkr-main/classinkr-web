@@ -7,13 +7,18 @@
 // 알림 한 줄 = "고객사 · 달 · 문제 [CRM ¥ / 매출시트 ¥]" · 담당 이름 · 링크 하나(12/5 "더 간결하게"). 이유 · 고치는 법은 "자세히". 이 화면은 아무것도 쓰지 않는다 —
 // 고치는 곳은 시트(행 딥링크)와 콕핏("콕핏에서 처리 →", 보드와 같은 길)이다. 숫자 판정은 ledger/alerts-logic.ts.
 
-import { useState, type ReactNode } from "react"
-import { AlertTriangle, BellRing, Loader2 } from "lucide-react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { adminFetchJson } from "@/lib/admin-client"
+import { AlertTriangle, BellRing, Check, Loader2 } from "lucide-react"
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import type { CrmCheckMonthTotal } from "@/lib/branch/parsers/crm-check"
 import { CRM_CHECK_SHEET_TAB_GID, revSheetRowUrl, sheetTabUrlWithGid } from "@/lib/branch/rev-sheet-link"
 import {
   ALERT_GRID_UNKNOWN_MONTH,
+  alertCheckedAtLabel,
+  alertCheckFingerprint,
+  alertCheckKey,
+  alertCheckOf,
   alertManagerName,
   alertMonthLabel,
   buildAlertGrid,
@@ -23,6 +28,7 @@ import {
   kstClockLabel,
   managerInitial,
   weekAlertLine,
+  type AlertCheckState,
   type AlertEntry,
   type AlertManagerCount,
   type CrmDiffAlert,
@@ -112,6 +118,33 @@ function crmReason(item: CrmDiffAlert): string {
   return "같은 달 금액이 서로 다릅니다."
 }
 
+/** 줄 하나의 확인(체크) — 상태 · 저장 중 · 누르기. */
+interface RowCheck {
+  state: AlertCheckState | null
+  busy: boolean
+  onToggle: () => void
+}
+
+/** 미니멀 확인 단추 — 빈 원 → 초록 ✓. 누르면 확인 / 다시 누르면 풀기. */
+function CheckButton({ check, title }: { check: RowCheck; title: string }) {
+  const on = check.state != null
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-label={on ? `${title} 확인 취소` : `${title} 확인`}
+      title={on ? "확인 취소" : "확인"}
+      disabled={check.busy}
+      onClick={check.onToggle}
+      className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734] disabled:opacity-60 ${
+        on ? "border-[#084734] bg-[#084734] text-white" : "border-[#C9C6C0] bg-white text-transparent hover:border-[#084734] hover:text-[#084734]"
+      }`}
+    >
+      <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
+    </button>
+  )
+}
+
 /** 한 줄 알림 — "고객사 · 달 · 문제 [비교 A / 비교 B]" · 담당 이름 · 링크 하나. 이유 · 고치는 법은 "자세히"를 펼쳐야 보인다. */
 function AlertRow({
   title,
@@ -129,17 +162,24 @@ function AlertRow({
   muted?: boolean
   action: ReactNode
   children: ReactNode
+  check?: RowCheck
 }) {
+  const checked = check?.state != null
+  const dim = muted || checked
   return (
-    <li className={`border-t border-[#F0F0EC] first:border-t-0 ${muted ? "bg-[#FAFAF8]" : "bg-white"}`}>
+    <li className={`border-t border-[#F0F0EC] first:border-t-0 ${dim ? "bg-[#FAFAF8]" : "bg-white"}`}>
       <div className="flex items-start gap-3 px-3.5 py-2.5">
-        <InitialCircle manager={manager} />
+        {check ? <CheckButton check={check} title={title} /> : <InitialCircle manager={manager} />}
         <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] leading-snug text-[#111110]">
-            <b>{title}</b> <span className={`whitespace-nowrap font-semibold tabular-nums ${compareTone}`}>[{compare}]</span>
+          <p className={`text-[13.5px] leading-snug ${checked ? "text-[#615D59]" : "text-[#111110]"}`}>
+            <b className={checked ? "font-semibold" : undefined}>{title}</b>{" "}
+            <span className={`whitespace-nowrap font-semibold tabular-nums ${checked ? "text-[#615D59]" : compareTone}`}>[{compare}]</span>
           </p>
           <p className="mt-0.5 text-[12px] text-[#615D59]">
             담당 <b className="text-[#31302E]">{alertManagerName(manager)}</b>
+            {check?.state ? (
+              <span className="text-[#084734]"> · 확인 {check.state.checkedBy} {alertCheckedAtLabel(check.state.checkedAt)}</span>
+            ) : null}
           </p>
           <details className="mt-1 text-[12px] text-[#615D59]">
             <summary className="w-fit cursor-pointer select-none text-[11.5px] font-semibold text-[#615D59] hover:text-[#31302E]">자세히</summary>
@@ -152,7 +192,7 @@ function AlertRow({
   )
 }
 
-function WeekCard({ item, revSheetBaseUrl, onOpenCockpit }: { item: WeekConfirmAlert; revSheetBaseUrl: string | null; onOpenCockpit: AlertsPanelProps["onOpenCockpit"] }) {
+function WeekCard({ item, revSheetBaseUrl, onOpenCockpit, check }: { item: WeekConfirmAlert; revSheetBaseUrl: string | null; onOpenCockpit: AlertsPanelProps["onOpenCockpit"]; check?: RowCheck }) {
   const token = CONFIDENCE_TOKENS[item.confidence]
   const sheetUrl = item.sheetRow != null ? revSheetRowUrl(revSheetBaseUrl, item.sheetRow) : null
   const meta = productCategoryMeta(item.productCategory)
@@ -163,6 +203,7 @@ function WeekCard({ item, revSheetBaseUrl, onOpenCockpit }: { item: WeekConfirmA
       compare={line.compare}
       compareTone={item.overdueWeeks >= 2 ? "text-[#B43E3E]" : "text-[#7A520F]"}
       manager={item.manager}
+      check={check}
       action={
         sheetUrl ? (
           <a href={sheetUrl} target="_blank" rel="noopener noreferrer" className={LINK} title={formatMoneyExact(item.amount)}>
@@ -189,7 +230,7 @@ function WeekCard({ item, revSheetBaseUrl, onOpenCockpit }: { item: WeekConfirmA
   )
 }
 
-function CrmCard({ item, revSheetBaseUrl, crmTabUrl }: { item: CrmDiffAlert; revSheetBaseUrl: string | null; crmTabUrl: string | null }) {
+function CrmCard({ item, revSheetBaseUrl, crmTabUrl, check }: { item: CrmDiffAlert; revSheetBaseUrl: string | null; crmTabUrl: string | null; check?: RowCheck }) {
   const sheetUrl = item.sheetRow != null ? revSheetRowUrl(revSheetBaseUrl, item.sheetRow) : null
   const tabUrl = revSheetRowUrl(crmTabUrl, item.tabRow)
   const line = crmAlertLine(item)
@@ -203,6 +244,7 @@ function CrmCard({ item, revSheetBaseUrl, crmTabUrl }: { item: CrmDiffAlert; rev
       compareTone={item.handled ? "text-[#615D59]" : "text-[#B43E3E]"}
       manager={item.manager}
       muted={item.handled}
+      check={check}
       action={
         <>
           {sheetUrl ? (
@@ -261,21 +303,134 @@ function EntryRow({
   revSheetBaseUrl,
   crmTabUrl,
   onOpenCockpit,
+  check,
 }: {
   entry: AlertEntry
   revSheetBaseUrl: string | null
   crmTabUrl: string | null
   onOpenCockpit: AlertsPanelProps["onOpenCockpit"]
+  check: RowCheck
 }) {
   return entry.kind === "crm" ? (
-    <CrmCard item={entry.item} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} />
+    <CrmCard item={entry.item} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} check={check} />
   ) : (
-    <WeekCard item={entry.item} revSheetBaseUrl={revSheetBaseUrl} onOpenCockpit={onOpenCockpit} />
+    <WeekCard item={entry.item} revSheetBaseUrl={revSheetBaseUrl} onOpenCockpit={onOpenCockpit} check={check} />
   )
 }
 
 function monthHeader(month: string): string {
   return month === ALERT_GRID_UNKNOWN_MONTH ? "달 모름" : alertMonthLabel(month)
+}
+
+/** 매니저 확인(체크) 기록 — 서버 표(branch_ledger_alert_checks)에 모두가 같이 본다. 표가 아직 없으면 이 브라우저에만 저장한다. */
+const CHECKS_URL = "/api/admin/branch/alerts/checks"
+const LOCAL_CHECKS_KEY = "ledger.alerts.checks"
+
+interface ChecksResponse {
+  available: boolean
+  checks: Array<{ alertKey: string; fingerprint: string; checkedBy: string; checkedAt: string }>
+}
+
+function toCheckMap(rows: ChecksResponse["checks"]): Map<string, AlertCheckState> {
+  const map = new Map<string, AlertCheckState>()
+  for (const row of rows) {
+    if (!map.has(row.alertKey)) map.set(row.alertKey, { fingerprint: row.fingerprint, checkedBy: row.checkedBy, checkedAt: row.checkedAt })
+  }
+  return map
+}
+
+function readLocalChecks(): Map<string, AlertCheckState> {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(LOCAL_CHECKS_KEY) ?? "[]") as unknown
+    if (!Array.isArray(parsed)) return new Map()
+    return new Map(parsed.filter((entry): entry is [string, AlertCheckState] => Array.isArray(entry) && typeof entry[0] === "string" && !!entry[1]))
+  } catch {
+    return new Map()
+  }
+}
+
+function writeLocalChecks(map: ReadonlyMap<string, AlertCheckState>) {
+  try {
+    window.localStorage.setItem(LOCAL_CHECKS_KEY, JSON.stringify(Array.from(map.entries())))
+  } catch {
+    // 저장 못 해도 이번 화면에서는 보인다.
+  }
+}
+
+function useAlertChecks() {
+  const [checks, setChecks] = useState<Map<string, AlertCheckState>>(() => new Map())
+  /** null = 아직 모름 · true = 서버 · false = 이 브라우저만 */
+  const [shared, setShared] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set())
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    adminFetchJson<ChecksResponse>(CHECKS_URL, { cache: "no-store" })
+      .then((data) => {
+        if (!alive) return
+        setShared(data.available)
+        setChecks(data.available ? toCheckMap(data.checks) : readLocalChecks())
+      })
+      .catch(() => {
+        if (!alive) return
+        setShared(false)
+        setChecks(readLocalChecks())
+        setError("확인 기록을 못 읽어 이 브라우저 기록만 보입니다.")
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const toggle = useCallback(
+    async (entries: readonly AlertEntry[], on: boolean) => {
+      if (entries.length === 0) return
+      const keys = entries.map(alertCheckKey)
+      const before = checks
+      const next = new Map(checks)
+      const now = new Date().toISOString()
+      for (const entry of entries) {
+        if (on) next.set(alertCheckKey(entry), { fingerprint: alertCheckFingerprint(entry), checkedBy: "나", checkedAt: now })
+        else next.delete(alertCheckKey(entry))
+      }
+      setChecks(next)
+      setError(null)
+      if (shared === false) {
+        writeLocalChecks(next)
+        return
+      }
+      setBusy((current) => new Set([...current, ...keys]))
+      try {
+        const body = on
+          ? { check: entries.map((entry) => ({ alertKey: alertCheckKey(entry), fingerprint: alertCheckFingerprint(entry), manager: entry.item.manager })) }
+          : { uncheck: keys }
+        const data = await adminFetchJson<ChecksResponse>(CHECKS_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })
+        if (data.available) {
+          setChecks(toCheckMap(data.checks))
+        } else {
+          setShared(false)
+          writeLocalChecks(next)
+        }
+      } catch (cause) {
+        setChecks(before)
+        setError(`확인을 저장하지 못했습니다 — ${cause instanceof Error ? cause.message : "다시 눌러 주세요"}`)
+      } finally {
+        setBusy((current) => {
+          const rest = new Set(current)
+          for (const key of keys) rest.delete(key)
+          return rest
+        })
+      }
+    },
+    [checks, shared],
+  )
+
+  return { checks, shared, busy, error, toggle }
 }
 
 export function AlertsPanel({
@@ -303,7 +458,20 @@ export function AlertsPanel({
 
   const crmTabUrl = sheetTabUrlWithGid(revSheetBaseUrl, CRM_CHECK_SHEET_TAB_GID)
   const crmItems = crm.loading || crm.error ? [] : crm.items
-  const columns = buildManagerColumns(rowsLoading ? [] : weekItems, crmItems)
+  const alertChecks = useAlertChecks()
+  const checkOf = (entry: AlertEntry) => alertCheckOf(entry, alertChecks.checks)
+  const rowCheck = (entry: AlertEntry): RowCheck => {
+    const state = checkOf(entry)
+    return { state, busy: alertChecks.busy.has(alertCheckKey(entry)), onToggle: () => void alertChecks.toggle([entry], state == null) }
+  }
+  // 확인한 줄은 칸 · 목록 맨 아래로, 열린 수에서 뺀다(확인 중/끝난 CRM 메모와 같은 대접).
+  const columns = buildManagerColumns(rowsLoading ? [] : weekItems, crmItems).map((column) => {
+    const entries = [...column.entries.filter((entry) => !checkOf(entry)), ...column.entries.filter((entry) => checkOf(entry))]
+    const checkedCount = column.entries.length - entries.filter((entry) => !checkOf(entry)).length
+    const open = entries.filter((entry) => !checkOf(entry) && !(entry.kind === "crm" && entry.item.handled)).length
+    return { ...column, entries, open, checkedCount }
+  })
+  const checkedItemKeys = new Set(columns.flatMap((column) => column.entries.filter((entry) => checkOf(entry)).map((entry) => entry.key)))
   const grid = buildAlertGrid(rowsLoading ? [] : weekItems, crmItems)
   const listEntries = columns.flatMap((column) => column.entries)
   const handledCount = crm.items.filter((item) => item.handled).length
@@ -395,6 +563,11 @@ export function AlertsPanel({
       {crm.warnings.length > 0 ? (
         <p className="rounded-lg border border-[#ECD29C] bg-[#FBF1E0] px-3 py-2 text-[12px] text-[#7A520F]">{crm.warnings.join(" ")}</p>
       ) : null}
+      {alertChecks.error ? (
+        <p role="alert" className="rounded-lg border border-[#F2B8B8] bg-[#FCE9E9] px-3 py-2 text-[12px] font-semibold text-[#8F2C2C]">{alertChecks.error}</p>
+      ) : alertChecks.shared === false ? (
+        <p className="text-[11.5px] text-[#615D59]">확인 표시는 지금 이 브라우저에만 저장됩니다(서버 저장 준비 전).</p>
+      ) : null}
       {stillLoading ? <LoadingLine label={rowsLoading ? "시트 행을 불러오는 중…" : "CRM 점검 탭을 읽는 중…"} /> : null}
 
       {!stillLoading && listEntries.length === 0 ? (
@@ -411,13 +584,22 @@ export function AlertsPanel({
               <header className="flex items-center gap-2.5 border-b border-[#F0F0EC] px-3.5 py-3">
                 <InitialCircle manager={column.raw} />
                 <h3 className="text-[15px] font-bold text-[#111110]">{column.manager}</h3>
-                <span className={`ml-auto text-[13px] font-bold tabular-nums ${column.open > 0 ? "text-[#B43E3E]" : "text-[#615D59]"}`}>
-                  {column.open > 0 ? column.open.toLocaleString("ko-KR") : `0 · 확인 중 ${column.entries.length}`}
+                <span className="ml-auto text-[12px] tabular-nums text-[#615D59]">
+                  <b className={column.checkedCount === column.entries.length ? "text-[#084734]" : "text-[#111110]"}>{column.checkedCount}</b>/{column.entries.length} 확인
                 </span>
+                {column.checkedCount < column.entries.length ? (
+                  <button
+                    type="button"
+                    onClick={() => void alertChecks.toggle(column.entries.filter((entry) => !checkOf(entry)), true)}
+                    className="rounded-md px-1.5 py-1 text-[12px] font-semibold text-[#084734] hover:bg-[#ECFDF5] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#084734]"
+                  >
+                    모두 확인
+                  </button>
+                ) : null}
               </header>
               <ul>
                 {column.entries.map((entry) => (
-                  <EntryRow key={entry.key} entry={entry} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} onOpenCockpit={onOpenCockpit} />
+                  <EntryRow key={entry.key} entry={entry} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} onOpenCockpit={onOpenCockpit} check={rowCheck(entry)} />
                 ))}
               </ul>
             </section>
@@ -452,11 +634,12 @@ export function AlertsPanel({
                         {grid.months.map((month) => {
                           const marks = row.cells[month] ?? []
                           if (marks.length === 0) return <td key={month} className="px-2.5 py-2 text-right text-[#A39E98]">—</td>
-                          const crmOpen = marks.some((mark) => mark.kind === "crm" && !mark.handled)
-                          const late = marks.some((mark) => mark.late)
+                          const isDone = (mark: (typeof marks)[number]) => mark.handled || checkedItemKeys.has(mark.key)
+                          const crmOpen = marks.some((mark) => mark.kind === "crm" && !isDone(mark))
+                          const late = marks.some((mark) => mark.late && !isDone(mark))
                           const tone = crmOpen || late
                             ? "bg-[#FCE9E9] text-[#8F2C2C] shadow-[inset_0_0_0_1px_#F2B8B8]"
-                            : marks.every((mark) => mark.handled)
+                            : marks.every(isDone)
                               ? "bg-[#FAFAF8] text-[#615D59]"
                               : "bg-[#FBF1E0] text-[#7A520F] shadow-[inset_0_0_0_1px_#ECD29C]"
                           return (
@@ -486,7 +669,7 @@ export function AlertsPanel({
             </h3>
             <ul>
               {listEntries.map((entry) => (
-                <EntryRow key={entry.key} entry={entry} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} onOpenCockpit={onOpenCockpit} />
+                <EntryRow key={entry.key} entry={entry} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} onOpenCockpit={onOpenCockpit} check={rowCheck(entry)} />
               ))}
             </ul>
           </aside>

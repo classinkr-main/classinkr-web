@@ -459,3 +459,41 @@ export function buildAlertGrid(
   )
   return { months: sortedMonths, rows: sortedRows }
 }
+
+// ── 매니저 확인(체크) — 12/5 "매니저별 체크 및 확인 버튼(미니멀하게)" ──────────────────────────────────────────
+
+export interface AlertCheckState {
+  fingerprint: string
+  checkedBy: string
+  checkedAt: string
+}
+
+/**
+ * 확인 기록의 열쇠 — 시트 탭 행 번호(줄이 밀리면 바뀐다) 대신 고객 · 달(주차)로 만든다.
+ *  CRM 차이: `crm|<고객 정규화 키>|<달>` · 주차 확정: `week|<장부 행 id>::<달>::w<주차>`
+ */
+export function alertCheckKey(entry: AlertEntry): string {
+  if (entry.kind === "week") return `week|${entry.item.key}`
+  const item = entry.item
+  return `crm|${normalizedAccountKey(item.customer) || item.customer.trim()}|${item.month ?? item.monthLabel.trim()}`
+}
+
+/** 확인할 때의 숫자 — 숫자가 바뀌면(시트를 고쳤는데 여전히 다르면) 확인이 풀린다. */
+export function alertCheckFingerprint(entry: AlertEntry): string {
+  if (entry.kind === "week") return `amount:${entry.item.amount}`
+  return `crm:${entry.item.crm ?? ""}/sheet:${entry.item.sheet ?? ""}`
+}
+
+/** 지금 숫자 그대로 확인된 것인가 — 확인 기록이 있고 숫자가 같을 때만. */
+export function alertCheckOf(entry: AlertEntry, checks: ReadonlyMap<string, AlertCheckState>): AlertCheckState | null {
+  const record = checks.get(alertCheckKey(entry))
+  return record && record.fingerprint === alertCheckFingerprint(entry) ? record : null
+}
+
+/** "확인 김가람 · 12/5 14:20" 의 시각 부분(KST). */
+export function alertCheckedAtLabel(iso: string): string {
+  const time = Date.parse(iso)
+  if (!Number.isFinite(time)) return ""
+  const kst = new Date(time + 9 * 60 * 60 * 1000)
+  return `${kst.getUTCMonth() + 1}/${kst.getUTCDate()} ${String(kst.getUTCHours()).padStart(2, "0")}:${String(kst.getUTCMinutes()).padStart(2, "0")}`
+}

@@ -2,10 +2,14 @@
 import { describe, expect, it } from "vitest"
 import {
   ALERT_GRID_UNKNOWN_MONTH,
+  alertCheckFingerprint,
+  alertCheckKey,
+  alertCheckOf,
   buildAlertGrid,
   buildManagerColumns,
   crmAlertLine,
   weekAlertLine,
+  type AlertEntry,
   type CrmDiffAlert,
   type WeekConfirmAlert,
 } from "@/components/admin/branch/ledger/alerts-logic"
@@ -84,5 +88,32 @@ describe("buildAlertGrid (시안 E3)", () => {
     const haedam = grid.rows.find((row) => row.customer === "해담국어")!
     expect(haedam.cells[ALERT_GRID_UNKNOWN_MONTH][0]).toMatchObject({ text: "시트 없음", hint: "CRM ¥4,800 / 매출시트 없음" })
     expect(grid.rows).toHaveLength(2)
+  })
+})
+
+
+describe("매니저 확인(체크) 열쇠", () => {
+  const crmEntry = (over: Partial<CrmDiffAlert> = {}): AlertEntry => {
+    const item = crmItem(over)
+    return { kind: "crm", key: item.key, item }
+  }
+
+  it("CRM 줄은 탭 행 번호가 아니라 고객 · 달로 — 줄이 밀려도 확인이 남는다", () => {
+    expect(alertCheckKey(crmEntry({ tabRow: 5 }))).toBe(alertCheckKey(crmEntry({ tabRow: 9, key: "crm::9" })))
+    expect(alertCheckKey(crmEntry({ month: "2026-10" }))).not.toBe(alertCheckKey(crmEntry()))
+  })
+
+  it("숫자가 바뀌면 확인이 풀린다", () => {
+    const entry = crmEntry()
+    const checks = new Map([[alertCheckKey(entry), { fingerprint: alertCheckFingerprint(entry), checkedBy: "예시A", checkedAt: "2026-12-05T05:00:00Z" }]])
+    expect(alertCheckOf(entry, checks)?.checkedBy).toBe("예시A")
+    expect(alertCheckOf(crmEntry({ sheet: 9600 }), checks)).toBeNull()
+  })
+
+  it("주차 줄은 장부 행 · 달 · 주차, 금액이 지문", () => {
+    const item = weekItem({})
+    const entry: AlertEntry = { kind: "week", key: item.key, item }
+    expect(alertCheckKey(entry)).toBe("week|r1::2026-11::w3")
+    expect(alertCheckFingerprint(entry)).toBe("amount:1500")
   })
 })
