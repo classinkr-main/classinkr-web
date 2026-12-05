@@ -324,3 +324,138 @@ export function weekAlertLine(item: Pick<WeekConfirmAlert, "customer" | "weekLab
     compare: `매출시트 ${formatMoneyExact(item.amount)} · ${overdueLabel(item.overdueWeeks)}`,
   }
 }
+
+// ── 보기 두 가지(12/5 시안 E2 · E3 채택) ─────────────────────────────────────────────────────────────
+
+/** 두 종류를 한 목록에 — 매니저별 칸 · 표 오른쪽 목록이 같이 쓴다. */
+export type AlertEntry = { kind: "crm"; key: string; item: CrmDiffAlert } | { kind: "week"; key: string; item: WeekConfirmAlert }
+
+/** 한 담당 안에서의 순서 — 아무도 안 본 CRM 차이 → 오래 미뤄진 주차 → 2주 안 된 주차 → 확인 중/끝난 CRM. */
+function entryRank(entry: AlertEntry): number {
+  if (entry.kind === "crm") return entry.item.handled ? 3 : 0
+  return entry.item.overdueWeeks >= 2 ? 1 : 2
+}
+
+export interface AlertManagerColumn {
+  /** 화면 이름("미배정" 포함) */
+  manager: string
+  /** 칩 · 필터에 넘길 원래 이름 — 미배정이면 null */
+  raw: string | null
+  entries: AlertEntry[]
+  /** 열린 것(배지와 같은 규칙 — 확인 중/끝난 CRM 제외) */
+  open: number
+}
+
+/** 시안 E2 — 담당 한 명 = 칸 하나. 칸 순서는 열린 것 많은 순(같으면 이름 순). */
+export function buildManagerColumns(week: readonly WeekConfirmAlert[], crm: readonly CrmDiffAlert[]): AlertManagerColumn[] {
+  const map = new Map<string, AlertManagerColumn>()
+  const add = (manager: string | null, entry: AlertEntry, open: boolean) => {
+    const name = alertManagerName(manager)
+    let column = map.get(name)
+    if (!column) {
+      column = { manager: name, raw: normalizeBranchMemberName(manager), entries: [], open: 0 }
+      map.set(name, column)
+    }
+    column.entries.push(entry)
+    if (open) column.open += 1
+  }
+  for (const item of crm) add(item.manager, { kind: "crm", key: item.key, item }, !item.handled)
+  for (const item of week) add(item.manager, { kind: "week", key: item.key, item }, true)
+  const columns = Array.from(map.values())
+  for (const column of columns) {
+    column.entries = column.entries
+      .map((entry, index) => ({ entry, index }))
+      .sort((a, b) => entryRank(a.entry) - entryRank(b.entry) || a.index - b.index)
+      .map(({ entry }) => entry)
+  }
+  return columns.sort(
+    (a, b) =>
+      b.open - a.open ||
+      Number(a.raw == null) - Number(b.raw == null) ||
+      a.manager.localeCompare(b.manager, "ko"),
+  )
+}
+
+/** 표 칸 하나의 표시 — 금액 불일치(●) · 확정 안 됨(◐). */
+export interface AlertGridMark {
+  key: string
+  kind: "crm" | "week"
+  /** 칸 글자 — "¥12,000" · "W4 ¥1,500" */
+  text: string
+  /** 마우스를 올리면 — "CRM ¥9,600 / 매출시트 ¥12,000" */
+  hint: string
+  /** 확인 중/끝난 CRM 차이 — 흐리게 */
+  handled: boolean
+  /** 2주 넘게 미뤄진 주차 — 빨강 */
+  late: boolean
+  sheetRow: number | null
+}
+
+export interface AlertGridRow {
+  key: string
+  customer: string
+  manager: string
+  sheetRow: number | null
+  /** 달 키 → 표시들 */
+  cells: Record<string, AlertGridMark[]>
+}
+
+/** 달을 모르는 CRM 줄의 열 키 */
+export const ALERT_GRID_UNKNOWN_MONTH = "?"
+
+/**
+ * 시안 E3 — 알림이 있는 고객사만, 고객사 × 달 표. 열은 알림이 있는 달만(오래된 순, 달 모름은 맨 끝).
+ * 행 순서는 담당 → 고객사. 같은 장부 행(rowId)이면 한 줄, 장부 행이 없는 CRM 줄은 고객 이름으로 묶는다.
+ */
+export function buildAlertGrid(
+  week: readonly WeekConfirmAlert[],
+  crm: readonly CrmDiffAlert[],
+): { months: string[]; rows: AlertGridRow[] } {
+  const rows = new Map<string, AlertGridRow>()
+  const months = new Set<string>()
+  const rowFor = (rowId: string | null, customer: string, manager: string | null, sheetRow: number | null) => {
+    const key = rowId ?? `customer::${normalizedAccountKey(customer) || customer}`
+    let row = rows.get(key)
+    if (!row) {
+      row = { key, customer, manager: alertManagerName(manager), sheetRow, cells: {} }
+      rows.set(key, row)
+    }
+    if (row.sheetRow == null && sheetRow != null) row.sheetRow = sheetRow
+    return row
+  }
+  const put = (row: AlertGridRow, month: string, mark: AlertGridMark) => {
+    months.add(month)
+    ;(row.cells[month] ??= []).push(mark)
+  }
+  for (const item of crm) {
+    const line = crmAlertLine(item)
+    const month = item.month && /^\d{4}-\d{2}$/.test(item.month) ? item.month : ALERT_GRID_UNKNOWN_MONTH
+    put(rowFor(item.rowId, item.customer, item.manager, item.sheetRow), month, {
+      key: item.key,
+      kind: "crm",
+      text: item.sheet == null || item.sheet === 0 ? "시트 없음" : formatMoneyExact(item.sheet),
+      hint: line.compare,
+      handled: item.handled,
+      late: false,
+      sheetRow: item.sheetRow,
+    })
+  }
+  for (const item of week) {
+    put(rowFor(item.rowId, item.customer, item.manager, item.sheetRow), item.month, {
+      key: item.key,
+      kind: "week",
+      text: `W${item.week + 1} ${formatMoneyExact(item.amount)}`,
+      hint: weekAlertLine(item).compare,
+      handled: false,
+      late: item.overdueWeeks >= 2,
+      sheetRow: item.sheetRow,
+    })
+  }
+  const sortedMonths = Array.from(months).sort((a, b) =>
+    a === ALERT_GRID_UNKNOWN_MONTH ? 1 : b === ALERT_GRID_UNKNOWN_MONTH ? -1 : a.localeCompare(b),
+  )
+  const sortedRows = Array.from(rows.values()).sort(
+    (a, b) => managerSortKey(a.manager).localeCompare(managerSortKey(b.manager), "ko") || a.customer.localeCompare(b.customer, "ko"),
+  )
+  return { months: sortedMonths, rows: sortedRows }
+}

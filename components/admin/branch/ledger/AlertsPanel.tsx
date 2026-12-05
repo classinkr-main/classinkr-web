@@ -3,22 +3,27 @@
 // 장부 "알림" 탭(렌즈 "alerts", 2026-12-05) — 보기 전용. 기획 rev-sheet-sync-alerts-plan-2026-12-04 §3.5 시안 D · 알림 문구 규칙.
 //  왼쪽 "주차 확정이 필요해요": 끝난 주차인데 시트에 ✓(확정)가 없는 금액(이번 달 · 지난달) — 화면이 가진 행에서 고른다.
 //  오른쪽 "CRM과 달라요": 시트 CRM 점검 탭(gid 1900010)이 NEO 수금과 비교한 고객별 차이 — 시트 결과 그대로.
+// 보기 둘(12/5 시안 E2 · E3): "매니저별"(담당 한 명 = 칸 하나) · "표"(알림 있는 고객사 × 달, 안 맞는 칸 표시 + 오른쪽 목록).
 // 알림 한 줄 = "고객사 · 달 · 문제 [CRM ¥ / 매출시트 ¥]" · 담당 이름 · 링크 하나(12/5 "더 간결하게"). 이유 · 고치는 법은 "자세히". 이 화면은 아무것도 쓰지 않는다 —
 // 고치는 곳은 시트(행 딥링크)와 콕핏("콕핏에서 처리 →", 보드와 같은 길)이다. 숫자 판정은 ledger/alerts-logic.ts.
 
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { AlertTriangle, BellRing, Loader2 } from "lucide-react"
 import { CONFIDENCE_TOKENS } from "@/lib/branch/confidence-tokens"
 import type { CrmCheckMonthTotal } from "@/lib/branch/parsers/crm-check"
 import { CRM_CHECK_SHEET_TAB_GID, revSheetRowUrl, sheetTabUrlWithGid } from "@/lib/branch/rev-sheet-link"
 import {
+  ALERT_GRID_UNKNOWN_MONTH,
   alertManagerName,
   alertMonthLabel,
+  buildAlertGrid,
+  buildManagerColumns,
   crmAlertLine,
   crmBaseAtLabel,
   kstClockLabel,
   managerInitial,
   weekAlertLine,
+  type AlertEntry,
   type AlertManagerCount,
   type CrmDiffAlert,
   type WeekConfirmAlert,
@@ -239,6 +244,40 @@ function CrmCard({ item, revSheetBaseUrl, crmTabUrl }: { item: CrmDiffAlert; rev
   )
 }
 
+/** 보기 — 매니저별 칸(E2) · 표(E3). 사람마다 마지막 고른 것을 기억한다(브라우저 저장, 실패해도 기본값). */
+type AlertsView = "managers" | "grid"
+const VIEW_STORAGE_KEY = "ledger.alerts.view"
+
+function readStoredView(): AlertsView {
+  try {
+    return window.localStorage.getItem(VIEW_STORAGE_KEY) === "grid" ? "grid" : "managers"
+  } catch {
+    return "managers"
+  }
+}
+
+function EntryRow({
+  entry,
+  revSheetBaseUrl,
+  crmTabUrl,
+  onOpenCockpit,
+}: {
+  entry: AlertEntry
+  revSheetBaseUrl: string | null
+  crmTabUrl: string | null
+  onOpenCockpit: AlertsPanelProps["onOpenCockpit"]
+}) {
+  return entry.kind === "crm" ? (
+    <CrmCard item={entry.item} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} />
+  ) : (
+    <WeekCard item={entry.item} revSheetBaseUrl={revSheetBaseUrl} onOpenCockpit={onOpenCockpit} />
+  )
+}
+
+function monthHeader(month: string): string {
+  return month === ALERT_GRID_UNKNOWN_MONTH ? "달 모름" : alertMonthLabel(month)
+}
+
 export function AlertsPanel({
   rowsLoading,
   weekItems,
@@ -251,26 +290,54 @@ export function AlertsPanel({
   revSheetBaseUrl,
   onOpenCockpit,
 }: AlertsPanelProps) {
+  // 이 패널은 SalesLedgerWorkbench 가 ssr:false 로 싣는다 — 첫 렌더부터 브라우저 저장값을 읽어도 하이드레이션이 어긋나지 않는다.
+  const [view, setView] = useState<AlertsView>(readStoredView)
+  const chooseView = (next: AlertsView) => {
+    setView(next)
+    try {
+      window.localStorage.setItem(VIEW_STORAGE_KEY, next)
+    } catch {
+      // 저장 못 해도 이번 화면에서는 바뀐다.
+    }
+  }
+
   const crmTabUrl = sheetTabUrlWithGid(revSheetBaseUrl, CRM_CHECK_SHEET_TAB_GID)
+  const crmItems = crm.loading || crm.error ? [] : crm.items
+  const columns = buildManagerColumns(rowsLoading ? [] : weekItems, crmItems)
+  const grid = buildAlertGrid(rowsLoading ? [] : weekItems, crmItems)
+  const listEntries = columns.flatMap((column) => column.entries)
   const handledCount = crm.items.filter((item) => item.handled).length
+  const openTotal = columns.reduce((sum, column) => sum + column.open, 0)
   const baseAtLabel = crmBaseAtLabel(crm.baseAt)
   const readAtLabel = kstClockLabel(readAt)
   const diffMonths = crm.monthTotals.filter((total) => total.diff != null && total.diff !== 0)
+  const stillLoading = rowsLoading || crm.loading
+  const viewButton = (id: AlertsView, label: string) => (
+    <button
+      type="button"
+      aria-pressed={view === id}
+      onClick={() => chooseView(id)}
+      className={`h-[30px] rounded-md px-3 text-[12.5px] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#084734] ${
+        view === id ? "bg-white font-bold text-[#111110] shadow-[0_1px_2px_rgba(0,0,0,0.08)]" : "text-[#615D59] hover:text-[#111110]"
+      }`}
+    >
+      {label}
+    </button>
+  )
 
   return (
-    <section aria-label="알림 — 주차 확정 필요 · CRM과 다름" className="flex min-w-0 flex-col gap-4">
-      {/* 위 요약 — 두 묶음 건수 · 담당별 칩(누르면 그 담당만) · 기준 시각 */}
+    <section aria-label="알림 — 금액 불일치 · 주차 확정 필요" className="flex min-w-0 flex-col gap-4">
+      {/* 위 요약 — 건수 · 담당별 칩(누르면 그 담당만) · 기준 시각 · 보기 고르기 */}
       <div className="rounded-xl border border-[#E8E8E4] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <p className="flex items-center gap-2 text-[15px] font-bold text-[#111110]">
             <BellRing className="h-4 w-4 text-[#084734]" aria-hidden />
             <span>
-              주차 확정 필요 <span className="tabular-nums text-[#7A520F]">{rowsLoading ? "–" : weekItems.length.toLocaleString("ko-KR")}</span>
+              고칠 것 <span className="tabular-nums text-[#B43E3E]">{stillLoading ? "–" : openTotal.toLocaleString("ko-KR")}</span>
             </span>
-            <span className="text-[#A39E98]">·</span>
-            <span>
-              CRM과 다름 <span className="tabular-nums text-[#B43E3E]">{crm.loading || crm.error ? "–" : crm.items.length.toLocaleString("ko-KR")}</span>
-              {handledCount > 0 ? <span className="ml-1 text-[12px] font-semibold text-[#615D59]">(확인 중 {handledCount})</span> : null}
+            <span className="text-[12.5px] font-semibold text-[#615D59]">
+              금액 불일치 {crm.loading || crm.error ? "–" : crm.items.length.toLocaleString("ko-KR")}
+              {handledCount > 0 ? `(확인 중 ${handledCount})` : ""} · 확정 안 됨 {rowsLoading ? "–" : weekItems.length.toLocaleString("ko-KR")}
             </span>
           </p>
           <span className="flex-1" />
@@ -278,10 +345,14 @@ export function AlertsPanel({
             {baseAtLabel ? <span>CRM 기준 <b className="tabular-nums text-[#31302E]">{baseAtLabel}</b></span> : null}
             {readAtLabel ? <span>시트 기준 <b className="tabular-nums text-[#31302E]">{readAtLabel}</b></span> : null}
           </p>
+          <div role="group" aria-label="보기" className="inline-flex rounded-lg bg-[#F0F0EC] p-0.5">
+            {viewButton("managers", "매니저별")}
+            {viewButton("grid", "표")}
+          </div>
         </div>
         <div role="group" aria-label="담당별 건수 — 누르면 그 담당만" className="mt-3 flex flex-wrap items-center gap-1.5">
           {managerCounts.length === 0 ? (
-            <span className="text-[12px] text-[#615D59]">{rowsLoading || crm.loading ? "건수를 세는 중…" : "열린 알림이 없습니다."}</span>
+            <span className="text-[12px] text-[#615D59]">{stillLoading ? "건수를 세는 중…" : "열린 알림이 없습니다."}</span>
           ) : (
             managerCounts.map((entry) => {
               const on = selectedManager != null && entry.raw != null && entry.raw.toLowerCase() === selectedManager.toLowerCase()
@@ -292,7 +363,7 @@ export function AlertsPanel({
                   aria-pressed={on}
                   disabled={entry.raw == null}
                   onClick={() => entry.raw && onSelectManager(entry.raw)}
-                  title={`${entry.manager} — 주차 확정 ${entry.week}건 · CRM과 다름 ${entry.crm}건`}
+                  title={`${entry.manager} — 금액 불일치 ${entry.crm}건 · 확정 안 됨 ${entry.week}건`}
                   className={`${CHIP} ${on ? CHIP_ON : CHIP_OFF} disabled:cursor-default`}
                 >
                   <span
@@ -315,89 +386,142 @@ export function AlertsPanel({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 xl:items-start">
-        {/* 주차 확정이 필요해요 */}
-        <section aria-labelledby="alerts-week-title" className="flex min-w-0 flex-col rounded-xl border border-[#E8E8E4] bg-[#FAFAF8]">
-          <header className="border-b border-[#F0F0EC] bg-white px-4 py-3 rounded-t-xl">
-            <h2 id="alerts-week-title" className="flex items-baseline gap-2 text-[15px] font-bold text-[#111110]">
-              주차 확정이 필요해요
-              <span className="text-[13px] tabular-nums text-[#7A520F]">{rowsLoading ? "" : weekItems.length.toLocaleString("ko-KR")}</span>
-            </h2>
-            <p className="mt-0.5 text-[12px] text-[#615D59]">끝난 주차(이번 달 · 지난달)인데 시트에 ✓(확정)가 없는 금액입니다. 시트가 우선 — 고치는 곳은 시트입니다.</p>
-          </header>
-          {rowsLoading ? (
-            <LoadingLine label="시트 행을 불러오는 중…" />
-          ) : weekItems.length === 0 ? (
-            <EmptyLine>끝난 주차에 확정 안 된 금액이 없습니다 — 모두 ✓ 됐어요.</EmptyLine>
-          ) : (
-            <ul className="m-3 overflow-hidden rounded-lg border border-[#E8E8E4]">
-              {weekItems.map((item) => (
-                <WeekCard key={item.key} item={item} revSheetBaseUrl={revSheetBaseUrl} onOpenCockpit={onOpenCockpit} />
-              ))}
-            </ul>
-          )}
-        </section>
+      {crm.error ? (
+        <p role="alert" className="flex items-start gap-2 rounded-lg border border-[#F2B8B8] bg-[#FCE9E9] px-3 py-2 text-[12px] font-semibold text-[#8F2C2C]">
+          <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span>CRM 점검 탭을 못 읽었습니다 — {crm.error}. 금액 불일치는 빠진 채로 보입니다.</span>
+        </p>
+      ) : null}
+      {crm.warnings.length > 0 ? (
+        <p className="rounded-lg border border-[#ECD29C] bg-[#FBF1E0] px-3 py-2 text-[12px] text-[#7A520F]">{crm.warnings.join(" ")}</p>
+      ) : null}
+      {stillLoading ? <LoadingLine label={rowsLoading ? "시트 행을 불러오는 중…" : "CRM 점검 탭을 읽는 중…"} /> : null}
 
-        {/* CRM과 달라요 */}
-        <section aria-labelledby="alerts-crm-title" className="flex min-w-0 flex-col rounded-xl border border-[#E8E8E4] bg-[#FAFAF8]">
-          <header className="border-b border-[#F0F0EC] bg-white px-4 py-3 rounded-t-xl">
-            <h2 id="alerts-crm-title" className="flex items-baseline gap-2 text-[15px] font-bold text-[#111110]">
-              CRM과 달라요
-              <span className="text-[13px] tabular-nums text-[#B43E3E]">{crm.loading || crm.error ? "" : crm.items.length.toLocaleString("ko-KR")}</span>
-            </h2>
-            <p className="mt-0.5 text-[12px] text-[#615D59]">시트 CRM 점검 탭이 NEO 수금과 매출시트를 비교한 결과를 그대로 보입니다(앱은 다시 계산하지 않습니다).</p>
-          </header>
-          {crm.error ? (
-            <p role="alert" className="mx-4 mt-3 flex items-start gap-2 rounded-lg border border-[#F2B8B8] bg-[#FCE9E9] px-3 py-2 text-[12px] font-semibold text-[#8F2C2C]">
-              <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>CRM 점검 탭을 못 읽었습니다 — {crm.error}</span>
-            </p>
-          ) : null}
-          {crm.warnings.length > 0 ? (
-            <p className="mx-4 mt-3 rounded-lg border border-[#ECD29C] bg-[#FBF1E0] px-3 py-2 text-[12px] text-[#7A520F]">{crm.warnings.join(" ")}</p>
-          ) : null}
-          {crm.loading ? (
-            <LoadingLine label="CRM 점검 탭을 읽는 중…" />
-          ) : crm.error ? null : crm.items.length === 0 ? (
-            <EmptyLine>CRM 수금과 다른 고객이 없습니다.</EmptyLine>
-          ) : (
-            <ul className="m-3 overflow-hidden rounded-lg border border-[#E8E8E4]">
-              {crm.items.map((item) => (
-                <CrmCard key={item.key} item={item} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} />
-              ))}
-            </ul>
-          )}
-          {!crm.loading && !crm.error && crm.monthTotals.length > 0 ? (
-            <details className="mx-4 mb-3 mt-1 text-[12px] text-[#615D59]">
-              <summary className="cursor-pointer select-none font-semibold text-[#31302E]">
-                월별 합계(시트 CRM 대조) — 차이 있는 달 {diffMonths.length}개
-              </summary>
-              <table className="mt-2 w-full tabular-nums">
+      {!stillLoading && listEntries.length === 0 ? (
+        <EmptyLine>고칠 것이 없습니다 — 금액이 CRM과 맞고, 끝난 주차는 모두 ✓ 됐어요.</EmptyLine>
+      ) : view === "managers" ? (
+        /* 시안 E2 — 담당 한 명 = 칸 하나(조례 때 한 사람씩) */
+        <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 2xl:grid-cols-3">
+          {columns.map((column) => (
+            <section
+              key={column.manager}
+              aria-label={`${column.manager} 알림`}
+              className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-[#E8E8E4] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+            >
+              <header className="flex items-center gap-2.5 border-b border-[#F0F0EC] px-3.5 py-3">
+                <InitialCircle manager={column.raw} />
+                <h3 className="text-[15px] font-bold text-[#111110]">{column.manager}</h3>
+                <span className={`ml-auto text-[13px] font-bold tabular-nums ${column.open > 0 ? "text-[#B43E3E]" : "text-[#615D59]"}`}>
+                  {column.open > 0 ? column.open.toLocaleString("ko-KR") : `0 · 확인 중 ${column.entries.length}`}
+                </span>
+              </header>
+              <ul>
+                {column.entries.map((entry) => (
+                  <EntryRow key={entry.key} entry={entry} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} onOpenCockpit={onOpenCockpit} />
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      ) : (
+        /* 시안 E3 — 알림 있는 고객사 × 달, 안 맞는 칸 표시 + 오른쪽 목록 */
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+          <section aria-label="알림 표" className="min-w-0 overflow-hidden rounded-xl border border-[#E8E8E4] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-[12.5px] tabular-nums">
                 <thead>
-                  <tr className="text-left text-[11px] text-[#88847E]">
-                    <th className="py-1 font-semibold">월</th>
-                    <th className="py-1 text-right font-semibold">CRM</th>
-                    <th className="py-1 text-right font-semibold">매출시트</th>
-                    <th className="py-1 text-right font-semibold">차이</th>
-                    <th className="py-1 pl-3 font-semibold">상태</th>
+                  <tr className="bg-[#FAFAF8] text-[11.5px] text-[#615D59]">
+                    <th scope="col" className="sticky left-0 bg-[#FAFAF8] px-3.5 py-2 text-left font-semibold">고객사</th>
+                    <th scope="col" className="px-2.5 py-2 text-left font-semibold">담당</th>
+                    {grid.months.map((month) => (
+                      <th key={month} scope="col" className="px-2.5 py-2 text-right font-semibold">{monthHeader(month)}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {crm.monthTotals.map((total, index) => (
-                    <tr key={`${total.monthLabel}-${index}`} className="border-t border-[#F0F0EC]">
-                      <td className="py-1 text-[#31302E]">{alertMonthLabel(total.month, total.monthLabel)}</td>
-                      <td className="py-1 text-right">{plainMoney(total.crm)}</td>
-                      <td className="py-1 text-right">{plainMoney(total.sheet)}</td>
-                      <td className={`py-1 text-right ${total.diff ? "font-bold text-[#B43E3E]" : ""}`}>{signedMoney(total.diff)}</td>
-                      <td className="py-1 pl-3">{total.status ?? ""}</td>
-                    </tr>
-                  ))}
+                  {grid.rows.map((row) => {
+                    const rowUrl = row.sheetRow != null ? revSheetRowUrl(revSheetBaseUrl, row.sheetRow) : null
+                    return (
+                      <tr key={row.key} className="border-t border-[#F0F0EC]">
+                        <th scope="row" className="sticky left-0 bg-white px-3.5 py-2 text-left font-bold text-[#111110]">
+                          {rowUrl ? (
+                            <a href={rowUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">{row.customer}</a>
+                          ) : row.customer}
+                        </th>
+                        <td className="px-2.5 py-2 text-[#31302E]">{row.manager}</td>
+                        {grid.months.map((month) => {
+                          const marks = row.cells[month] ?? []
+                          if (marks.length === 0) return <td key={month} className="px-2.5 py-2 text-right text-[#A39E98]">—</td>
+                          const crmOpen = marks.some((mark) => mark.kind === "crm" && !mark.handled)
+                          const late = marks.some((mark) => mark.late)
+                          const tone = crmOpen || late
+                            ? "bg-[#FCE9E9] text-[#8F2C2C] shadow-[inset_0_0_0_1px_#F2B8B8]"
+                            : marks.every((mark) => mark.handled)
+                              ? "bg-[#FAFAF8] text-[#615D59]"
+                              : "bg-[#FBF1E0] text-[#7A520F] shadow-[inset_0_0_0_1px_#ECD29C]"
+                          return (
+                            <td key={month} className={`px-2.5 py-2 text-right font-semibold ${tone}`} title={marks.map((mark) => mark.hint).join("\n")}>
+                              {marks.map((mark) => (
+                                <span key={mark.key} className="block whitespace-nowrap">
+                                  {mark.text} <span aria-label={mark.kind === "crm" ? "금액 불일치" : "확정 안 됨"}>{mark.kind === "crm" ? "●" : "◐"}</span>
+                                </span>
+                              ))}
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
-            </details>
-          ) : null}
-        </section>
-      </div>
+            </div>
+            <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-[#F0F0EC] px-3.5 py-2 text-[11.5px] text-[#615D59]">
+              <span><span className="text-[#B43E3E]">●</span> 금액 불일치(칸 = 매출시트 금액, 마우스를 올리면 CRM과 비교)</span>
+              <span><span className="text-[#A8741A]">◐</span> 확정 안 됨(✓ 없음) — 2주 넘으면 빨강</span>
+            </p>
+          </section>
+          <aside aria-label="고칠 것 목록" className="min-w-0 overflow-hidden rounded-xl border border-[#E8E8E4] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+            <h3 className="border-b border-[#F0F0EC] px-3.5 py-3 text-[14px] font-bold text-[#111110]">
+              고칠 것 <span className="tabular-nums text-[#B43E3E]">{openTotal.toLocaleString("ko-KR")}</span>
+            </h3>
+            <ul>
+              {listEntries.map((entry) => (
+                <EntryRow key={entry.key} entry={entry} revSheetBaseUrl={revSheetBaseUrl} crmTabUrl={crmTabUrl} onOpenCockpit={onOpenCockpit} />
+              ))}
+            </ul>
+          </aside>
+        </div>
+      )}
+
+      {!crm.loading && !crm.error && crm.monthTotals.length > 0 ? (
+        <details className="rounded-xl border border-[#E8E8E4] bg-white px-4 py-3 text-[12px] text-[#615D59]">
+          <summary className="cursor-pointer select-none font-semibold text-[#31302E]">
+            월별 합계(시트 CRM 대조) — 차이 있는 달 {diffMonths.length}개
+          </summary>
+          <table className="mt-2 w-full tabular-nums">
+            <thead>
+              <tr className="text-left text-[11px] text-[#88847E]">
+                <th className="py-1 font-semibold">월</th>
+                <th className="py-1 text-right font-semibold">CRM</th>
+                <th className="py-1 text-right font-semibold">매출시트</th>
+                <th className="py-1 text-right font-semibold">차이</th>
+                <th className="py-1 pl-3 font-semibold">상태</th>
+              </tr>
+            </thead>
+            <tbody>
+              {crm.monthTotals.map((total, index) => (
+                <tr key={`${total.monthLabel}-${index}`} className="border-t border-[#F0F0EC]">
+                  <td className="py-1 text-[#31302E]">{alertMonthLabel(total.month, total.monthLabel)}</td>
+                  <td className="py-1 text-right">{plainMoney(total.crm)}</td>
+                  <td className="py-1 text-right">{plainMoney(total.sheet)}</td>
+                  <td className={`py-1 text-right ${total.diff ? "font-bold text-[#B43E3E]" : ""}`}>{signedMoney(total.diff)}</td>
+                  <td className="py-1 pl-3">{total.status ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      ) : null}
     </section>
   )
 }
