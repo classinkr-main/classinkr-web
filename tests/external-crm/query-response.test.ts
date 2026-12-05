@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { parseXiaoshouyiQueryRecords } from "@/lib/external-crm/query-response"
+import { parseMcpQueryRecords, parseXiaoshouyiQueryRecords } from "@/lib/external-crm/query-response"
 
 describe("Xiaoshouyi query snapshot response", () => {
   const rows = [{ id: "123", amount: -250 }, { id: 124, amount: 0 }]
@@ -30,5 +30,25 @@ describe("Xiaoshouyi query snapshot response", () => {
 
   it.each([null, [], "invalid", {}, { id: "" }, { id: null }, { id: Number.NaN }])("rejects an invalid row rather than silently dropping it", (record) => {
     expect(() => parseXiaoshouyiQueryRecords({ records: [{ id: "valid" }, record] }, "account")).toThrow()
+  })
+})
+
+describe("NEO MCP query pages", () => {
+  const rows = [{ id: "42" }]
+  it.each([rows, { result: rows }, { code: "200", data: rows }, { result: { records: rows } }, { result: { records: rows }, data: [] }])("preserves older MCP record envelopes", payload => {
+    const result = { content: [{ type: "text", text: JSON.stringify(payload) }] }
+    expect(parseMcpQueryRecords(result, "account")).toEqual(rows)
+  })
+  it("accepts an explicit structured empty page", () => {
+    expect(parseMcpQueryRecords({ structuredContent: { records: [] } }, "account")).toEqual([])
+  })
+  it.each([
+    { content: [] },
+    { structuredContent: { code: 400, data: [] } },
+    { structuredContent: { result: {} } },
+    { isError: true, structuredContent: { records: [] } },
+    { structuredContent: { records: [{}] } },
+  ])("rejects failed or malformed pages before a full snapshot can be retired", result => {
+    expect(() => parseMcpQueryRecords(result, "account")).toThrow()
   })
 })
